@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import {
   AlertTriangle,
+  BarChart3,
   Bike,
   Camera,
   Car,
   CheckCircle2,
+  ChevronRight,
   Droplets,
   Fuel,
   Gauge,
@@ -20,12 +22,39 @@ const { activeVehicle, loading: vehiclesLoading, initialized: vehiclesInitialize
 const { isOnline, pendingSyncCount } = useNetworkStatus()
 const { syncing, lastSyncError, syncPendingEntries } = useFuelQueue()
 const {
+  calculatedItems,
   historyDescending,
   summary,
   loading: loadingEntries,
   error: entriesError,
   fetchEntries,
 } = useFuelStats()
+
+const sparklinePath = computed(() => {
+  const valid = calculatedItems.value
+    .filter((item) => item.kmPorLitro !== null)
+    .slice(-8)
+    .map((item) => item.kmPorLitro as number)
+
+  if (valid.length < 2) {
+    return null
+  }
+
+  const min = Math.min(...valid)
+  const max = Math.max(...valid)
+  const span = max - min || 1
+  const w = 88
+  const h = 28
+  const padY = 4
+
+  return valid
+    .map((val, idx) => {
+      const x = (idx / (valid.length - 1)) * w
+      const y = padY + (h - padY * 2) - ((val - min) / span) * (h - padY * 2)
+      return `${idx === 0 ? 'M' : 'L'} ${x.toFixed(1)} ${y.toFixed(1)}`
+    })
+    .join(' ')
+})
 
 const isFuelModalOpen = ref(false)
 const editingEntry = ref<FuelEntryRecord | null>(null)
@@ -282,6 +311,45 @@ async function handleSyncNow() {
           </p>
         </div>
       </section>
+
+      <!-- Card-atalho para Gráficos & Relatórios completos -->
+      <NuxtLink
+        to="/relatorios"
+        class="min-h-14 rounded-2xl bg-slate-900 border border-slate-800 hover:border-cyan-400/60 active:scale-[0.99] px-4 py-3 flex items-center justify-between gap-3 transition"
+      >
+        <div class="flex items-center gap-3 min-w-0">
+          <div class="w-10 h-10 rounded-xl bg-cyan-500/15 border border-cyan-500/30 flex items-center justify-center shrink-0">
+            <BarChart3 class="w-5 h-5 text-cyan-400" />
+          </div>
+          <div class="min-w-0">
+            <p class="text-sm font-bold text-slate-100 truncate">
+              Gráficos &amp; Relatórios
+            </p>
+            <p class="text-[11px] text-slate-400 truncate">
+              Consumo, autonomia, recordes e ranking de postos
+            </p>
+          </div>
+        </div>
+
+        <div class="flex items-center gap-2 shrink-0">
+          <svg
+            v-if="sparklinePath"
+            viewBox="0 0 88 28"
+            class="w-20 h-7 overflow-visible"
+            aria-hidden="true"
+          >
+            <path
+              :d="sparklinePath"
+              fill="none"
+              stroke="#22d3ee"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+          </svg>
+          <ChevronRight class="w-4 h-4 text-slate-400" />
+        </div>
+      </NuxtLink>
 
       <!-- Banner de fila offline -->
       <section

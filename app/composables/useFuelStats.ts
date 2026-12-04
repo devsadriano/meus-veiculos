@@ -228,12 +228,15 @@ export function useFuelStats() {
     }
   }
 
+  const calculatedItems = computed<CalculatedFuelItem[]>(() => calculation.value.items)
+
   return {
     remoteEntries: readonly(remoteEntries),
     loadedVehicleId: readonly(loadedVehicleId),
     loading: readonly(loading),
     error: readonly(error),
     combinedEntries,
+    calculatedItems,
     historyDescending,
     summary,
     fetchEntries,
