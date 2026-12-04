@@ -7,7 +7,10 @@ definePageMeta({
 
 const supabase = useSupabaseClient()
 const user = useSupabaseUser()
+const route = useRoute()
 const runtimeConfig = useRuntimeConfig()
+
+const deactivatedBanner = computed(() => route.query.desativada === '1')
 
 const isLoginMode = ref(true)
 const isRecoveryMode = ref(false)
@@ -308,6 +311,13 @@ useHead({
           <strong class="font-bold text-amber-300">Configuração pendente:</strong> defina
           <code class="px-1 py-0.5 rounded bg-slate-900 text-amber-300">NUXT_PUBLIC_SUPABASE_KEY</code>
           no arquivo <code class="px-1 py-0.5 rounded bg-slate-900">.env</code> para conectar ao Supabase Auth.
+        </div>
+
+        <div
+          v-if="deactivatedBanner"
+          class="rounded-xl bg-amber-500/15 border border-amber-500/40 p-3.5 text-xs text-amber-200 leading-relaxed"
+        >
+          Sua conta foi desativada com sucesso. Seus dados permanecem preservados no banco.
         </div>
 
         <!-- Card principal -->

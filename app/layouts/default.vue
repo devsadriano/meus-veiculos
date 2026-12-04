@@ -1,14 +1,21 @@
 <script setup lang="ts">
+import { Ban, LogOut } from 'lucide-vue-next'
+
 const user = useSupabaseUser()
 const { activeVehicle, fetchVehicles } = useActiveVehicle()
 const { isOnline, pendingSyncCount } = useNetworkStatus()
 const { refreshQueue, syncPendingEntries } = useFuelQueue()
 const { fetchEntries } = useFuelStats()
+const { profile, isDeactivated, fetchProfile, signOutAccount } = useUserProfile()
 
-const isSelectorOpen = ref(false)
+const isMenuOpen = ref(false)
 
 async function initUserSessionData(uid: string | null) {
   if (!uid) {
+    return
+  }
+  await fetchProfile()
+  if (isDeactivated.value) {
     return
   }
   await fetchVehicles()
@@ -33,24 +40,65 @@ watch(
 )
 
 watch(isOnline, async (online) => {
-  if (online && user.value?.sub && pendingSyncCount.value > 0) {
+  if (online && user.value?.sub && !isDeactivated.value && pendingSyncCount.value > 0) {
     const result = await syncPendingEntries()
     if (result.synced > 0 && activeVehicle.value) {
       await fetchEntries(activeVehicle.value.id)
     }
   }
 })
+
+const deactivatedAtLabel = computed(() => {
+  const raw = profile.value?.desativada_em
+  if (!raw) {
+    return null
+  }
+  const date = new Date(raw)
+  if (Number.isNaN(date.getTime())) {
+    return null
+  }
+  return new Intl.DateTimeFormat('pt-BR', {
+    dateStyle: 'short',
+    timeStyle: 'short',
+  }).format(date)
+})
 </script>
 
 <template>
-  <div class="min-h-dvh bg-slate-950 text-slate-50 flex flex-col">
-    <AppHeader @open-selector="isSelectorOpen = true" />
+  <div v-if="isDeactivated" class="min-h-dvh bg-slate-950 text-slate-50 flex items-center justify-center p-4 pt-safe pb-safe">
+    <div class="w-full max-w-md rounded-3xl bg-slate-900 border border-slate-800 p-6 text-center space-y-4 shadow-2xl">
+      <div class="w-14 h-14 mx-auto rounded-2xl bg-amber-500/15 border border-amber-500/40 flex items-center justify-center">
+        <Ban class="w-7 h-7 text-amber-300" />
+      </div>
+      <div class="space-y-1.5">
+        <h1 class="text-xl font-extrabold text-slate-50">
+          Conta desativada
+        </h1>
+        <p class="text-sm text-slate-300 leading-relaxed">
+          Esta conta foi desativada
+          <span v-if="deactivatedAtLabel">em {{ deactivatedAtLabel }}</span>
+          e está bloqueada para acesso. Seus dados continuam preservados no banco.
+        </p>
+      </div>
+      <button
+        type="button"
+        class="w-full min-h-13 px-4 rounded-2xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-extrabold text-sm flex items-center justify-center gap-2 transition"
+        @click="signOutAccount('/login')"
+      >
+        <LogOut class="w-4 h-4" />
+        Sair / Voltar para o Login
+      </button>
+    </div>
+  </div>
+
+  <div v-else class="min-h-dvh bg-slate-950 text-slate-50 flex flex-col">
+    <AppHeader @open-menu="isMenuOpen = true" />
 
     <main class="flex-1 w-full max-w-lg mx-auto px-4 pt-4 pb-28">
       <slot />
     </main>
 
     <BottomNav />
-    <VehicleSelectorSheet v-model="isSelectorOpen" />
+    <AccountDrawer v-model="isMenuOpen" />
   </div>
 </template>

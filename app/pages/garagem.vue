@@ -1,5 +1,20 @@
 <script setup lang="ts">
-import { Bike, Car, Check, Plus, Star, Wrench, ChevronDown, ChevronUp } from 'lucide-vue-next'
+import {
+  AlertTriangle,
+  Bike,
+  Car,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  LoaderCircle,
+  Pencil,
+  Plus,
+  Star,
+  Trash2,
+  Wrench,
+  X,
+} from 'lucide-vue-next'
+import type { Vehicle } from '~/composables/useActiveVehicle'
 
 const {
   vehicles,
@@ -8,12 +23,17 @@ const {
   error: vehicleError,
   selectVehicle,
   createVehicle,
+  updateVehicle,
+  deleteVehicle,
   setDefaultVehicle,
 } = useActiveVehicle()
 
 const showForm = ref(false)
+const editingVehicleId = ref<string | null>(null)
 const saving = ref(false)
 const settingDefaultId = ref<string | null>(null)
+const confirmDeleteId = ref<string | null>(null)
+const deletingId = ref<string | null>(null)
 const formError = ref<string | null>(null)
 const formSuccess = ref<string | null>(null)
 
@@ -27,12 +47,15 @@ const capacidadeTanque = ref('')
 const reservaLitros = ref('')
 const pressaoDianteiro = ref('')
 const pressaoTraseiro = ref('')
+const modoUsoSevero = ref(false)
 const isDefault = ref(false)
+
+const isEditing = computed(() => editingVehicleId.value !== null)
 
 watch(
   () => vehicles.value.length,
   (len) => {
-    if (len === 0) {
+    if (len === 0 && !isEditing.value) {
       showForm.value = true
       isDefault.value = true
     }
@@ -58,7 +81,15 @@ function parseIntOptional(raw: string): number | null {
   return Number.isFinite(num) ? num : null
 }
 
+function formatPtBr(value: number | null, decimals = 1): string {
+  if (value === null || value === undefined || !Number.isFinite(Number(value))) {
+    return ''
+  }
+  return Number(value).toFixed(decimals).replace('.', ',')
+}
+
 function resetForm() {
+  editingVehicleId.value = null
   tipo.value = 'moto'
   apelido.value = ''
   marca.value = ''
@@ -69,10 +100,53 @@ function resetForm() {
   reservaLitros.value = ''
   pressaoDianteiro.value = ''
   pressaoTraseiro.value = ''
+  modoUsoSevero.value = false
   isDefault.value = false
+  formError.value = null
 }
 
-async function handleCreateVehicle() {
+function openCreateForm() {
+  if (showForm.value && !isEditing.value) {
+    showForm.value = false
+    return
+  }
+  resetForm()
+  formSuccess.value = null
+  showForm.value = true
+}
+
+function startEditVehicle(vehicle: Vehicle) {
+  formError.value = null
+  formSuccess.value = null
+  confirmDeleteId.value = null
+  editingVehicleId.value = vehicle.id
+  tipo.value = vehicle.tipo === 'carro' ? 'carro' : 'moto'
+  apelido.value = vehicle.apelido
+  marca.value = vehicle.marca
+  modelo.value = vehicle.modelo
+  ano.value = vehicle.ano !== null ? String(vehicle.ano) : ''
+  placa.value = vehicle.placa ?? ''
+  capacidadeTanque.value = formatPtBr(vehicle.capacidade_tanque_litros, 1)
+  reservaLitros.value = vehicle.reserva_litros !== null ? formatPtBr(vehicle.reserva_litros, 1) : ''
+  pressaoDianteiro.value =
+    vehicle.pressao_dianteiro_psi !== null ? formatPtBr(vehicle.pressao_dianteiro_psi, 1) : ''
+  pressaoTraseiro.value =
+    vehicle.pressao_traseiro_psi !== null ? formatPtBr(vehicle.pressao_traseiro_psi, 1) : ''
+  modoUsoSevero.value = vehicle.modo_uso_severo
+  isDefault.value = vehicle.is_default
+  showForm.value = true
+
+  if (import.meta.client) {
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
+}
+
+function cancelForm() {
+  resetForm()
+  showForm.value = false
+}
+
+async function handleSubmitVehicle() {
   formError.value = null
   formSuccess.value = null
 
@@ -86,26 +160,34 @@ async function handleCreateVehicle() {
     return
   }
 
+  const payload = {
+    tipo: tipo.value,
+    apelido: apelido.value.trim(),
+    marca: marca.value.trim(),
+    modelo: modelo.value.trim(),
+    ano: parseIntOptional(ano.value),
+    placa: placa.value.trim() ? placa.value.trim().toUpperCase() : null,
+    capacidade_tanque_litros: tank,
+    reserva_litros: parseDecimal(reservaLitros.value),
+    pressao_dianteiro_psi: parseDecimal(pressaoDianteiro.value),
+    pressao_traseiro_psi: parseDecimal(pressaoTraseiro.value),
+    modo_uso_severo: modoUsoSevero.value,
+    is_default: isDefault.value,
+  }
+
   saving.value = true
   try {
-    const created = await createVehicle({
-      tipo: tipo.value,
-      apelido: apelido.value.trim(),
-      marca: marca.value.trim(),
-      modelo: modelo.value.trim(),
-      ano: parseIntOptional(ano.value),
-      placa: placa.value.trim() ? placa.value.trim().toUpperCase() : null,
-      capacidade_tanque_litros: tank,
-      reserva_litros: parseDecimal(reservaLitros.value),
-      pressao_dianteiro_psi: parseDecimal(pressaoDianteiro.value),
-      pressao_traseiro_psi: parseDecimal(pressaoTraseiro.value),
-      is_default: isDefault.value,
-    })
-    formSuccess.value = `${created.apelido} cadastrado e selecionado como veículo ativo.`
+    if (editingVehicleId.value) {
+      const updated = await updateVehicle(editingVehicleId.value, payload)
+      formSuccess.value = `${updated.apelido} atualizado com sucesso.`
+    } else {
+      const created = await createVehicle(payload)
+      formSuccess.value = `${created.apelido} cadastrado e selecionado como veículo ativo.`
+    }
     resetForm()
     showForm.value = false
   } catch (err) {
-    formError.value = err instanceof Error ? err.message : 'Erro ao cadastrar veículo.'
+    formError.value = err instanceof Error ? err.message : 'Erro ao salvar veículo.'
   } finally {
     saving.value = false
   }
@@ -120,6 +202,24 @@ async function handleSetDefault(id: string) {
     formError.value = err instanceof Error ? err.message : 'Não foi possível definir veículo padrão.'
   } finally {
     settingDefaultId.value = null
+  }
+}
+
+async function handleDeleteVehicle(vehicle: Vehicle) {
+  deletingId.value = vehicle.id
+  formError.value = null
+  formSuccess.value = null
+  try {
+    await deleteVehicle(vehicle.id)
+    if (editingVehicleId.value === vehicle.id) {
+      cancelForm()
+    }
+    confirmDeleteId.value = null
+    formSuccess.value = `${vehicle.apelido} removido da Garagem.`
+  } catch (err) {
+    formError.value = err instanceof Error ? err.message : 'Erro ao excluir veículo.'
+  } finally {
+    deletingId.value = null
   }
 }
 </script>
@@ -139,11 +239,11 @@ async function handleSetDefault(id: string) {
       <button
         type="button"
         class="min-h-12 px-3.5 rounded-xl bg-slate-900 border border-slate-700 hover:border-cyan-400/60 text-sm font-bold text-cyan-400 flex items-center gap-1.5 shrink-0"
-        @click="showForm = !showForm"
+        @click="openCreateForm"
       >
         <Plus class="w-4 h-4" />
         Novo
-        <component :is="showForm ? ChevronUp : ChevronDown" class="w-4 h-4 text-slate-400" />
+        <component :is="showForm && !isEditing ? ChevronUp : ChevronDown" class="w-4 h-4 text-slate-400" />
       </button>
     </div>
 
@@ -161,16 +261,27 @@ async function handleSetDefault(id: string) {
       {{ vehicleError }}
     </div>
 
-    <!-- Formulário de cadastro -->
+    <!-- Formulário de cadastro / edição -->
     <section
       v-if="showForm"
       class="rounded-2xl bg-slate-900 border border-slate-800 p-4 space-y-4"
     >
-      <h2 class="text-base font-bold text-slate-100">
-        Adicionar Veículo
-      </h2>
+      <div class="flex items-center justify-between gap-2">
+        <h2 class="text-base font-bold text-slate-100">
+          {{ isEditing ? 'Editar Veículo' : 'Adicionar Veículo' }}
+        </h2>
+        <button
+          v-if="isEditing"
+          type="button"
+          class="min-h-10 px-2.5 rounded-lg bg-slate-950 border border-slate-700 text-xs font-semibold text-slate-300 flex items-center gap-1"
+          @click="cancelForm"
+        >
+          <X class="w-3.5 h-3.5" />
+          Cancelar
+        </button>
+      </div>
 
-      <form class="space-y-3.5" @submit.prevent="handleCreateVehicle">
+      <form class="space-y-3.5" @submit.prevent="handleSubmitVehicle">
         <div class="grid grid-cols-2 gap-2">
           <button
             type="button"
@@ -332,6 +443,17 @@ async function handleSetDefault(id: string) {
 
         <label class="flex items-center gap-3 min-h-12 px-3 rounded-xl bg-slate-950 border border-slate-800 cursor-pointer">
           <input
+            v-model="modoUsoSevero"
+            type="checkbox"
+            class="w-5 h-5 accent-amber-400 rounded"
+          />
+          <span class="text-sm font-medium text-slate-200">
+            Modo uso severo (trilha, poeira, serra)
+          </span>
+        </label>
+
+        <label class="flex items-center gap-3 min-h-12 px-3 rounded-xl bg-slate-950 border border-slate-800 cursor-pointer">
+          <input
             v-model="isDefault"
             type="checkbox"
             class="w-5 h-5 accent-cyan-400 rounded"
@@ -354,7 +476,13 @@ async function handleSetDefault(id: string) {
           :disabled="saving"
           class="w-full min-h-13 rounded-xl bg-cyan-400 hover:bg-cyan-300 active:scale-[0.99] text-slate-950 font-extrabold text-base transition disabled:opacity-50"
         >
-          {{ saving ? 'Salvando...' : 'Salvar Veículo' }}
+          {{
+            saving
+              ? 'Salvando...'
+              : isEditing
+                ? 'Salvar Alterações'
+                : 'Salvar Veículo'
+          }}
         </button>
       </form>
     </section>
@@ -383,7 +511,7 @@ async function handleSetDefault(id: string) {
           class="rounded-2xl bg-slate-900 border p-4 space-y-3 transition"
           :class="activeVehicle?.id === vehicle.id ? 'border-cyan-400/70' : 'border-slate-800'"
         >
-          <div class="flex items-start justify-between gap-3">
+          <div class="flex items-start justify-between gap-2">
             <div class="flex items-center gap-3 min-w-0">
               <div class="w-10 h-10 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-center shrink-0">
                 <component
@@ -393,7 +521,7 @@ async function handleSetDefault(id: string) {
                 />
               </div>
               <div class="min-w-0">
-                <div class="flex items-center gap-2 flex-wrap">
+                <div class="flex items-center gap-1.5 flex-wrap">
                   <h3 class="font-bold text-base text-slate-50 truncate">
                     {{ vehicle.apelido }}
                   </h3>
@@ -409,6 +537,12 @@ async function handleSetDefault(id: string) {
                   >
                     Ativo
                   </span>
+                  <span
+                    v-if="vehicle.modo_uso_severo"
+                    class="px-2 py-0.5 rounded-md bg-slate-800 border border-amber-500/40 text-amber-200 text-[11px] font-semibold"
+                  >
+                    Uso Severo
+                  </span>
                 </div>
                 <p class="text-xs text-slate-400 truncate">
                   {{ vehicle.marca }} {{ vehicle.modelo }}
@@ -417,16 +551,81 @@ async function handleSetDefault(id: string) {
                 </p>
               </div>
             </div>
+
+            <div class="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                class="min-h-11 min-w-11 px-2.5 rounded-xl bg-slate-950 border border-slate-800 hover:border-cyan-400/60 text-slate-300 hover:text-cyan-300 flex items-center justify-center gap-1 text-xs font-semibold transition"
+                aria-label="Editar veículo"
+                @click="startEditVehicle(vehicle)"
+              >
+                <Pencil class="w-4 h-4" />
+                <span class="hidden sm:inline">Editar</span>
+              </button>
+
+              <button
+                type="button"
+                class="min-h-11 min-w-11 px-2.5 rounded-xl bg-slate-950 border border-slate-800 hover:border-red-500/60 text-slate-300 hover:text-red-300 flex items-center justify-center gap-1 text-xs font-semibold transition"
+                aria-label="Excluir veículo"
+                @click="confirmDeleteId = confirmDeleteId === vehicle.id ? null : vehicle.id"
+              >
+                <Trash2 class="w-4 h-4" />
+                <span class="hidden sm:inline">Excluir</span>
+              </button>
+            </div>
           </div>
 
           <div class="flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-300 tabular-nums">
-            <span>Tanque: <strong class="text-slate-100">{{ Number(vehicle.capacidade_tanque_litros).toFixed(1).replace('.', ',') }} L</strong></span>
+            <span>
+              Tanque:
+              <strong class="text-slate-100">{{ formatPtBr(vehicle.capacidade_tanque_litros, 1) }} L</strong>
+            </span>
             <span v-if="vehicle.reserva_litros !== null">
-              Reserva: <strong class="text-slate-100">{{ Number(vehicle.reserva_litros).toFixed(1).replace('.', ',') }} L</strong>
+              Reserva:
+              <strong class="text-slate-100">{{ formatPtBr(vehicle.reserva_litros, 1) }} L</strong>
             </span>
             <span v-if="vehicle.pressao_dianteiro_psi !== null || vehicle.pressao_traseiro_psi !== null">
-              Pneus: <strong class="text-slate-100">{{ vehicle.pressao_dianteiro_psi ?? '—' }} / {{ vehicle.pressao_traseiro_psi ?? '—' }} psi</strong>
+              Pneus:
+              <strong class="text-slate-100">
+                {{ vehicle.pressao_dianteiro_psi !== null ? formatPtBr(vehicle.pressao_dianteiro_psi, 1) : '—' }}
+                /
+                {{ vehicle.pressao_traseiro_psi !== null ? formatPtBr(vehicle.pressao_traseiro_psi, 1) : '—' }}
+                psi
+              </strong>
             </span>
+          </div>
+
+          <!-- Confirmação de exclusão em 2 etapas -->
+          <div
+            v-if="confirmDeleteId === vehicle.id"
+            class="rounded-xl bg-red-500/15 border border-red-500/40 p-3 space-y-2.5"
+          >
+            <div class="flex items-start gap-2 text-xs text-red-200 leading-relaxed">
+              <AlertTriangle class="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
+              <span>
+                Excluir <strong class="text-slate-50">{{ vehicle.apelido }}</strong> apaga permanentemente todos os abastecimentos e fotos vinculados a ele.
+              </span>
+            </div>
+
+            <div class="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                :disabled="deletingId === vehicle.id"
+                class="min-h-12 rounded-xl bg-slate-900 border border-slate-700 text-slate-200 text-xs font-bold"
+                @click="confirmDeleteId = null"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                :disabled="deletingId === vehicle.id"
+                class="min-h-12 rounded-xl bg-red-500 hover:bg-red-400 text-slate-950 text-xs font-extrabold flex items-center justify-center gap-1.5"
+                @click="handleDeleteVehicle(vehicle)"
+              >
+                <LoaderCircle v-if="deletingId === vehicle.id" class="w-4 h-4 animate-spin" />
+                {{ deletingId === vehicle.id ? 'Excluindo...' : 'Confirmar exclusão' }}
+              </button>
+            </div>
           </div>
 
           <div class="grid grid-cols-2 gap-2 pt-1">
@@ -491,4 +690,3 @@ async function handleSetDefault(id: string) {
     </section>
   </div>
 </template>
-

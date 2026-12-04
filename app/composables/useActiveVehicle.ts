@@ -200,6 +200,89 @@ export function useActiveVehicle() {
     selectVehicle(id)
   }
 
+  async function updateVehicle(
+    id: string,
+    payload: Omit<VehicleUpdate, 'id' | 'user_id'>,
+  ): Promise<Vehicle> {
+    const uid = userId.value
+    if (!uid) {
+      throw new Error('Usuário não autenticado.')
+    }
+
+    if (payload.is_default === true) {
+      const { error: resetError } = await supabase
+        .from('veiculos')
+        .update({ is_default: false })
+        .eq('user_id', uid)
+        .eq('is_default', true)
+        .neq('id', id)
+
+      if (resetError) {
+        throw resetError
+      }
+    }
+
+    const { data, error: updateError } = await supabase
+      .from('veiculos')
+      .update(payload)
+      .eq('id', id)
+      .eq('user_id', uid)
+      .select('*')
+      .single()
+
+    if (updateError || !data) {
+      throw updateError ?? new Error('Não foi possível atualizar o veículo.')
+    }
+
+    const wasActive = activeVehicleId.value === id
+    await fetchVehicles(true)
+    if (wasActive) {
+      selectVehicle(data.id)
+    }
+    return data
+  }
+
+  async function deleteVehicle(id: string): Promise<void> {
+    const uid = userId.value
+    if (!uid) {
+      throw new Error('Usuário não autenticado.')
+    }
+
+    try {
+      const folder = `${uid}/${id}`
+      const { data: files } = await supabase.storage.from('abastecimentos-fotos').list(folder)
+      if (files && files.length > 0) {
+        const paths = files.map((file) => `${folder}/${file.name}`)
+        await supabase.storage.from('abastecimentos-fotos').remove(paths)
+      }
+    } catch {
+      // Nao bloqueia a exclusao do veiculo caso nao haja fotos no bucket
+    }
+
+    const { error: deleteError } = await supabase
+      .from('veiculos')
+      .delete()
+      .eq('id', id)
+      .eq('user_id', uid)
+
+    if (deleteError) {
+      throw deleteError
+    }
+
+    if (readPersistedActiveId() === id) {
+      persistActiveId(null)
+    }
+    if (activeVehicleId.value === id) {
+      activeVehicleId.value = null
+    }
+
+    const remaining = await fetchVehicles(true)
+    const firstRemaining = remaining[0]
+    if (firstRemaining && !remaining.some((v) => v.is_default)) {
+      await setDefaultVehicle(firstRemaining.id)
+    }
+  }
+
   return {
     vehicles: readonly(vehicles),
     activeVehicle,
@@ -210,6 +293,8 @@ export function useActiveVehicle() {
     fetchVehicles,
     selectVehicle,
     createVehicle,
+    updateVehicle,
+    deleteVehicle,
     setDefaultVehicle,
   }
 }

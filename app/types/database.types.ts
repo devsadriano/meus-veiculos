@@ -89,6 +89,34 @@ export type Database = {
           },
         ]
       }
+      perfis: {
+        Row: {
+          created_at: string
+          desativada_em: string | null
+          id: string
+          nome: string | null
+          status: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          desativada_em?: string | null
+          id: string
+          nome?: string | null
+          status?: string
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          desativada_em?: string | null
+          id?: string
+          nome?: string | null
+          status?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
       veiculos: {
         Row: {
           ano: number | null

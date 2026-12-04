@@ -1,0 +1,224 @@
+import type { Database, Tables } from '~/types/database.types'
+
+export type UserProfile = Tables<'perfis'>
+
+export function useUserProfile() {
+  const supabase = useSupabaseClient<Database>()
+  const user = useSupabaseUser()
+
+  const profile = useState<UserProfile | null>('user-profile:data', () => null)
+  const loading = useState<boolean>('user-profile:loading', () => false)
+  const loaded = useState<boolean>('user-profile:loaded', () => false)
+
+  const userId = computed(() => user.value?.sub ?? null)
+
+  const metadataName = computed(() => {
+    const meta = user.value?.user_metadata as Record<string, unknown> | undefined
+    const raw = meta?.nome
+    return typeof raw === 'string' && raw.trim() ? raw.trim() : null
+  })
+
+  const displayName = computed(() => {
+    if (profile.value?.nome?.trim()) {
+      return profile.value.nome.trim()
+    }
+    if (metadataName.value) {
+      return metadataName.value
+    }
+    if (user.value?.email) {
+      return user.value.email.split('@')[0] || 'Minha Conta'
+    }
+    return 'Minha Conta'
+  })
+
+  const isDeactivated = computed(() => profile.value?.status === 'desativada')
+
+  async function fetchProfile(force = false): Promise<UserProfile | null> {
+    const uid = userId.value
+    if (!uid) {
+      profile.value = null
+      loaded.value = false
+      return null
+    }
+
+    if (loaded.value && !force && profile.value?.id === uid) {
+      return profile.value
+    }
+
+    loading.value = true
+    try {
+      const { data, error } = await supabase
+        .from('perfis')
+        .select('*')
+        .eq('id', uid)
+        .maybeSingle()
+
+      if (error) {
+        throw error
+      }
+
+      if (data) {
+        profile.value = data
+        loaded.value = true
+        return data
+      }
+
+      const fallbackName = metadataName.value || user.value?.email?.split('@')[0] || null
+      const { data: inserted, error: insertError } = await supabase
+        .from('perfis')
+        .upsert(
+          {
+            id: uid,
+            nome: fallbackName,
+            status: 'ativa',
+          },
+          { onConflict: 'id' },
+        )
+        .select('*')
+        .single()
+
+      if (insertError) {
+        throw insertError
+      }
+
+      profile.value = inserted
+      loaded.value = true
+      return inserted
+    } catch {
+      loaded.value = true
+      return profile.value
+    } finally {
+      loading.value = false
+    }
+  }
+
+  async function updateName(nome: string): Promise<void> {
+    const uid = userId.value
+    if (!uid) {
+      throw new Error('Usuário não autenticado.')
+    }
+
+    const trimmed = nome.trim()
+    if (!trimmed) {
+      throw new Error('Informe um nome válido.')
+    }
+
+    const { data, error: upsertError } = await supabase
+      .from('perfis')
+      .upsert(
+        {
+          id: uid,
+          nome: trimmed,
+          status: profile.value?.status ?? 'ativa',
+        },
+        { onConflict: 'id' },
+      )
+      .select('*')
+      .single()
+
+    if (upsertError) {
+      throw upsertError
+    }
+
+    const { error: authError } = await supabase.auth.updateUser({
+      data: { nome: trimmed },
+    })
+
+    if (authError) {
+      throw authError
+    }
+
+    profile.value = data
+  }
+
+  async function updateEmail(newEmail: string): Promise<void> {
+    const trimmed = newEmail.trim()
+    if (!trimmed) {
+      throw new Error('Informe o novo e-mail.')
+    }
+
+    const redirectTo = import.meta.client ? `${window.location.origin}/confirm` : undefined
+    const { error } = await supabase.auth.updateUser(
+      { email: trimmed },
+      redirectTo ? { emailRedirectTo: redirectTo } : undefined,
+    )
+
+    if (error) {
+      throw error
+    }
+  }
+
+  async function updatePassword(newPassword: string): Promise<void> {
+    if (newPassword.length < 6) {
+      throw new Error('A senha deve ter pelo menos 6 caracteres.')
+    }
+
+    const { error } = await supabase.auth.updateUser({
+      password: newPassword,
+    })
+
+    if (error) {
+      throw error
+    }
+  }
+
+  function clearSessionState() {
+    profile.value = null
+    loaded.value = false
+    useState<unknown[]>('active-vehicle:list').value = []
+    useState<string | null>('active-vehicle:id').value = null
+    useState<boolean>('active-vehicle:initialized').value = false
+    useState<unknown[]>('fuel-stats:remote').value = []
+    useState<string | null>('fuel-stats:loaded-vehicle-id').value = null
+  }
+
+  async function signOutAccount(redirectPath = '/login'): Promise<void> {
+    try {
+      await supabase.auth.signOut({ scope: 'local' })
+    } catch {
+      // Garante limpeza local mesmo se o servidor rejeitar o token
+    }
+    clearSessionState()
+    await navigateTo(redirectPath, { replace: true })
+  }
+
+  async function deactivateAccount(): Promise<void> {
+    const uid = userId.value
+    if (!uid) {
+      throw new Error('Usuário não autenticado.')
+    }
+
+    const { error } = await supabase
+      .from('perfis')
+      .upsert(
+        {
+          id: uid,
+          nome: displayName.value,
+          status: 'desativada',
+          desativada_em: new Date().toISOString(),
+        },
+        { onConflict: 'id' },
+      )
+
+    if (error) {
+      throw error
+    }
+
+    await signOutAccount('/login?desativada=1')
+  }
+
+  return {
+    profile: readonly(profile),
+    loading: readonly(loading),
+    loaded: readonly(loaded),
+    displayName,
+    isDeactivated,
+    fetchProfile,
+    updateName,
+    updateEmail,
+    updatePassword,
+    deactivateAccount,
+    signOutAccount,
+  }
+}
+

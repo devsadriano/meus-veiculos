@@ -21,3 +21,4 @@ Aplicativo web instalável (PWA), mobile-first e offline-first para gestão pess
 - `npm run test` — testes unitários (`vitest run`)
 - `npm run typecheck` — verificação TypeScript (`nuxt typecheck`)
 - `npm run build` — build de produção + geração do Service Worker PWA
+
