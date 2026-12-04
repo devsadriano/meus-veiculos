@@ -1,0 +1,293 @@
+export type Json =
+  | string
+  | number
+  | boolean
+  | null
+  | { [key: string]: Json | undefined }
+  | Json[]
+
+export type Database = {
+  // Allows to automatically instantiate createClient with right options
+  // instead of createClient<Database, { PostgrestVersion: 'XX' }>(URL, KEY)
+  __InternalSupabase: {
+    PostgrestVersion: "17.1"
+  }
+  public: {
+    Tables: {
+      abastecimentos: {
+        Row: {
+          created_at: string
+          data_hora: string
+          falta_painel: boolean
+          foto_bomba_url: string | null
+          foto_painel_url: string | null
+          id: string
+          litros: number | null
+          observacoes: string | null
+          odo_km: number | null
+          posto_nome: string | null
+          preco_litro: number | null
+          sync_status: string
+          tanque_cheio: boolean
+          tipo_combustivel: string | null
+          updated_at: string
+          user_id: string
+          valor_pago: number
+          veiculo_id: string
+          viagem_id: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          data_hora: string
+          falta_painel?: boolean
+          foto_bomba_url?: string | null
+          foto_painel_url?: string | null
+          id?: string
+          litros?: number | null
+          observacoes?: string | null
+          odo_km?: number | null
+          posto_nome?: string | null
+          preco_litro?: number | null
+          sync_status?: string
+          tanque_cheio?: boolean
+          tipo_combustivel?: string | null
+          updated_at?: string
+          user_id: string
+          valor_pago: number
+          veiculo_id: string
+          viagem_id?: string | null
+        }
+        Update: {
+          created_at?: string
+          data_hora?: string
+          falta_painel?: boolean
+          foto_bomba_url?: string | null
+          foto_painel_url?: string | null
+          id?: string
+          litros?: number | null
+          observacoes?: string | null
+          odo_km?: number | null
+          posto_nome?: string | null
+          preco_litro?: number | null
+          sync_status?: string
+          tanque_cheio?: boolean
+          tipo_combustivel?: string | null
+          updated_at?: string
+          user_id?: string
+          valor_pago?: number
+          veiculo_id?: string
+          viagem_id?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "abastecimentos_veiculo_id_fkey"
+            columns: ["veiculo_id"]
+            isOneToOne: false
+            referencedRelation: "veiculos"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      veiculos: {
+        Row: {
+          ano: number | null
+          apelido: string
+          capacidade_tanque_litros: number
+          created_at: string
+          data_emissao_nf: string | null
+          data_entrega: string | null
+          id: string
+          is_default: boolean
+          marca: string
+          modelo: string
+          modo_uso_severo: boolean
+          placa: string | null
+          pressao_dianteiro_psi: number | null
+          pressao_traseiro_psi: number | null
+          reserva_litros: number | null
+          tipo: string
+          updated_at: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          ano?: number | null
+          apelido: string
+          capacidade_tanque_litros: number
+          created_at?: string
+          data_emissao_nf?: string | null
+          data_entrega?: string | null
+          id?: string
+          is_default?: boolean
+          marca: string
+          modelo: string
+          modo_uso_severo?: boolean
+          placa?: string | null
+          pressao_dianteiro_psi?: number | null
+          pressao_traseiro_psi?: number | null
+          reserva_litros?: number | null
+          tipo: string
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          ano?: number | null
+          apelido?: string
+          capacidade_tanque_litros?: number
+          created_at?: string
+          data_emissao_nf?: string | null
+          data_entrega?: string | null
+          id?: string
+          is_default?: boolean
+          marca?: string
+          modelo?: string
+          modo_uso_severo?: boolean
+          placa?: string | null
+          pressao_dianteiro_psi?: number | null
+          pressao_traseiro_psi?: number | null
+          reserva_litros?: number | null
+          tipo?: string
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
+    }
+    Views: {
+      [_ in never]: never
+    }
+    Functions: {
+      [_ in never]: never
+    }
+    Enums: {
+      [_ in never]: never
+    }
+    CompositeTypes: {
+      [_ in never]: never
+    }
+  }
+}
+
+type DatabaseWithoutInternals = Omit<Database, "__InternalSupabase">
+
+type DefaultSchema = DatabaseWithoutInternals[Extract<keyof Database, "public">]
+
+export type Tables<
+  DefaultSchemaTableNameOrOptions extends
+    | keyof (DefaultSchema["Tables"] & DefaultSchema["Views"])
+    | { schema: keyof DatabaseWithoutInternals },
+  TableName extends (DefaultSchemaTableNameOrOptions extends {
+    schema: keyof DatabaseWithoutInternals
+  }
+    ? keyof (DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"] &
+        DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Views"])
+    : never) = never,
+> = DefaultSchemaTableNameOrOptions extends {
+  schema: keyof DatabaseWithoutInternals
+}
+  ? (DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"] &
+      DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Views"])[TableName] extends {
+      Row: infer R
+    }
+    ? R
+    : never
+  : DefaultSchemaTableNameOrOptions extends keyof (DefaultSchema["Tables"] &
+        DefaultSchema["Views"])
+    ? (DefaultSchema["Tables"] &
+        DefaultSchema["Views"])[DefaultSchemaTableNameOrOptions] extends {
+        Row: infer R
+      }
+      ? R
+      : never
+    : never
+
+export type TablesInsert<
+  DefaultSchemaTableNameOrOptions extends
+    | keyof DefaultSchema["Tables"]
+    | { schema: keyof DatabaseWithoutInternals },
+  TableName extends (DefaultSchemaTableNameOrOptions extends {
+    schema: keyof DatabaseWithoutInternals
+  }
+    ? keyof DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"]
+    : never) = never,
+> = DefaultSchemaTableNameOrOptions extends {
+  schema: keyof DatabaseWithoutInternals
+}
+  ? DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"][TableName] extends {
+      Insert: infer I
+    }
+    ? I
+    : never
+  : DefaultSchemaTableNameOrOptions extends keyof DefaultSchema["Tables"]
+    ? DefaultSchema["Tables"][DefaultSchemaTableNameOrOptions] extends {
+        Insert: infer I
+      }
+      ? I
+      : never
+    : never
+
+export type TablesUpdate<
+  DefaultSchemaTableNameOrOptions extends
+    | keyof DefaultSchema["Tables"]
+    | { schema: keyof DatabaseWithoutInternals },
+  TableName extends (DefaultSchemaTableNameOrOptions extends {
+    schema: keyof DatabaseWithoutInternals
+  }
+    ? keyof DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"]
+    : never) = never,
+> = DefaultSchemaTableNameOrOptions extends {
+  schema: keyof DatabaseWithoutInternals
+}
+  ? DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"][TableName] extends {
+      Update: infer U
+    }
+    ? U
+    : never
+  : DefaultSchemaTableNameOrOptions extends keyof DefaultSchema["Tables"]
+    ? DefaultSchema["Tables"][DefaultSchemaTableNameOrOptions] extends {
+        Update: infer U
+      }
+      ? U
+      : never
+    : never
+
+export type Enums<
+  DefaultSchemaEnumNameOrOptions extends
+    | keyof DefaultSchema["Enums"]
+    | { schema: keyof DatabaseWithoutInternals },
+  EnumName extends (DefaultSchemaEnumNameOrOptions extends {
+    schema: keyof DatabaseWithoutInternals
+  }
+    ? keyof DatabaseWithoutInternals[DefaultSchemaEnumNameOrOptions["schema"]]["Enums"]
+    : never) = never,
+> = DefaultSchemaEnumNameOrOptions extends {
+  schema: keyof DatabaseWithoutInternals
+}
+  ? DatabaseWithoutInternals[DefaultSchemaEnumNameOrOptions["schema"]]["Enums"][EnumName]
+  : DefaultSchemaEnumNameOrOptions extends keyof DefaultSchema["Enums"]
+    ? DefaultSchema["Enums"][DefaultSchemaEnumNameOrOptions]
+    : never
+
+export type CompositeTypes<
+  PublicCompositeTypeNameOrOptions extends
+    | keyof DefaultSchema["CompositeTypes"]
+    | { schema: keyof DatabaseWithoutInternals },
+  CompositeTypeName extends (PublicCompositeTypeNameOrOptions extends {
+    schema: keyof DatabaseWithoutInternals
+  }
+    ? keyof DatabaseWithoutInternals[PublicCompositeTypeNameOrOptions["schema"]]["CompositeTypes"]
+    : never) = never,
+> = PublicCompositeTypeNameOrOptions extends {
+  schema: keyof DatabaseWithoutInternals
+}
+  ? DatabaseWithoutInternals[PublicCompositeTypeNameOrOptions["schema"]]["CompositeTypes"][CompositeTypeName]
+  : PublicCompositeTypeNameOrOptions extends keyof DefaultSchema["CompositeTypes"]
+    ? DefaultSchema["CompositeTypes"][PublicCompositeTypeNameOrOptions]
+    : never
+
+export const Constants = {
+  public: {
+    Enums: {},
+  },
+} as const

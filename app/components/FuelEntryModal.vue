@@ -1,0 +1,1364 @@
+<script setup lang="ts">
+import {
+  AlertTriangle,
+  ArrowRightLeft,
+  Bike,
+  Camera,
+  Car,
+  Check,
+  LoaderCircle,
+  Sparkles,
+  Trash2,
+  WifiOff,
+  X,
+} from 'lucide-vue-next'
+import {
+  FUEL_TYPE_OPTIONS,
+  estimateFuelPreview,
+  extractRecentStations,
+  findChronologicalOdoBounds,
+  findLastPriceForFuel,
+  parsePtBrNumber,
+  recalculateFuelTriangle,
+  validateFuelEntry,
+  type FuelEntryRecord,
+  type FuelTriangleField,
+  type FuelType,
+  type VehicleCapacityInfo,
+} from '~/utils/fuelCalculations'
+import type { ProcessedFuelPhoto } from '~/composables/useImageExif'
+
+interface OcrApiResponse {
+  litros: number | null
+  preco_litro: number | null
+  valor_pago: number | null
+  odo_km: number | null
+  pressao_dianteiro: number | null
+  pressao_traseiro: number | null
+}
+
+const props = defineProps<{
+  editingEntry?: FuelEntryRecord | null
+}>()
+
+const isOpen = defineModel<boolean>({ required: true })
+
+const emit = defineEmits<{
+  saved: [result: { id: string; status: 'synced' | 'pending'; vehicleId: string; isEdit: boolean }]
+  deleted: [entryId: string]
+}>()
+
+const { vehicles, activeVehicle, selectVehicle } = useActiveVehicle()
+const { isOnline } = useNetworkStatus()
+const { processImageFile, revokePhotoPreview } = useImageExif()
+const { saveFuelEntry, updateFuelEntry } = useFuelQueue()
+const { combinedEntries, deleteFuelEntry } = useFuelStats()
+
+const bombaInputRef = ref<HTMLInputElement | null>(null)
+const painelInputRef = ref<HTMLInputElement | null>(null)
+
+const selectedVehicleId = ref<string>('')
+
+const bombaPhoto = ref<ProcessedFuelPhoto | null>(null)
+const painelPhoto = ref<ProcessedFuelPhoto | null>(null)
+const processingPhoto = ref<'bomba' | 'painel' | null>(null)
+const ocrLoading = ref(false)
+const ocrError = ref<string | null>(null)
+const ocrApplied = ref(false)
+
+const precoLitroStr = ref('')
+const valorPagoStr = ref('')
+const litrosStr = ref('')
+const autoCalculatedField = ref<FuelTriangleField | null>(null)
+
+const tipoCombustivel = ref<FuelType>('gasolina_comum')
+const odoKmStr = ref('')
+const tanqueCheio = ref(true)
+const faltaPainel = ref(false)
+const dataStr = ref('')
+const horaStr = ref('')
+const dateEditedManually = ref(false)
+const postoNome = ref('')
+const observacoes = ref('')
+const confirmIncompatibleTank = ref(false)
+
+const saving = ref(false)
+const deleting = ref(false)
+const confirmDelete = ref(false)
+const submitError = ref<string | null>(null)
+
+const isEditing = computed(() => Boolean(props.editingEntry))
+const isEditingMarcoInicial = computed(() => Boolean(props.editingEntry && props.editingEntry.litros === null))
+
+function toDateInputValue(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+}
+
+function toTimeInputValue(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
+function formatNumberPtBr(value: number, decimals: number): string {
+  return value.toFixed(decimals).replace('.', ',')
+}
+
+function isFuelType(val: string | null | undefined): val is FuelType {
+  return FUEL_TYPE_OPTIONS.some((opt) => opt.value === val)
+}
+
+function loadSavedFuelType(vehicleId: string): FuelType {
+  if (!import.meta.client || !vehicleId) {
+    return 'gasolina_comum'
+  }
+  try {
+    const stored = localStorage.getItem(`meus_veiculos:last_fuel_type:${vehicleId}`)
+    return isFuelType(stored) ? stored : 'gasolina_comum'
+  } catch {
+    return 'gasolina_comum'
+  }
+}
+
+function persistFuelType(vehicleId: string, fuel: FuelType) {
+  if (!import.meta.client || !vehicleId) {
+    return
+  }
+  try {
+    localStorage.setItem(`meus_veiculos:last_fuel_type:${vehicleId}`, fuel)
+  } catch {
+    // Ignora erro de localStorage
+  }
+}
+
+function clearPhotos() {
+  if (bombaPhoto.value) {
+    revokePhotoPreview(bombaPhoto.value.previewUrl)
+    bombaPhoto.value = null
+  }
+  if (painelPhoto.value) {
+    revokePhotoPreview(painelPhoto.value.previewUrl)
+    painelPhoto.value = null
+  }
+}
+
+function initializeForm() {
+  clearPhotos()
+  const editing = props.editingEntry
+
+  if (editing) {
+    selectedVehicleId.value = editing.veiculo_id
+    tipoCombustivel.value = isFuelType(editing.tipo_combustivel)
+      ? editing.tipo_combustivel
+      : loadSavedFuelType(editing.veiculo_id)
+    precoLitroStr.value =
+      editing.preco_litro !== null && editing.preco_litro !== undefined
+        ? formatNumberPtBr(Number(editing.preco_litro), 3)
+        : ''
+    valorPagoStr.value = formatNumberPtBr(Number(editing.valor_pago), 2)
+    litrosStr.value =
+      editing.litros !== null && editing.litros !== undefined
+        ? formatNumberPtBr(Number(editing.litros), 3)
+        : ''
+    autoCalculatedField.value = null
+    faltaPainel.value = editing.falta_painel
+    odoKmStr.value =
+      editing.odo_km !== null && editing.odo_km !== undefined ? String(editing.odo_km) : ''
+    tanqueCheio.value = editing.tanque_cheio
+    const parsedDate = new Date(editing.data_hora)
+    const refDate = Number.isNaN(parsedDate.getTime()) ? new Date() : parsedDate
+    dataStr.value = toDateInputValue(refDate)
+    horaStr.value = toTimeInputValue(refDate)
+    dateEditedManually.value = true
+    postoNome.value = editing.posto_nome ?? ''
+    observacoes.value = editing.observacoes ?? ''
+  } else {
+    const initialVehicleId = activeVehicle.value?.id ?? vehicles.value[0]?.id ?? ''
+    selectedVehicleId.value = initialVehicleId
+    tipoCombustivel.value = loadSavedFuelType(initialVehicleId)
+    precoLitroStr.value = ''
+    valorPagoStr.value = ''
+    litrosStr.value = ''
+    autoCalculatedField.value = null
+    odoKmStr.value = ''
+    tanqueCheio.value = true
+    faltaPainel.value = false
+    const now = new Date()
+    dataStr.value = toDateInputValue(now)
+    horaStr.value = toTimeInputValue(now)
+    dateEditedManually.value = false
+    postoNome.value = ''
+    observacoes.value = ''
+  }
+
+  confirmIncompatibleTank.value = false
+  ocrLoading.value = false
+  ocrError.value = null
+  ocrApplied.value = false
+  saving.value = false
+  deleting.value = false
+  confirmDelete.value = false
+  submitError.value = null
+}
+
+watch(isOpen, (open) => {
+  if (open) {
+    initializeForm()
+  } else {
+    clearPhotos()
+  }
+})
+
+watch(selectedVehicleId, (vid) => {
+  confirmIncompatibleTank.value = false
+  if (!vid || isEditing.value) {
+    return
+  }
+  tipoCombustivel.value = loadSavedFuelType(vid)
+})
+
+watch(faltaPainel, (missing) => {
+  if (missing) {
+    odoKmStr.value = ''
+  }
+})
+
+onBeforeUnmount(() => {
+  clearPhotos()
+})
+
+const selectedVehicle = computed(() => {
+  return vehicles.value.find((v) => v.id === selectedVehicleId.value) ?? activeVehicle.value ?? null
+})
+
+const allVehicleCapacities = computed<VehicleCapacityInfo[]>(() => {
+  return vehicles.value.map((v) => ({
+    id: v.id,
+    apelido: v.apelido,
+    tipo: v.tipo,
+    capacidade_tanque_litros: Number(v.capacidade_tanque_litros),
+  }))
+})
+
+const parsedLitros = computed(() => parsePtBrNumber(litrosStr.value))
+const parsedPrecoLitro = computed(() => parsePtBrNumber(precoLitroStr.value))
+const parsedValorPago = computed(() => parsePtBrNumber(valorPagoStr.value))
+const parsedOdoKm = computed(() => {
+  if (faltaPainel.value) {
+    return null
+  }
+  const num = parsePtBrNumber(odoKmStr.value)
+  return num !== null ? Math.round(num) : null
+})
+
+const targetDateIso = computed<string>(() => {
+  if (!dataStr.value) {
+    return new Date().toISOString()
+  }
+  const local = new Date(`${dataStr.value}T${horaStr.value || '12:00'}`)
+  return Number.isNaN(local.getTime()) ? new Date().toISOString() : local.toISOString()
+})
+
+const odoBounds = computed(() => {
+  const vid = selectedVehicle.value?.id
+  if (!vid) {
+    return {
+      prevOdoKm: null,
+      nextOdoKm: null,
+      anchorOdoKm: null,
+      pendingLiters: 0,
+      pendingCost: 0,
+      pendingCount: 0,
+    }
+  }
+  return findChronologicalOdoBounds(
+    combinedEntries.value,
+    vid,
+    targetDateIso.value,
+    props.editingEntry?.id ?? null,
+  )
+})
+
+const recentStations = computed(() => {
+  const vid = selectedVehicle.value?.id
+  if (!vid) {
+    return []
+  }
+  return extractRecentStations(combinedEntries.value, vid, 4)
+})
+
+const lastPriceForFuel = computed(() => {
+  const vid = selectedVehicle.value?.id
+  if (!vid) {
+    return null
+  }
+  return findLastPriceForFuel(combinedEntries.value, vid, tipoCombustivel.value)
+})
+
+const previewEstimate = computed(() => {
+  return estimateFuelPreview(
+    {
+      litros: parsedLitros.value,
+      preco_litro: parsedPrecoLitro.value,
+      valor_pago: parsedValorPago.value,
+      odo_km: parsedOdoKm.value,
+      falta_painel: faltaPainel.value,
+      tanque_cheio: tanqueCheio.value,
+    },
+    odoBounds.value,
+  )
+})
+
+function onTriangleInput(changedField: FuelTriangleField) {
+  const next = recalculateFuelTriangle(
+    changedField,
+    {
+      preco_litro: parsedPrecoLitro.value,
+      valor_pago: parsedValorPago.value,
+      litros: parsedLitros.value,
+    },
+    autoCalculatedField.value,
+  )
+
+  autoCalculatedField.value = next.autoField
+
+  if (next.autoField === 'litros' && next.litros !== null) {
+    litrosStr.value = formatNumberPtBr(next.litros, 3)
+  } else if (next.autoField === 'valor_pago' && next.valor_pago !== null) {
+    valorPagoStr.value = formatNumberPtBr(next.valor_pago, 2)
+  } else if (next.autoField === 'preco_litro' && next.preco_litro !== null) {
+    precoLitroStr.value = formatNumberPtBr(next.preco_litro, 3)
+  }
+}
+
+function applyLastPrice() {
+  if (lastPriceForFuel.value === null) {
+    return
+  }
+  precoLitroStr.value = formatNumberPtBr(lastPriceForFuel.value, 3)
+  onTriangleInput('preco_litro')
+}
+
+const validation = computed(() => {
+  const current: VehicleCapacityInfo = selectedVehicle.value
+    ? {
+        id: selectedVehicle.value.id,
+        apelido: selectedVehicle.value.apelido,
+        tipo: selectedVehicle.value.tipo,
+        capacidade_tanque_litros: Number(selectedVehicle.value.capacidade_tanque_litros),
+      }
+    : {
+        id: 'none',
+        apelido: 'Veículo',
+        tipo: 'moto',
+        capacidade_tanque_litros: 20,
+      }
+
+  const baseInput = {
+    litros: isEditingMarcoInicial.value && !litrosStr.value.trim() ? 1 : parsedLitros.value,
+    preco_litro: parsedPrecoLitro.value,
+    valor_pago: parsedValorPago.value,
+    odo_km: parsedOdoKm.value,
+    falta_painel: faltaPainel.value,
+    tanque_cheio: tanqueCheio.value,
+  }
+
+  return validateFuelEntry(baseInput, current, allVehicleCapacities.value, odoBounds.value.prevOdoKm, {
+    nextOdoKm: odoBounds.value.nextOdoKm,
+    targetDateIso: targetDateIso.value,
+    existingEntries: combinedEntries.value,
+    excludeEntryId: props.editingEntry?.id ?? null,
+    lastPriceForFuel: lastPriceForFuel.value,
+    previewKmPorLitro: previewEstimate.value.kmPorLitro,
+    previewDistanceKm: previewEstimate.value.distanciaKm,
+  })
+})
+
+const smartWarnings = computed(() => {
+  const list: string[] = []
+  if (validation.value.pricePerLiterWarning) {
+    list.push(validation.value.pricePerLiterWarning)
+  }
+  if (validation.value.unrealisticConsumptionWarning) {
+    list.push(validation.value.unrealisticConsumptionWarning)
+  }
+  if (validation.value.futureDateWarning) {
+    list.push(validation.value.futureDateWarning)
+  }
+  if (validation.value.possibleDuplicateWarning) {
+    list.push(validation.value.possibleDuplicateWarning)
+  }
+  return list
+})
+
+const canSubmit = computed(() => {
+  if (!selectedVehicle.value || saving.value || deleting.value) {
+    return false
+  }
+  if (!validation.value.isValid) {
+    return false
+  }
+  if (validation.value.tankIncompatible && !confirmIncompatibleTank.value) {
+    return false
+  }
+  return true
+})
+
+async function handlePhotoSelect(kind: 'bomba' | 'painel', event: Event) {
+  const target = event.target as HTMLInputElement
+  const file = target.files?.[0]
+  target.value = ''
+  if (!file) {
+    return
+  }
+
+  processingPhoto.value = kind
+  ocrError.value = null
+  try {
+    const processed = await processImageFile(file)
+    if (kind === 'bomba') {
+      if (bombaPhoto.value) {
+        revokePhotoPreview(bombaPhoto.value.previewUrl)
+      }
+      bombaPhoto.value = processed
+    } else {
+      if (painelPhoto.value) {
+        revokePhotoPreview(painelPhoto.value.previewUrl)
+      }
+      painelPhoto.value = processed
+      faltaPainel.value = false
+    }
+
+    if (processed.exifDateFound && !dateEditedManually.value) {
+      dataStr.value = toDateInputValue(processed.capturedAt)
+      horaStr.value = toTimeInputValue(processed.capturedAt)
+    }
+  } catch (err) {
+    ocrError.value = err instanceof Error ? err.message : 'Erro ao processar a foto selecionada.'
+  } finally {
+    processingPhoto.value = null
+  }
+}
+
+function removePhoto(kind: 'bomba' | 'painel') {
+  if (kind === 'bomba' && bombaPhoto.value) {
+    revokePhotoPreview(bombaPhoto.value.previewUrl)
+    bombaPhoto.value = null
+  } else if (kind === 'painel' && painelPhoto.value) {
+    revokePhotoPreview(painelPhoto.value.previewUrl)
+    painelPhoto.value = null
+  }
+}
+
+function markMissingPanel() {
+  removePhoto('painel')
+  faltaPainel.value = true
+}
+
+function formatKb(bytes: number): string {
+  return `${Math.round(bytes / 1024)} KB`
+}
+
+async function runOcr() {
+  if (!bombaPhoto.value && !painelPhoto.value) {
+    return
+  }
+  if (!isOnline.value) {
+    ocrError.value = 'Você está offline. Preencha os números manualmente abaixo para salvar na fila.'
+    return
+  }
+
+  ocrLoading.value = true
+  ocrError.value = null
+  ocrApplied.value = false
+
+  try {
+    const result = await $fetch<OcrApiResponse>('/api/ocr-abastecimento', {
+      method: 'POST',
+      body: {
+        bombaBase64: bombaPhoto.value?.base64 ?? null,
+        painelBase64: painelPhoto.value?.base64 ?? null,
+        bombaMimeType: bombaPhoto.value?.mimeType,
+        painelMimeType: painelPhoto.value?.mimeType,
+      },
+    })
+
+    autoCalculatedField.value = null
+    if (result.litros !== null) {
+      litrosStr.value = formatNumberPtBr(result.litros, 3)
+    }
+    if (result.preco_litro !== null) {
+      precoLitroStr.value = formatNumberPtBr(result.preco_litro, 3)
+    }
+    if (result.valor_pago !== null) {
+      valorPagoStr.value = formatNumberPtBr(result.valor_pago, 2)
+    }
+    if (result.odo_km !== null) {
+      faltaPainel.value = false
+      odoKmStr.value = String(result.odo_km)
+    }
+
+    if (result.pressao_dianteiro !== null || result.pressao_traseiro !== null) {
+      const d = result.pressao_dianteiro !== null ? String(result.pressao_dianteiro) : '—'
+      const t = result.pressao_traseiro !== null ? String(result.pressao_traseiro) : '—'
+      const tpmsNote = `Pneus: ${d}/${t} psi`
+      if (!observacoes.value.includes('Pneus:')) {
+        observacoes.value = observacoes.value.trim() ? `${observacoes.value.trim()} | ${tpmsNote}` : tpmsNote
+      }
+    }
+
+    ocrApplied.value = true
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Não foi possível ler as imagens.'
+    ocrError.value = `OCR indisponível (${message}). Você pode preencher manualmente abaixo.`
+  } finally {
+    ocrLoading.value = false
+  }
+}
+
+function handleSwitchVehicle(vehicleId: string) {
+  selectedVehicleId.value = vehicleId
+  confirmIncompatibleTank.value = false
+}
+
+async function handleSave() {
+  submitError.value = null
+  const vehicle = selectedVehicle.value
+  if (!vehicle || !canSubmit.value) {
+    return
+  }
+
+  saving.value = true
+  try {
+    const gpsNote = bombaPhoto.value?.gps ?? painelPhoto.value?.gps
+    let finalObs = observacoes.value.trim()
+    if (gpsNote && !finalObs.includes('GPS:')) {
+      const gpsLabel = `GPS: ${gpsNote.latitude.toFixed(5)}, ${gpsNote.longitude.toFixed(5)}`
+      finalObs = finalObs ? `${finalObs} | ${gpsLabel}` : gpsLabel
+    }
+
+    if (!isEditingMarcoInicial.value) {
+      persistFuelType(vehicle.id, tipoCombustivel.value)
+    }
+
+    const commonFields = {
+      veiculo_id: vehicle.id,
+      data_hora: targetDateIso.value,
+      odo_km: faltaPainel.value ? null : parsedOdoKm.value,
+      litros: isEditingMarcoInicial.value && !litrosStr.value.trim() ? null : parsedLitros.value,
+      preco_litro: parsedPrecoLitro.value,
+      valor_pago: parsedValorPago.value ?? 0,
+      tanque_cheio: tanqueCheio.value,
+      tipo_combustivel: isEditingMarcoInicial.value && !litrosStr.value.trim() ? null : tipoCombustivel.value,
+      falta_painel: faltaPainel.value,
+      posto_nome: postoNome.value.trim() || null,
+      observacoes: finalObs || null,
+    }
+
+    if (props.editingEntry) {
+      const updated = await updateFuelEntry(props.editingEntry.id, {
+        payload: commonFields,
+        bombaBlob: bombaPhoto.value?.blob,
+        painelBlob: painelPhoto.value?.blob,
+      })
+
+      if (vehicle.id !== activeVehicle.value?.id) {
+        selectVehicle(vehicle.id)
+      }
+
+      isOpen.value = false
+      emit('saved', {
+        id: props.editingEntry.id,
+        status: updated.status,
+        vehicleId: vehicle.id,
+        isEdit: true,
+      })
+      return
+    }
+
+    const result = await saveFuelEntry({
+      payload: commonFields,
+      bombaBlob: bombaPhoto.value?.blob ?? null,
+      painelBlob: painelPhoto.value?.blob ?? null,
+    })
+
+    if (vehicle.id !== activeVehicle.value?.id) {
+      selectVehicle(vehicle.id)
+    }
+
+    isOpen.value = false
+    emit('saved', {
+      id: result.id,
+      status: result.status,
+      vehicleId: vehicle.id,
+      isEdit: false,
+    })
+  } catch (err) {
+    submitError.value = err instanceof Error ? err.message : 'Erro ao salvar abastecimento.'
+  } finally {
+    saving.value = false
+  }
+}
+
+async function handleDelete() {
+  if (!props.editingEntry || deleting.value) {
+    return
+  }
+
+  deleting.value = true
+  submitError.value = null
+  try {
+    const id = props.editingEntry.id
+    await deleteFuelEntry(props.editingEntry)
+    isOpen.value = false
+    emit('deleted', id)
+  } catch (err) {
+    submitError.value = err instanceof Error ? err.message : 'Erro ao excluir abastecimento.'
+  } finally {
+    deleting.value = false
+  }
+}
+</script>
+
+<template>
+  <Teleport to="body">
+    <div
+      v-if="isOpen"
+      class="fixed inset-0 z-50 bg-slate-950 text-slate-50 overflow-y-auto pt-safe pb-safe"
+      role="dialog"
+      aria-modal="true"
+      :aria-label="isEditing ? 'Editar abastecimento' : 'Novo abastecimento'"
+    >
+      <div class="w-full max-w-lg mx-auto px-4 py-4 space-y-5 pb-12">
+        <!-- Cabeçalho -->
+        <div class="flex items-center justify-between gap-3 border-b border-slate-800 pb-3">
+          <div>
+            <h2 class="text-xl font-extrabold text-slate-50">
+              {{ isEditing ? 'Editar Abastecimento' : 'Novo Abastecimento' }}
+            </h2>
+            <p class="text-xs text-slate-400">
+              {{
+                isEditing
+                  ? 'Corrija os dados e o consumo será recalculado na hora'
+                  : 'Foto dupla ou preenchimento manual rápido na bomba'
+              }}
+            </p>
+          </div>
+          <button
+            type="button"
+            class="min-h-12 min-w-12 rounded-xl bg-slate-900 border border-slate-700 flex items-center justify-center text-slate-300 hover:text-slate-50"
+            aria-label="Fechar"
+            @click="isOpen = false"
+          >
+            <X class="w-5 h-5" />
+          </button>
+        </div>
+
+        <!-- Seção 1: Veículo selecionado em destaque -->
+        <section class="rounded-2xl bg-slate-900 border border-slate-800 p-3.5 space-y-2.5">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-xs font-bold uppercase tracking-wider text-slate-400">
+              Veículo do lançamento
+            </span>
+            <span v-if="selectedVehicle" class="text-xs text-cyan-300 font-semibold tabular-nums">
+              Tanque {{ Number(selectedVehicle.capacidade_tanque_litros).toFixed(1).replace('.', ',') }} L
+            </span>
+          </div>
+
+          <div v-if="vehicles.length <= 1 && selectedVehicle" class="flex items-center gap-2.5">
+            <component
+              :is="selectedVehicle.tipo === 'carro' ? Car : Bike"
+              class="w-5 h-5 text-cyan-400 shrink-0"
+            />
+            <span class="font-bold text-base text-slate-50">
+              {{ selectedVehicle.apelido }}
+            </span>
+            <span class="text-xs text-slate-400 truncate">
+              {{ selectedVehicle.marca }} {{ selectedVehicle.modelo }}
+            </span>
+          </div>
+
+          <div v-else class="grid grid-cols-2 gap-2">
+            <button
+              v-for="v in vehicles"
+              :key="v.id"
+              type="button"
+              class="min-h-12 px-3 rounded-xl border text-left flex items-center gap-2 transition"
+              :class="
+                selectedVehicleId === v.id
+                  ? 'bg-cyan-500/15 border-cyan-400 text-slate-50'
+                  : 'bg-slate-950 border-slate-800 text-slate-300'
+              "
+              @click="handleSwitchVehicle(v.id)"
+            >
+              <component
+                :is="v.tipo === 'carro' ? Car : Bike"
+                class="w-4 h-4 shrink-0"
+                :class="selectedVehicleId === v.id ? 'text-cyan-400' : 'text-slate-400'"
+              />
+              <span class="font-bold text-sm truncate">{{ v.apelido }}</span>
+            </button>
+          </div>
+        </section>
+
+        <!-- Seção 2: Câmera Dupla (Bomba + Painel) -->
+        <section class="space-y-3">
+          <div class="grid grid-cols-2 gap-3">
+            <!-- Slot Foto 1: Bomba -->
+            <div class="rounded-2xl bg-slate-900 border border-slate-800 p-3 space-y-2">
+              <input
+                ref="bombaInputRef"
+                type="file"
+                accept="image/*"
+                capture="environment"
+                class="hidden"
+                @change="handlePhotoSelect('bomba', $event)"
+              />
+
+              <div class="flex items-center justify-between gap-1">
+                <span class="text-xs font-bold text-slate-200">1. Foto Bomba</span>
+                <button
+                  v-if="bombaPhoto"
+                  type="button"
+                  class="text-slate-400 hover:text-red-400 p-1"
+                  aria-label="Remover foto da bomba"
+                  @click="removePhoto('bomba')"
+                >
+                  <Trash2 class="w-4 h-4" />
+                </button>
+              </div>
+
+              <button
+                v-if="!bombaPhoto"
+                type="button"
+                :disabled="processingPhoto === 'bomba'"
+                class="w-full min-h-24 rounded-xl bg-slate-950 border border-dashed border-slate-700 hover:border-cyan-400 flex flex-col items-center justify-center gap-1.5 text-xs text-slate-300 transition"
+                @click="bombaInputRef?.click()"
+              >
+                <LoaderCircle v-if="processingPhoto === 'bomba'" class="w-5 h-5 text-cyan-400 animate-spin" />
+                <Camera v-else class="w-5 h-5 text-cyan-400" />
+                <span class="font-semibold">
+                  {{
+                    processingPhoto === 'bomba'
+                      ? 'Comprimindo...'
+                      : isEditing && editingEntry?.foto_bomba_url
+                        ? 'Substituir bomba'
+                        : 'Capturar bomba'
+                  }}
+                </span>
+              </button>
+
+              <div v-else class="space-y-1.5">
+                <img
+                  :src="bombaPhoto.previewUrl"
+                  alt="Prévia da foto da bomba"
+                  class="w-full h-24 object-cover rounded-xl border border-slate-700"
+                />
+                <p class="text-[11px] text-slate-400 tabular-nums">
+                  {{ formatKb(bombaPhoto.originalSize) }} → {{ formatKb(bombaPhoto.compressedSize) }}
+                </p>
+                <p v-if="bombaPhoto.exifDateFound" class="text-[11px] text-cyan-300 font-semibold">
+                  EXIF: {{ bombaPhoto.capturedAt.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) }}
+                </p>
+              </div>
+            </div>
+
+            <!-- Slot Foto 2: Painel -->
+            <div class="rounded-2xl bg-slate-900 border border-slate-800 p-3 space-y-2">
+              <input
+                ref="painelInputRef"
+                type="file"
+                accept="image/*"
+                capture="environment"
+                class="hidden"
+                @change="handlePhotoSelect('painel', $event)"
+              />
+
+              <div class="flex items-center justify-between gap-1">
+                <span class="text-xs font-bold text-slate-200">2. Foto Painel</span>
+                <button
+                  v-if="painelPhoto"
+                  type="button"
+                  class="text-slate-400 hover:text-red-400 p-1"
+                  aria-label="Remover foto do painel"
+                  @click="removePhoto('painel')"
+                >
+                  <Trash2 class="w-4 h-4" />
+                </button>
+              </div>
+
+              <button
+                v-if="!painelPhoto"
+                type="button"
+                :disabled="processingPhoto === 'painel'"
+                class="w-full min-h-24 rounded-xl bg-slate-950 border border-dashed border-slate-700 hover:border-cyan-400 flex flex-col items-center justify-center gap-1.5 text-xs text-slate-300 transition"
+                @click="painelInputRef?.click()"
+              >
+                <LoaderCircle v-if="processingPhoto === 'painel'" class="w-5 h-5 text-cyan-400 animate-spin" />
+                <Camera v-else class="w-5 h-5 text-cyan-400" />
+                <span class="font-semibold">
+                  {{
+                    processingPhoto === 'painel'
+                      ? 'Comprimindo...'
+                      : isEditing && editingEntry?.foto_painel_url
+                        ? 'Substituir painel'
+                        : 'Capturar painel'
+                  }}
+                </span>
+              </button>
+
+              <div v-else class="space-y-1.5">
+                <img
+                  :src="painelPhoto.previewUrl"
+                  alt="Prévia da foto do painel"
+                  class="w-full h-24 object-cover rounded-xl border border-slate-700"
+                />
+                <p class="text-[11px] text-slate-400 tabular-nums">
+                  {{ formatKb(painelPhoto.originalSize) }} → {{ formatKb(painelPhoto.compressedSize) }}
+                </p>
+                <p v-if="painelPhoto.exifDateFound" class="text-[11px] text-cyan-300 font-semibold">
+                  EXIF: {{ painelPhoto.capturedAt.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) }}
+                </p>
+              </div>
+
+              <button
+                v-if="!painelPhoto && !faltaPainel"
+                type="button"
+                class="w-full min-h-10 rounded-lg bg-slate-950 border border-slate-800 text-[11px] font-semibold text-amber-300 hover:border-amber-500/50"
+                @click="markMissingPanel"
+              >
+                Sem foto do painel
+              </button>
+            </div>
+          </div>
+
+          <!-- Botão OCR Gemini Flash -->
+          <div v-if="bombaPhoto || painelPhoto" class="space-y-2">
+            <button
+              v-if="isOnline"
+              type="button"
+              :disabled="ocrLoading"
+              class="w-full min-h-13 px-4 rounded-xl bg-slate-900 border border-cyan-400/60 hover:bg-slate-800 text-cyan-300 font-bold text-sm flex items-center justify-center gap-2 transition disabled:opacity-50"
+              @click="runOcr"
+            >
+              <LoaderCircle v-if="ocrLoading" class="w-4 h-4 animate-spin" />
+              <Sparkles v-else class="w-4 h-4" />
+              {{ ocrLoading ? 'Lendo fotos com Gemini Flash...' : 'Extrair dados com IA (Gemini Flash)' }}
+            </button>
+
+            <div
+              v-else
+              class="rounded-xl bg-amber-500/15 border border-amber-500/40 px-3.5 py-2.5 text-xs text-amber-200 flex items-center gap-2"
+            >
+              <WifiOff class="w-4 h-4 shrink-0 text-amber-300" />
+              <span>Sem conexão — preencha os valores manualmente abaixo; salvaremos na fila offline.</span>
+            </div>
+
+            <div
+              v-if="ocrApplied"
+              class="rounded-xl bg-emerald-500/15 border border-emerald-500/40 px-3.5 py-2 text-xs text-emerald-200 flex items-center gap-2"
+            >
+              <Check class="w-4 h-4 shrink-0 text-emerald-300" />
+              <span>Dados extraídos! Confira os números abaixo antes de salvar.</span>
+            </div>
+
+            <div
+              v-if="ocrError"
+              class="rounded-xl bg-amber-500/15 border border-amber-500/40 px-3.5 py-2.5 text-xs text-amber-200"
+            >
+              {{ ocrError }}
+            </div>
+          </div>
+        </section>
+
+        <!-- Alerta de Tanque Incompatível + Atalho Multi-Veículo -->
+        <section
+          v-if="validation.tankIncompatible && selectedVehicle"
+          class="rounded-2xl bg-amber-500/15 border border-amber-400 p-4 space-y-3"
+          role="alert"
+        >
+          <div class="flex items-start gap-2.5">
+            <AlertTriangle class="w-5 h-5 text-amber-300 shrink-0 mt-0.5" />
+            <div class="space-y-1">
+              <h3 class="text-sm font-extrabold text-amber-200">
+                Litragem incompatível com {{ selectedVehicle.apelido }}
+              </h3>
+              <p class="text-xs text-amber-100 leading-relaxed">
+                O volume informado excede o limite de {{ validation.maxTankLiters.toFixed(1).replace('.', ',') }} L
+                (tanque de {{ Number(selectedVehicle.capacidade_tanque_litros).toFixed(1).replace('.', ',') }} L + 5%).
+              </p>
+            </div>
+          </div>
+
+          <div v-if="validation.compatibleVehicles.length > 0" class="space-y-2">
+            <p class="text-[11px] font-bold uppercase tracking-wider text-amber-300">
+              Trocar lançamento para veículo compatível:
+            </p>
+            <div class="flex flex-col gap-2">
+              <button
+                v-for="compat in validation.compatibleVehicles"
+                :key="compat.id"
+                type="button"
+                class="w-full min-h-12 px-3.5 rounded-xl bg-amber-400 text-slate-950 font-extrabold text-sm flex items-center justify-between gap-2 active:scale-[0.99] transition"
+                @click="handleSwitchVehicle(compat.id)"
+              >
+                <span class="flex items-center gap-2">
+                  <ArrowRightLeft class="w-4 h-4" />
+                  Trocar para {{ compat.apelido }}
+                </span>
+                <span class="tabular-nums text-xs">
+                  Tanque {{ compat.capacidade_tanque_litros.toFixed(1).replace('.', ',') }} L
+                </span>
+              </button>
+            </div>
+          </div>
+
+          <label class="flex items-center gap-3 min-h-12 px-3 rounded-xl bg-slate-950/80 border border-amber-500/40 cursor-pointer">
+            <input
+              v-model="confirmIncompatibleTank"
+              type="checkbox"
+              class="w-5 h-5 accent-amber-400 rounded"
+            />
+            <span class="text-xs font-semibold text-amber-100">
+              Confirmar mesmo assim em {{ selectedVehicle.apelido }}
+            </span>
+          </label>
+        </section>
+
+        <!-- Seção 3: Revisão Humana -->
+        <form class="space-y-4" @submit.prevent="handleSave">
+          <!-- Combustível -->
+          <div v-if="!isEditingMarcoInicial" class="space-y-1.5">
+            <span class="block text-xs font-semibold text-slate-300">
+              Combustível *
+            </span>
+            <div class="grid grid-cols-2 gap-2">
+              <button
+                v-for="option in FUEL_TYPE_OPTIONS"
+                :key="option.value"
+                type="button"
+                class="min-h-12 px-3 rounded-xl border text-xs font-bold flex items-center justify-between gap-2 transition"
+                :class="
+                  tipoCombustivel === option.value
+                    ? 'bg-cyan-500/15 border-cyan-400 text-cyan-200'
+                    : 'bg-slate-900 border-slate-800 text-slate-300 hover:border-slate-700'
+                "
+                @click="tipoCombustivel = option.value"
+              >
+                <span class="truncate">{{ option.label }}</span>
+                <Check
+                  v-if="tipoCombustivel === option.value"
+                  class="w-4 h-4 text-cyan-400 shrink-0"
+                />
+              </button>
+            </div>
+          </div>
+
+          <!-- Triângulo Drivvo: Preço/L + Total Pago + Litros -->
+          <div class="space-y-1.5">
+            <div class="grid grid-cols-3 gap-2.5">
+              <div class="space-y-1">
+                <label for="fuel-preco" class="flex items-center justify-between gap-1 text-xs font-semibold text-slate-300">
+                  <span>Preço/L (R$)</span>
+                  <span
+                    v-if="autoCalculatedField === 'preco_litro'"
+                    class="px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-300 text-[10px] font-bold"
+                  >
+                    auto
+                  </span>
+                </label>
+                <input
+                  id="fuel-preco"
+                  v-model="precoLitroStr"
+                  type="text"
+                  inputmode="decimal"
+                  placeholder="8,850"
+                  class="w-full min-h-12 px-3 rounded-xl bg-slate-900 border border-slate-700 text-base text-slate-50 placeholder:text-slate-500 focus:outline-none focus:border-cyan-400 tabular-nums"
+                  @input="onTriangleInput('preco_litro')"
+                />
+              </div>
+
+              <div class="space-y-1">
+                <label for="fuel-valor" class="flex items-center justify-between gap-1 text-xs font-semibold text-slate-300">
+                  <span>Total (R$) *</span>
+                  <span
+                    v-if="autoCalculatedField === 'valor_pago'"
+                    class="px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-300 text-[10px] font-bold"
+                  >
+                    auto
+                  </span>
+                </label>
+                <input
+                  id="fuel-valor"
+                  v-model="valorPagoStr"
+                  type="text"
+                  inputmode="decimal"
+                  required
+                  placeholder="136,42"
+                  class="w-full min-h-12 px-3 rounded-xl bg-slate-900 border border-slate-700 text-base text-slate-50 placeholder:text-slate-500 focus:outline-none focus:border-cyan-400 tabular-nums"
+                  @input="onTriangleInput('valor_pago')"
+                />
+              </div>
+
+              <div class="space-y-1">
+                <label for="fuel-litros" class="flex items-center justify-between gap-1 text-xs font-semibold text-slate-300">
+                  <span>Litros {{ isEditingMarcoInicial ? '' : '*' }}</span>
+                  <span
+                    v-if="autoCalculatedField === 'litros'"
+                    class="px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-300 text-[10px] font-bold"
+                  >
+                    auto
+                  </span>
+                </label>
+                <input
+                  id="fuel-litros"
+                  v-model="litrosStr"
+                  type="text"
+                  inputmode="decimal"
+                  :required="!isEditingMarcoInicial"
+                  placeholder="15,415"
+                  class="w-full min-h-12 px-3 rounded-xl bg-slate-900 border border-slate-700 text-base text-slate-50 placeholder:text-slate-500 focus:outline-none focus:border-cyan-400 tabular-nums"
+                  @input="onTriangleInput('litros')"
+                />
+              </div>
+            </div>
+
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <p class="text-[11px] text-slate-400">
+                Preencha 2 campos (ex.: Preço/L + Total) que o 3º calcula sozinho.
+              </p>
+
+              <button
+                v-if="!precoLitroStr.trim() && lastPriceForFuel !== null"
+                type="button"
+                class="min-h-10 px-2.5 rounded-lg bg-slate-900 border border-cyan-500/40 text-cyan-300 text-[11px] font-bold hover:bg-slate-800 tabular-nums"
+                @click="applyLastPrice"
+              >
+                Usar último preço: R$ {{ lastPriceForFuel.toFixed(3).replace('.', ',') }}/L
+              </button>
+            </div>
+          </div>
+
+          <div
+            v-if="validation.priceMismatch && validation.expectedValorPago !== null"
+            class="rounded-xl bg-amber-500/15 border border-amber-500/40 px-3.5 py-2.5 text-xs text-amber-200 flex items-center justify-between gap-2"
+          >
+            <span>
+              Litros × Preço = <strong class="tabular-nums">R$ {{ validation.expectedValorPago.toFixed(2).replace('.', ',') }}</strong> (diferença &gt; R$ 0,10).
+            </span>
+            <button
+              type="button"
+              class="px-2.5 py-1.5 rounded-lg bg-amber-400 text-slate-950 font-bold text-[11px] shrink-0"
+              @click="valorPagoStr = formatNumberPtBr(validation.expectedValorPago, 2)"
+            >
+              Usar cálculo
+            </button>
+          </div>
+
+          <!-- Como foi o abastecimento: Completou o tanque? -->
+          <div v-if="!isEditingMarcoInicial" class="space-y-1.5">
+            <span class="block text-xs font-semibold text-slate-300">
+              Completou o tanque?
+            </span>
+            <div class="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                class="min-h-14 px-3 py-2 rounded-xl border text-left transition"
+                :class="
+                  tanqueCheio
+                    ? 'bg-cyan-500/15 border-cyan-400 text-slate-50'
+                    : 'bg-slate-900 border-slate-800 text-slate-300 hover:border-slate-700'
+                "
+                @click="tanqueCheio = true"
+              >
+                <span class="block text-xs font-extrabold" :class="tanqueCheio ? 'text-cyan-300' : 'text-slate-200'">
+                  Completou o tanque
+                </span>
+                <span class="block text-[11px] text-slate-400 leading-tight mt-0.5">
+                  Encheu até a trava · calcula média agora
+                </span>
+              </button>
+
+              <button
+                type="button"
+                class="min-h-14 px-3 py-2 rounded-xl border text-left transition"
+                :class="
+                  !tanqueCheio
+                    ? 'bg-amber-500/15 border-amber-400 text-slate-50'
+                    : 'bg-slate-900 border-slate-800 text-slate-300 hover:border-slate-700'
+                "
+                @click="tanqueCheio = false"
+              >
+                <span class="block text-xs font-extrabold" :class="!tanqueCheio ? 'text-amber-300' : 'text-slate-200'">
+                  Abastecimento parcial
+                </span>
+                <span class="block text-[11px] text-slate-400 leading-tight mt-0.5">
+                  Não encheu · consolida no próximo cheio
+                </span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Odômetro (km) com validação inline colada no campo -->
+          <div class="space-y-2">
+            <div class="space-y-1">
+              <div class="flex items-center justify-between gap-2">
+                <label for="fuel-odo" class="block text-xs font-semibold text-slate-300">
+                  Odômetro (km) {{ faltaPainel ? '' : '*' }}
+                </label>
+                <span
+                  v-if="odoBounds.prevOdoKm !== null && odoBounds.nextOdoKm !== null"
+                  class="text-[11px] text-slate-400 tabular-nums"
+                >
+                  Entre {{ odoBounds.prevOdoKm.toLocaleString('pt-BR') }} e {{ odoBounds.nextOdoKm.toLocaleString('pt-BR') }} km
+                </span>
+                <span
+                  v-else-if="odoBounds.prevOdoKm !== null"
+                  class="text-[11px] text-slate-400 tabular-nums"
+                >
+                  Anterior: {{ odoBounds.prevOdoKm.toLocaleString('pt-BR') }} km
+                </span>
+              </div>
+
+              <input
+                id="fuel-odo"
+                v-model="odoKmStr"
+                type="text"
+                inputmode="numeric"
+                :disabled="faltaPainel"
+                :required="!faltaPainel"
+                :placeholder="odoBounds.prevOdoKm !== null ? `Mínimo: ${odoBounds.prevOdoKm}` : 'Ex.: 1750'"
+                class="w-full min-h-12 px-3.5 rounded-xl bg-slate-900 border text-base text-slate-50 placeholder:text-slate-500 focus:outline-none tabular-nums disabled:opacity-45"
+                :class="
+                  validation.odoError && odoKmStr.trim()
+                    ? 'border-red-500 focus:border-red-400'
+                    : validation.odoEqualWarning
+                      ? 'border-amber-400 focus:border-amber-300'
+                      : 'border-slate-700 focus:border-cyan-400'
+                "
+              />
+
+              <p
+                v-if="validation.odoError && odoKmStr.trim()"
+                class="text-xs font-semibold text-red-300"
+              >
+                {{ validation.odoError }}
+              </p>
+              <p
+                v-else-if="validation.odoEqualWarning"
+                class="text-xs font-semibold text-amber-300"
+              >
+                {{ validation.odoEqualWarning }}
+              </p>
+              <p
+                v-else-if="previewEstimate.distanciaKm !== null && previewEstimate.distanciaKm > 0"
+                class="text-xs font-semibold text-emerald-300 tabular-nums"
+              >
+                +{{ previewEstimate.distanciaKm.toLocaleString('pt-BR') }} km rodados desde o último marco
+              </p>
+            </div>
+
+            <label
+              v-if="!isEditingMarcoInicial"
+              class="flex items-center gap-2.5 min-h-12 px-3.5 rounded-xl bg-slate-900 border border-slate-800 cursor-pointer"
+            >
+              <input
+                v-model="faltaPainel"
+                type="checkbox"
+                class="w-5 h-5 accent-amber-400 rounded"
+              />
+              <span class="text-xs font-bold text-amber-300">
+                ⚠️ Sem foto / sem odômetro (Falta Painel — preencher depois)
+              </span>
+            </label>
+          </div>
+
+          <!-- Data e Hora separadas -->
+          <div class="grid grid-cols-2 gap-3">
+            <div class="space-y-1">
+              <label for="fuel-data" class="block text-xs font-semibold text-slate-300">
+                Data
+              </label>
+              <input
+                id="fuel-data"
+                v-model="dataStr"
+                type="date"
+                class="w-full min-h-12 px-3 rounded-xl bg-slate-900 border border-slate-700 text-base text-slate-50 focus:outline-none focus:border-cyan-400 tabular-nums"
+                @input="dateEditedManually = true"
+              />
+            </div>
+
+            <div class="space-y-1">
+              <label for="fuel-hora" class="block text-xs font-semibold text-slate-300">
+                Hora
+              </label>
+              <input
+                id="fuel-hora"
+                v-model="horaStr"
+                type="time"
+                class="w-full min-h-12 px-3 rounded-xl bg-slate-900 border border-slate-700 text-base text-slate-50 focus:outline-none focus:border-cyan-400 tabular-nums"
+                @input="dateEditedManually = true"
+              />
+            </div>
+          </div>
+
+          <!-- Posto + chips rápidos -->
+          <div class="space-y-1.5">
+            <label for="fuel-posto" class="block text-xs font-semibold text-slate-300">
+              Posto
+            </label>
+            <input
+              id="fuel-posto"
+              v-model="postoNome"
+              type="text"
+              placeholder="Ex.: Posto Tereré"
+              class="w-full min-h-12 px-3.5 rounded-xl bg-slate-900 border border-slate-700 text-base text-slate-50 placeholder:text-slate-500 focus:outline-none focus:border-cyan-400"
+            />
+            <div v-if="recentStations.length > 0" class="flex flex-wrap gap-1.5 pt-0.5">
+              <button
+                v-for="station in recentStations"
+                :key="station"
+                type="button"
+                class="min-h-10 px-3 rounded-lg border text-xs font-semibold transition"
+                :class="
+                  postoNome.trim().toLowerCase() === station.toLowerCase()
+                    ? 'bg-cyan-500/15 border-cyan-400 text-cyan-200'
+                    : 'bg-slate-900 border-slate-800 text-slate-300 hover:border-slate-600'
+                "
+                @click="postoNome = station"
+              >
+                {{ station }}
+              </button>
+            </div>
+          </div>
+
+          <div class="space-y-1">
+            <label for="fuel-obs" class="block text-xs font-semibold text-slate-300">
+              Observações
+            </label>
+            <input
+              id="fuel-obs"
+              v-model="observacoes"
+              type="text"
+              placeholder="Ex.: Pneus 33/39 psi"
+              class="w-full min-h-12 px-3.5 rounded-xl bg-slate-900 border border-slate-700 text-base text-slate-50 placeholder:text-slate-500 focus:outline-none focus:border-cyan-400"
+            />
+          </div>
+
+          <!-- Avisos inteligentes (não bloqueantes) -->
+          <div
+            v-if="smartWarnings.length > 0"
+            class="rounded-xl bg-amber-500/15 border border-amber-500/40 px-3.5 py-2.5 space-y-1 text-xs text-amber-200"
+          >
+            <p v-for="warn in smartWarnings" :key="warn" class="flex items-start gap-1.5">
+              <AlertTriangle class="w-3.5 h-3.5 text-amber-300 shrink-0 mt-0.5" />
+              <span>{{ warn }}</span>
+            </p>
+          </div>
+
+          <!-- Erros gerais (quando falta litros ou valor) -->
+          <div
+            v-if="validation.errors.length > 0 && (litrosStr || valorPagoStr || odoKmStr)"
+            class="rounded-xl bg-red-500/15 border border-red-500/40 px-3.5 py-2.5 space-y-1 text-xs text-red-200"
+          >
+            <p v-for="err in validation.errors" :key="err">
+              • {{ err }}
+            </p>
+          </div>
+
+          <div
+            v-if="submitError"
+            class="rounded-xl bg-red-500/15 border border-red-500/40 px-3.5 py-2.5 text-xs text-red-200"
+            role="alert"
+          >
+            {{ submitError }}
+          </div>
+
+          <!-- Barrinha de Prévia Instantânea acima do botão Salvar -->
+          <div
+            v-if="previewEstimate.distanciaKm !== null && previewEstimate.distanciaKm > 0"
+            class="rounded-xl px-3.5 py-2.5 border text-xs font-bold flex flex-wrap items-center justify-between gap-2 tabular-nums"
+            :class="
+              validation.unrealisticConsumptionWarning
+                ? 'bg-amber-500/15 border-amber-500/50 text-amber-200'
+                : 'bg-slate-900 border-cyan-500/40 text-cyan-200'
+            "
+          >
+            <span>Prévia do trecho:</span>
+            <span class="flex items-center gap-2">
+              <span>+{{ previewEstimate.distanciaKm.toLocaleString('pt-BR') }} km</span>
+              <template v-if="previewEstimate.kmPorLitro !== null">
+                <span>·</span>
+                <span class="text-emerald-300">{{ previewEstimate.kmPorLitro.toFixed(2).replace('.', ',') }} km/L</span>
+              </template>
+              <template v-if="previewEstimate.custoPorKm !== null">
+                <span>·</span>
+                <span class="text-amber-300">R$ {{ previewEstimate.custoPorKm.toFixed(2).replace('.', ',') }}/km</span>
+              </template>
+              <span v-if="previewEstimate.consolidouRegistros" class="text-[10px] uppercase text-emerald-300">
+                (consolidado)
+              </span>
+            </span>
+          </div>
+
+          <button
+            type="submit"
+            :disabled="!canSubmit"
+            class="w-full min-h-14 px-4 rounded-2xl bg-cyan-400 hover:bg-cyan-300 active:scale-[0.99] text-slate-950 font-extrabold text-base flex items-center justify-center gap-2 transition disabled:opacity-45"
+          >
+            <LoaderCircle v-if="saving" class="w-5 h-5 animate-spin" />
+            <span>
+              {{
+                saving
+                  ? 'Salvando...'
+                  : isEditing
+                    ? 'Salvar Alterações'
+                    : isOnline
+                      ? 'Salvar Abastecimento'
+                      : 'Salvar na Fila Offline'
+              }}
+            </span>
+          </button>
+
+          <!-- Exclusão em 2 etapas no modo edição -->
+          <div v-if="isEditing" class="pt-2 border-t border-slate-800">
+            <button
+              v-if="!confirmDelete"
+              type="button"
+              class="w-full min-h-12 px-4 rounded-xl bg-slate-900 border border-red-500/30 hover:border-red-500/60 text-red-300 text-xs font-bold flex items-center justify-center gap-2 transition"
+              @click="confirmDelete = true"
+            >
+              <Trash2 class="w-4 h-4" />
+              Excluir este abastecimento
+            </button>
+
+            <div v-else class="rounded-xl bg-red-500/15 border border-red-500/40 p-3 space-y-2.5">
+              <p class="text-xs font-semibold text-red-200 text-center">
+                Tem certeza? Isso remove o registro e recalcula o histórico.
+              </p>
+              <div class="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  :disabled="deleting"
+                  class="min-h-12 rounded-xl bg-slate-900 border border-slate-700 text-slate-200 text-xs font-bold"
+                  @click="confirmDelete = false"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  :disabled="deleting"
+                  class="min-h-12 rounded-xl bg-red-500 hover:bg-red-400 text-slate-950 text-xs font-extrabold flex items-center justify-center gap-1.5"
+                  @click="handleDelete"
+                >
+                  <LoaderCircle v-if="deleting" class="w-4 h-4 animate-spin" />
+                  {{ deleting ? 'Excluindo...' : 'Confirmar exclusão' }}
+                </button>
+              </div>
+            </div>
+          </div>
+        </form>
+      </div>
+    </div>
+  </Teleport>
+</template>

@@ -1,0 +1,245 @@
+import type { Database } from '~/types/database.types'
+import {
+  calculateFuelHistory,
+  type CalculatedFuelItem,
+  type FuelEntryRecord,
+  type VehicleFuelSummary,
+} from '~/utils/fuelCalculations'
+
+const EMPTY_SUMMARY: VehicleFuelSummary = {
+  totalRegistros: 0,
+  ultimoOdoKm: null,
+  primeiroOdoKm: null,
+  distanciaTotalKm: 0,
+  totalLitros: 0,
+  totalGasto: 0,
+  mediaGeralKmPorL: null,
+  custoMedioPorKm: null,
+  ultimoConsumoKmPorL: null,
+  pendentesFaltaPainel: 0,
+  temParcialPendente: false,
+}
+
+export function useFuelStats() {
+  const supabase = useSupabaseClient<Database>()
+  const user = useSupabaseUser()
+  const { activeVehicle } = useActiveVehicle()
+  const { pendingItems, updatePendingOdo, removePendingItem, getPendingItem } = useFuelQueue()
+
+  const remoteEntries = useState<FuelEntryRecord[]>('fuel-stats:remote', () => [])
+  const loadedVehicleId = useState<string | null>('fuel-stats:loaded-vehicle-id', () => null)
+  const loading = useState<boolean>('fuel-stats:loading', () => false)
+  const error = useState<string | null>('fuel-stats:error', () => null)
+
+  const userId = computed(() => user.value?.sub ?? null)
+
+  async function fetchEntries(vehicleId = activeVehicle.value?.id): Promise<FuelEntryRecord[]> {
+    const uid = userId.value
+    if (!uid || !vehicleId) {
+      remoteEntries.value = []
+      loadedVehicleId.value = null
+      return []
+    }
+
+    loading.value = true
+    error.value = null
+
+    try {
+      const { data, error: queryError } = await supabase
+        .from('abastecimentos')
+        .select(
+          'id, veiculo_id, data_hora, odo_km, litros, preco_litro, valor_pago, tanque_cheio, tipo_combustivel, falta_painel, posto_nome, observacoes, foto_bomba_url, foto_painel_url, sync_status, created_at',
+        )
+        .eq('user_id', uid)
+        .eq('veiculo_id', vehicleId)
+        .order('data_hora', { ascending: true })
+        .order('odo_km', { ascending: true, nullsFirst: false })
+
+      if (queryError) {
+        throw queryError
+      }
+
+      remoteEntries.value = data ?? []
+      loadedVehicleId.value = vehicleId
+      return remoteEntries.value
+    } catch (err) {
+      error.value = err instanceof Error ? err.message : 'Erro ao buscar abastecimentos.'
+      return remoteEntries.value
+    } finally {
+      loading.value = false
+    }
+  }
+
+  const combinedEntries = computed<FuelEntryRecord[]>(() => {
+    const vehicleId = activeVehicle.value?.id
+    if (!vehicleId) {
+      return []
+    }
+
+    const byId = new Map<string, FuelEntryRecord>()
+
+    for (const entry of remoteEntries.value) {
+      if (entry.veiculo_id === vehicleId) {
+        byId.set(entry.id, entry)
+      }
+    }
+
+    for (const pending of pendingItems.value) {
+      if (pending.payload.veiculo_id !== vehicleId) {
+        continue
+      }
+      if (!byId.has(pending.id)) {
+        byId.set(pending.id, {
+          id: pending.id,
+          veiculo_id: pending.payload.veiculo_id,
+          data_hora: pending.payload.data_hora,
+          odo_km: pending.payload.odo_km ?? null,
+          litros: pending.payload.litros ?? null,
+          preco_litro: pending.payload.preco_litro ?? null,
+          valor_pago: Number(pending.payload.valor_pago),
+          tanque_cheio: pending.payload.tanque_cheio ?? true,
+          tipo_combustivel: pending.payload.tipo_combustivel ?? null,
+          falta_painel: pending.payload.falta_painel ?? false,
+          posto_nome: pending.payload.posto_nome ?? null,
+          observacoes: pending.payload.observacoes ?? null,
+          foto_bomba_url: pending.payload.foto_bomba_url ?? null,
+          foto_painel_url: pending.payload.foto_painel_url ?? null,
+          sync_status: 'pending',
+          created_at: pending.createdAtLocal,
+        })
+      }
+    }
+
+    return Array.from(byId.values())
+  })
+
+  const calculation = computed<{ items: CalculatedFuelItem[]; summary: VehicleFuelSummary }>(() => {
+    const vehicleId = activeVehicle.value?.id
+    if (!vehicleId) {
+      return { items: [], summary: EMPTY_SUMMARY }
+    }
+    return calculateFuelHistory(combinedEntries.value, vehicleId)
+  })
+
+  const historyDescending = computed<CalculatedFuelItem[]>(() => {
+    return calculation.value.items.slice().reverse()
+  })
+
+  const summary = computed<VehicleFuelSummary>(() => calculation.value.summary)
+
+  async function updateMissingOdo(entryId: string, odoKm: number): Promise<void> {
+    const uid = userId.value
+    if (!uid) {
+      throw new Error('Usuário não autenticado.')
+    }
+
+    const updatedLocally = await updatePendingOdo(entryId, odoKm)
+    if (updatedLocally) {
+      return
+    }
+
+    const { error: updateError } = await supabase
+      .from('abastecimentos')
+      .update({
+        odo_km: odoKm,
+        falta_painel: false,
+      })
+      .eq('id', entryId)
+      .eq('user_id', uid)
+
+    if (updateError) {
+      throw updateError
+    }
+
+    await fetchEntries(activeVehicle.value?.id)
+  }
+
+  async function deleteFuelEntry(entry: FuelEntryRecord): Promise<void> {
+    const uid = userId.value
+    if (!uid) {
+      throw new Error('Usuário não autenticado.')
+    }
+
+    const removedLocally = await removePendingItem(entry.id)
+    if (removedLocally) {
+      return
+    }
+
+    const pathsToRemove = [entry.foto_bomba_url, entry.foto_painel_url].filter(
+      (path): path is string => typeof path === 'string' && path.length > 0,
+    )
+
+    if (pathsToRemove.length > 0) {
+      try {
+        await supabase.storage.from('abastecimentos-fotos').remove(pathsToRemove)
+      } catch {
+        // Nao bloqueia a exclusao do registro se o arquivo nao existir mais no Storage
+      }
+    }
+
+    const { error: deleteError } = await supabase
+      .from('abastecimentos')
+      .delete()
+      .eq('id', entry.id)
+      .eq('user_id', uid)
+
+    if (deleteError) {
+      throw deleteError
+    }
+
+    await fetchEntries(activeVehicle.value?.id)
+  }
+
+  async function getSignedPhotoUrls(entry: FuelEntryRecord): Promise<{
+    bombaUrl: string | null
+    painelUrl: string | null
+    isLocalBlob: boolean
+  }> {
+    const pending = await getPendingItem(entry.id)
+    if (pending) {
+      return {
+        bombaUrl: pending.bombaBlob ? URL.createObjectURL(pending.bombaBlob) : null,
+        painelUrl: pending.painelBlob ? URL.createObjectURL(pending.painelBlob) : null,
+        isLocalBlob: true,
+      }
+    }
+
+    let bombaUrl: string | null = null
+    let painelUrl: string | null = null
+
+    if (entry.foto_bomba_url) {
+      const { data } = await supabase.storage
+        .from('abastecimentos-fotos')
+        .createSignedUrl(entry.foto_bomba_url, 300)
+      bombaUrl = data?.signedUrl ?? null
+    }
+
+    if (entry.foto_painel_url) {
+      const { data } = await supabase.storage
+        .from('abastecimentos-fotos')
+        .createSignedUrl(entry.foto_painel_url, 300)
+      painelUrl = data?.signedUrl ?? null
+    }
+
+    return {
+      bombaUrl,
+      painelUrl,
+      isLocalBlob: false,
+    }
+  }
+
+  return {
+    remoteEntries: readonly(remoteEntries),
+    loadedVehicleId: readonly(loadedVehicleId),
+    loading: readonly(loading),
+    error: readonly(error),
+    combinedEntries,
+    historyDescending,
+    summary,
+    fetchEntries,
+    updateMissingOdo,
+    deleteFuelEntry,
+    getSignedPhotoUrls,
+  }
+}
+

@@ -1,0 +1,31 @@
+{
+  "name": "meus-veiculos",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "nuxt dev",
+    "build": "nuxt build",
+    "generate": "nuxt generate",
+    "preview": "nuxt preview",
+    "postinstall": "nuxt prepare",
+    "test": "vitest run",
+    "typecheck": "nuxt typecheck"
+  },
+  "dependencies": {
+    "@google/genai": "^3.7.0",
+    "exifr": "^7.1.3",
+    "idb": "^8.0.4",
+    "lucide-vue-next": "^1.0.0",
+    "nuxt": "^4.7.1"
+  },
+  "devDependencies": {
+    "@nuxtjs/supabase": "^2.1.0",
+    "@tailwindcss/vite": "^4.3.5",
+    "@vite-pwa/nuxt": "^2.0.5",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2",
+    "vue-tsc": "^3.3.14"
+  }
+}
+

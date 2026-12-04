@@ -1,0 +1,527 @@
+<script setup lang="ts">
+import {
+  AlertTriangle,
+  Bike,
+  Camera,
+  Car,
+  CheckCircle2,
+  Droplets,
+  Fuel,
+  Gauge,
+  Image as ImageIcon,
+  Pencil,
+  Plus,
+  RefreshCw,
+  Warehouse,
+} from 'lucide-vue-next'
+import { getFuelTypeLabel, type FuelEntryRecord } from '~/utils/fuelCalculations'
+
+const { activeVehicle, loading: vehiclesLoading, initialized: vehiclesInitialized } = useActiveVehicle()
+const { isOnline, pendingSyncCount } = useNetworkStatus()
+const { syncing, lastSyncError, syncPendingEntries } = useFuelQueue()
+const {
+  historyDescending,
+  summary,
+  loading: loadingEntries,
+  error: entriesError,
+  fetchEntries,
+} = useFuelStats()
+
+const isFuelModalOpen = ref(false)
+const editingEntry = ref<FuelEntryRecord | null>(null)
+const editingOdoEntry = ref<FuelEntryRecord | null>(null)
+const viewingPhotosEntry = ref<FuelEntryRecord | null>(null)
+const feedbackBanner = ref<{ kind: 'success' | 'offline'; text: string } | null>(null)
+
+watch(
+  () => activeVehicle.value?.id,
+  (vehicleId) => {
+    void fetchEntries(vehicleId)
+  },
+  { immediate: true },
+)
+
+const dateFormatter = new Intl.DateTimeFormat('pt-BR', {
+  dateStyle: 'short',
+  timeStyle: 'short',
+})
+
+const currencyFormatter = new Intl.NumberFormat('pt-BR', {
+  style: 'currency',
+  currency: 'BRL',
+})
+
+function formatDate(iso: string): string {
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) {
+    return iso
+  }
+  return dateFormatter.format(date)
+}
+
+function formatDecimal(val: number | null, decimals: number): string {
+  if (val === null || val === undefined || !Number.isFinite(val)) {
+    return '—'
+  }
+  return val.toFixed(decimals).replace('.', ',')
+}
+
+function formatLiters(val: number | null): string {
+  if (val === null || val === undefined) {
+    return '—'
+  }
+  return `${formatDecimal(Number(val), 2)} L`
+}
+
+function formatPricePerLiter(val: number | null): string {
+  if (val === null || val === undefined) {
+    return '—'
+  }
+  return `R$ ${formatDecimal(Number(val), 3)}/L`
+}
+
+async function handleFuelSaved(result: {
+  id: string
+  status: 'synced' | 'pending'
+  vehicleId: string
+  isEdit: boolean
+}) {
+  editingEntry.value = null
+  await fetchEntries(result.vehicleId)
+  if (result.isEdit) {
+    feedbackBanner.value =
+      result.status === 'synced'
+        ? { kind: 'success', text: 'Abastecimento atualizado e consumo recalculado.' }
+        : { kind: 'offline', text: 'Alteração salva na fila offline.' }
+    return
+  }
+  feedbackBanner.value =
+    result.status === 'synced'
+      ? { kind: 'success', text: 'Abastecimento salvo e métricas atualizadas.' }
+      : { kind: 'offline', text: 'Salvo na fila offline — será enviado automaticamente ao reconectar.' }
+}
+
+function openNewFuelModal() {
+  editingEntry.value = null
+  isFuelModalOpen.value = true
+}
+
+function openEditFuelModal(entry: FuelEntryRecord) {
+  editingEntry.value = entry
+  isFuelModalOpen.value = true
+}
+
+function handleFuelDeleted() {
+  editingEntry.value = null
+  feedbackBanner.value = { kind: 'success', text: 'Abastecimento excluído e histórico recalculado.' }
+}
+
+async function handleSyncNow() {
+  const result = await syncPendingEntries()
+  if (activeVehicle.value) {
+    await fetchEntries(activeVehicle.value.id)
+  }
+  if (result.synced > 0) {
+    feedbackBanner.value = {
+      kind: 'success',
+      text: `${result.synced} lançamento${result.synced > 1 ? 's' : ''} sincronizado${result.synced > 1 ? 's' : ''} com sucesso.`,
+    }
+  }
+}
+</script>
+
+<template>
+  <div class="space-y-4">
+    <!-- Skeleton inicial -->
+    <div v-if="vehiclesLoading && !vehiclesInitialized" class="space-y-3">
+      <div class="h-36 rounded-2xl bg-slate-900 border border-slate-800 animate-pulse" />
+      <div class="h-14 rounded-xl bg-slate-900 border border-slate-800 animate-pulse" />
+      <div class="h-24 rounded-2xl bg-slate-900 border border-slate-800 animate-pulse" />
+    </div>
+
+    <!-- Estado sem veículo -->
+    <section
+      v-else-if="!activeVehicle"
+      class="rounded-2xl bg-slate-900 border border-slate-800 p-5 space-y-4"
+    >
+      <div class="flex items-start gap-3">
+        <div class="w-11 h-11 rounded-xl bg-cyan-500/15 border border-cyan-500/30 flex items-center justify-center shrink-0">
+          <Warehouse class="w-5 h-5 text-cyan-400" />
+        </div>
+        <div class="space-y-1">
+          <h1 class="text-lg font-bold text-slate-50">
+            Nenhum veículo na Garagem
+          </h1>
+          <p class="text-sm text-slate-300 leading-relaxed">
+            Cadastre sua primeira moto ou carro para registrar abastecimentos com leitura rápida na bomba.
+          </p>
+        </div>
+      </div>
+
+      <NuxtLink
+        to="/garagem"
+        class="w-full min-h-13 px-4 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-extrabold text-base flex items-center justify-center gap-2 transition"
+      >
+        <Plus class="w-5 h-5" />
+        Cadastrar primeiro veículo
+      </NuxtLink>
+    </section>
+
+    <!-- Painel principal do veículo ativo -->
+    <template v-else>
+      <section class="rounded-2xl bg-slate-900 border border-slate-800 p-4 space-y-3">
+        <div class="flex items-start justify-between gap-3">
+          <div class="flex items-center gap-3 min-w-0">
+            <div class="w-11 h-11 rounded-xl bg-cyan-500/15 border border-cyan-500/30 flex items-center justify-center shrink-0">
+              <component
+                :is="activeVehicle.tipo === 'carro' ? Car : Bike"
+                class="w-6 h-6 text-cyan-400"
+              />
+            </div>
+            <div class="min-w-0">
+              <h1 class="text-lg font-extrabold text-slate-50 truncate">
+                {{ activeVehicle.apelido }}
+              </h1>
+              <p class="text-xs text-slate-300 truncate">
+                {{ activeVehicle.marca }} {{ activeVehicle.modelo }}
+                <span v-if="activeVehicle.ano"> · {{ activeVehicle.ano }}</span>
+                <span v-if="activeVehicle.placa"> · {{ activeVehicle.placa }}</span>
+              </p>
+            </div>
+          </div>
+
+          <span
+            v-if="activeVehicle.modo_uso_severo"
+            class="px-2 py-1 rounded-lg bg-amber-500/15 border border-amber-500/40 text-amber-300 text-[11px] font-bold shrink-0"
+          >
+            Uso Severo
+          </span>
+        </div>
+
+        <div class="grid grid-cols-2 gap-2.5 pt-1">
+          <div class="rounded-xl bg-slate-950 border border-slate-800 px-3 py-2.5">
+            <div class="flex items-center gap-1.5 text-[11px] text-slate-400 font-semibold uppercase tracking-wide">
+              <Droplets class="w-3.5 h-3.5 text-cyan-400" />
+              Tanque
+            </div>
+            <p class="mt-0.5 text-sm font-bold text-slate-100 tabular-nums">
+              {{ formatDecimal(Number(activeVehicle.capacidade_tanque_litros), 1) }} L
+              <span v-if="activeVehicle.reserva_litros !== null" class="text-xs font-normal text-slate-400">
+                (res. {{ formatDecimal(Number(activeVehicle.reserva_litros), 1) }} L)
+              </span>
+            </p>
+          </div>
+
+          <div class="rounded-xl bg-slate-950 border border-slate-800 px-3 py-2.5">
+            <div class="flex items-center gap-1.5 text-[11px] text-slate-400 font-semibold uppercase tracking-wide">
+              <Gauge class="w-3.5 h-3.5 text-amber-400" />
+              Pressão a frio
+            </div>
+            <p class="mt-0.5 text-sm font-bold text-slate-100 tabular-nums">
+              <template v-if="activeVehicle.pressao_dianteiro_psi !== null || activeVehicle.pressao_traseiro_psi !== null">
+                {{ activeVehicle.pressao_dianteiro_psi !== null ? formatDecimal(Number(activeVehicle.pressao_dianteiro_psi), 1) : '—' }}
+                /
+                {{ activeVehicle.pressao_traseiro_psi !== null ? formatDecimal(Number(activeVehicle.pressao_traseiro_psi), 1) : '—' }}
+                psi
+              </template>
+              <template v-else>
+                Não informada
+              </template>
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <!-- KPIs calculados deterministicamente por veiculo_id -->
+      <section class="grid grid-cols-2 gap-2.5">
+        <div class="rounded-2xl bg-slate-900 border border-slate-800 p-3.5">
+          <p class="text-[11px] font-bold uppercase tracking-wide text-slate-400">
+            Último Odômetro
+          </p>
+          <p class="mt-1 text-lg font-extrabold text-slate-50 tabular-nums">
+            {{ summary.ultimoOdoKm !== null ? `${summary.ultimoOdoKm.toLocaleString('pt-BR')} km` : '—' }}
+          </p>
+          <p class="text-[11px] text-slate-400 tabular-nums">
+            Medido: {{ summary.distanciaTotalKm.toLocaleString('pt-BR') }} km
+          </p>
+        </div>
+
+        <div class="rounded-2xl bg-slate-900 border border-slate-800 p-3.5">
+          <p class="text-[11px] font-bold uppercase tracking-wide text-slate-400">
+            Média Real
+          </p>
+          <p class="mt-1 text-lg font-extrabold text-cyan-300 tabular-nums">
+            {{ summary.mediaGeralKmPorL !== null ? `${formatDecimal(summary.mediaGeralKmPorL, 2)} km/L` : '—' }}
+          </p>
+          <p class="text-[11px] text-slate-400 tabular-nums">
+            Último trecho: {{ summary.ultimoConsumoKmPorL !== null ? `${formatDecimal(summary.ultimoConsumoKmPorL, 2)} km/L` : '—' }}
+          </p>
+        </div>
+
+        <div class="rounded-2xl bg-slate-900 border border-slate-800 p-3.5">
+          <p class="text-[11px] font-bold uppercase tracking-wide text-slate-400">
+            Custo Médio / km
+          </p>
+          <p class="mt-1 text-lg font-extrabold text-amber-300 tabular-nums">
+            {{ summary.custoMedioPorKm !== null ? `R$ ${formatDecimal(summary.custoMedioPorKm, 2)}/km` : '—' }}
+          </p>
+          <p class="text-[11px] text-slate-400 tabular-nums">
+            {{ summary.pendentesFaltaPainel > 0 ? `${summary.pendentesFaltaPainel} sem painel` : 'Painéis em dia' }}
+          </p>
+        </div>
+
+        <div class="rounded-2xl bg-slate-900 border border-slate-800 p-3.5">
+          <p class="text-[11px] font-bold uppercase tracking-wide text-slate-400">
+            Total Acumulado
+          </p>
+          <p class="mt-1 text-lg font-extrabold text-slate-50 tabular-nums">
+            {{ currencyFormatter.format(summary.totalGasto) }}
+          </p>
+          <p class="text-[11px] text-slate-400 tabular-nums">
+            {{ formatDecimal(summary.totalLitros, 2) }} L abastecidos
+          </p>
+        </div>
+      </section>
+
+      <!-- Banner de fila offline -->
+      <section
+        v-if="pendingSyncCount > 0"
+        class="rounded-2xl bg-amber-500/15 border border-amber-500/50 p-3.5 flex items-center justify-between gap-3"
+      >
+        <div class="space-y-0.5 min-w-0">
+          <p class="text-xs font-extrabold text-amber-200">
+            {{ pendingSyncCount }} abastecimento{{ pendingSyncCount > 1 ? 's' : '' }} na fila offline
+          </p>
+          <p v-if="lastSyncError" class="text-[11px] text-amber-300 truncate">
+            {{ lastSyncError }}
+          </p>
+          <p v-else class="text-[11px] text-amber-100">
+            {{ isOnline ? 'Pronto para enviar ao Supabase.' : 'Será enviado automaticamente ao reconectar.' }}
+          </p>
+        </div>
+
+        <button
+          v-if="isOnline"
+          type="button"
+          :disabled="syncing"
+          class="min-h-12 px-3.5 rounded-xl bg-amber-400 text-slate-950 font-extrabold text-xs flex items-center gap-1.5 shrink-0 disabled:opacity-50"
+          @click="handleSyncNow"
+        >
+          <RefreshCw class="w-4 h-4" :class="syncing ? 'animate-spin' : ''" />
+          {{ syncing ? 'Enviando...' : 'Sincronizar' }}
+        </button>
+      </section>
+
+      <!-- Feedback pós-salvamento -->
+      <div
+        v-if="feedbackBanner"
+        class="rounded-xl px-4 py-3 text-xs font-semibold flex items-center justify-between gap-2 border"
+        :class="
+          feedbackBanner.kind === 'success'
+            ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-200'
+            : 'bg-amber-500/15 border-amber-500/40 text-amber-200'
+        "
+      >
+        <span class="flex items-center gap-2">
+          <CheckCircle2 class="w-4 h-4 shrink-0" />
+          {{ feedbackBanner.text }}
+        </span>
+        <button type="button" class="underline text-[11px]" @click="feedbackBanner = null">
+          Fechar
+        </button>
+      </div>
+
+      <!-- Botão primário na estrada -->
+      <button
+        type="button"
+        class="w-full min-h-14 px-4 rounded-2xl bg-cyan-400 hover:bg-cyan-300 active:scale-[0.99] text-slate-950 font-extrabold text-base shadow-lg shadow-cyan-950/50 flex items-center justify-center gap-2.5 transition"
+        @click="openNewFuelModal"
+      >
+        <Camera class="w-5 h-5" />
+        Novo Abastecimento
+      </button>
+
+      <!-- Histórico completo desde 0 km -->
+      <section class="space-y-2.5">
+        <div class="flex items-center justify-between px-1">
+          <h2 class="text-sm font-bold uppercase tracking-wider text-slate-300 flex items-center gap-2">
+            <Fuel class="w-4 h-4 text-cyan-400" />
+            Histórico ({{ activeVehicle.apelido }})
+          </h2>
+          <span class="text-xs text-slate-400 tabular-nums">
+            {{ historyDescending.length }} registro{{ historyDescending.length === 1 ? '' : 's' }}
+          </span>
+        </div>
+
+        <div v-if="loadingEntries" class="space-y-2">
+          <div class="h-20 rounded-xl bg-slate-900 border border-slate-800 animate-pulse" />
+          <div class="h-20 rounded-xl bg-slate-900 border border-slate-800 animate-pulse" />
+        </div>
+
+        <div
+          v-else-if="entriesError"
+          class="rounded-xl bg-red-500/15 border border-red-500/40 px-4 py-3 text-sm text-red-200"
+        >
+          {{ entriesError }}
+        </div>
+
+        <div
+          v-else-if="historyDescending.length === 0"
+          class="rounded-2xl bg-slate-900 border border-slate-800 p-5 text-center space-y-1"
+        >
+          <p class="text-sm font-semibold text-slate-200">
+            Nenhum abastecimento registrado para {{ activeVehicle.apelido }}.
+          </p>
+          <p class="text-xs text-slate-400">
+            Use o botão acima quando parar no posto para iniciar o histórico.
+          </p>
+        </div>
+
+        <ul v-else class="space-y-2.5">
+          <li
+            v-for="item in historyDescending"
+            :key="item.entry.id"
+            class="rounded-2xl bg-slate-900 border border-slate-800 p-3.5 space-y-2"
+          >
+            <div class="flex items-start justify-between gap-2">
+              <div class="min-w-0">
+                <p class="text-xs text-slate-400 tabular-nums">
+                  {{ formatDate(item.entry.data_hora) }}
+                </p>
+                <p class="text-sm font-bold text-slate-100 truncate">
+                  {{ item.entry.posto_nome || (item.isMarcoInicial ? 'Marco Inicial (0 km)' : 'Posto não informado') }}
+                </p>
+              </div>
+              <div class="text-right shrink-0">
+                <span class="block text-base font-extrabold text-cyan-300 tabular-nums">
+                  {{ currencyFormatter.format(Number(item.entry.valor_pago)) }}
+                </span>
+                <span
+                  v-if="item.kmPorLitro !== null"
+                  class="block text-xs font-extrabold text-emerald-300 tabular-nums"
+                >
+                  {{ formatDecimal(item.kmPorLitro, 2) }} km/L
+                </span>
+              </div>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-300 tabular-nums">
+              <span>
+                Odo:
+                <strong class="text-slate-100">
+                  {{ item.entry.odo_km !== null ? `${item.entry.odo_km.toLocaleString('pt-BR')} km` : '—' }}
+                </strong>
+                <span v-if="item.distanciaKm !== null" class="text-slate-400">
+                  (+{{ item.distanciaKm.toLocaleString('pt-BR') }} km)
+                </span>
+              </span>
+              <span>
+                Volume:
+                <strong class="text-slate-100">{{ formatLiters(item.entry.litros) }}</strong>
+              </span>
+              <span>
+                Preço:
+                <strong class="text-slate-100">{{ formatPricePerLiter(item.entry.preco_litro) }}</strong>
+              </span>
+              <span v-if="item.custoPorKm !== null">
+                Custo:
+                <strong class="text-amber-300">R$ {{ formatDecimal(item.custoPorKm, 2) }}/km</strong>
+              </span>
+            </div>
+
+            <p v-if="item.entry.observacoes" class="text-xs text-slate-400 leading-relaxed">
+              {{ item.entry.observacoes }}
+            </p>
+
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex flex-wrap items-center gap-1.5">
+                <span
+                  v-if="getFuelTypeLabel(item.entry.tipo_combustivel)"
+                  class="inline-flex items-center px-2 py-0.5 rounded-md bg-slate-800 border border-slate-700 text-cyan-200 text-[11px] font-semibold"
+                >
+                  {{ getFuelTypeLabel(item.entry.tipo_combustivel) }}
+                </span>
+                <span
+                  v-if="!item.isMarcoInicial && item.entry.tanque_cheio"
+                  class="inline-flex items-center px-2 py-0.5 rounded-md bg-slate-800/80 border border-slate-700 text-slate-300 text-[11px] font-medium"
+                >
+                  Tanque Cheio
+                </span>
+                <span
+                  v-if="item.entry.falta_painel || item.entry.odo_km === null"
+                  class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-500/20 border border-amber-500/50 text-amber-300 text-[11px] font-bold"
+                >
+                  <AlertTriangle class="w-3 h-3" />
+                  Falta Painel
+                </span>
+                <span
+                  v-if="!item.entry.tanque_cheio"
+                  class="inline-flex items-center px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/40 text-amber-200 text-[11px] font-semibold"
+                >
+                  Parcial
+                </span>
+                <span
+                  v-if="item.consolidouRegistros"
+                  class="inline-flex items-center px-2 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-[11px] font-semibold"
+                >
+                  Média consolidada
+                </span>
+                <span
+                  v-if="item.isMarcoInicial"
+                  class="inline-flex items-center px-2 py-0.5 rounded-md bg-cyan-500/15 border border-cyan-500/40 text-cyan-300 text-[11px] font-semibold"
+                >
+                  Marco Inicial
+                </span>
+                <span
+                  v-if="item.entry.sync_status === 'pending'"
+                  class="inline-flex items-center px-2 py-0.5 rounded-md bg-amber-400 text-slate-950 text-[11px] font-extrabold"
+                >
+                  Offline
+                </span>
+              </div>
+
+              <div class="flex items-center gap-1.5 shrink-0">
+                <button
+                  v-if="!item.isMarcoInicial && (item.entry.falta_painel || item.entry.odo_km === null)"
+                  type="button"
+                  class="min-h-11 px-3 rounded-xl bg-slate-950 border border-amber-500/50 text-amber-300 text-xs font-bold hover:bg-slate-800"
+                  @click="editingOdoEntry = item.entry"
+                >
+                  Informar odômetro
+                </button>
+                <button
+                  v-if="item.entry.foto_bomba_url || item.entry.foto_painel_url || item.entry.sync_status === 'pending'"
+                  type="button"
+                  class="min-h-11 px-2.5 rounded-xl bg-slate-950 border border-slate-800 text-slate-300 hover:text-cyan-300 hover:border-cyan-500/40 text-xs font-semibold inline-flex items-center gap-1"
+                  aria-label="Ver fotos do abastecimento"
+                  @click="viewingPhotosEntry = item.entry"
+                >
+                  <ImageIcon class="w-3.5 h-3.5" />
+                  Fotos
+                </button>
+                <button
+                  type="button"
+                  class="min-h-11 px-2.5 rounded-xl bg-slate-950 border border-slate-800 text-slate-300 hover:text-cyan-300 hover:border-cyan-500/40 text-xs font-semibold inline-flex items-center gap-1"
+                  aria-label="Editar abastecimento"
+                  @click="openEditFuelModal(item.entry)"
+                >
+                  <Pencil class="w-3.5 h-3.5" />
+                  Editar
+                </button>
+              </div>
+            </div>
+          </li>
+        </ul>
+      </section>
+    </template>
+
+    <FuelEntryModal
+      v-model="isFuelModalOpen"
+      :editing-entry="editingEntry"
+      @saved="handleFuelSaved"
+      @deleted="handleFuelDeleted"
+    />
+    <EditOdoModal v-model:entry="editingOdoEntry" />
+    <FuelPhotosModal v-model:entry="viewingPhotosEntry" />
+  </div>
+</template>
