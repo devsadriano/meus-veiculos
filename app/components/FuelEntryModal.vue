@@ -6,6 +6,7 @@ import {
   Camera,
   Car,
   Check,
+  Image as ImageIcon,
   LoaderCircle,
   Sparkles,
   Trash2,
@@ -55,7 +56,9 @@ const { saveFuelEntry, updateFuelEntry } = useFuelQueue()
 const { combinedEntries, deleteFuelEntry } = useFuelStats()
 
 const bombaInputRef = ref<HTMLInputElement | null>(null)
+const bombaGalleryInputRef = ref<HTMLInputElement | null>(null)
 const painelInputRef = ref<HTMLInputElement | null>(null)
+const painelGalleryInputRef = ref<HTMLInputElement | null>(null)
 
 const selectedVehicleId = ref<string>('')
 
@@ -459,6 +462,17 @@ function formatKb(bytes: number): string {
   return `${Math.round(bytes / 1024)} KB`
 }
 
+function formatExifDateTime(date: Date): string {
+  return date
+    .toLocaleString('pt-BR', {
+      day: '2-digit',
+      month: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+    })
+    .replace(',', '')
+}
+
 async function runOcr() {
   if (!bombaPhoto.value && !painelPhoto.value) {
     return
@@ -714,6 +728,13 @@ async function handleDelete() {
                 class="hidden"
                 @change="handlePhotoSelect('bomba', $event)"
               />
+              <input
+                ref="bombaGalleryInputRef"
+                type="file"
+                accept="image/*"
+                class="hidden"
+                @change="handlePhotoSelect('bomba', $event)"
+              />
 
               <div class="flex items-center justify-between gap-1">
                 <span class="text-xs font-bold text-slate-200">1. Foto Bomba</span>
@@ -728,25 +749,36 @@ async function handleDelete() {
                 </button>
               </div>
 
-              <button
-                v-if="!bombaPhoto"
-                type="button"
-                :disabled="processingPhoto === 'bomba'"
-                class="w-full min-h-24 rounded-xl bg-slate-950 border border-dashed border-slate-700 hover:border-cyan-400 flex flex-col items-center justify-center gap-1.5 text-xs text-slate-300 transition"
-                @click="bombaInputRef?.click()"
-              >
-                <LoaderCircle v-if="processingPhoto === 'bomba'" class="w-5 h-5 text-cyan-400 animate-spin" />
-                <Camera v-else class="w-5 h-5 text-cyan-400" />
-                <span class="font-semibold">
-                  {{
-                    processingPhoto === 'bomba'
-                      ? 'Comprimindo...'
-                      : isEditing && editingEntry?.foto_bomba_url
-                        ? 'Substituir bomba'
-                        : 'Capturar bomba'
-                  }}
-                </span>
-              </button>
+              <div v-if="!bombaPhoto" class="space-y-2">
+                <button
+                  type="button"
+                  :disabled="processingPhoto === 'bomba'"
+                  class="w-full min-h-20 rounded-xl bg-slate-950 border border-dashed border-slate-700 hover:border-cyan-400 flex flex-col items-center justify-center gap-1.5 text-xs text-slate-300 transition disabled:opacity-50"
+                  @click="bombaInputRef?.click()"
+                >
+                  <LoaderCircle v-if="processingPhoto === 'bomba'" class="w-5 h-5 text-cyan-400 animate-spin" />
+                  <Camera v-else class="w-5 h-5 text-cyan-400" />
+                  <span class="font-semibold">
+                    {{
+                      processingPhoto === 'bomba'
+                        ? 'Comprimindo...'
+                        : isEditing && editingEntry?.foto_bomba_url
+                          ? 'Substituir (câmera)'
+                          : 'Câmera'
+                    }}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  :disabled="processingPhoto === 'bomba'"
+                  class="w-full min-h-11 rounded-xl bg-slate-950 border border-slate-700 hover:border-cyan-400 text-slate-200 font-semibold text-xs flex items-center justify-center gap-1.5 transition disabled:opacity-50"
+                  @click="bombaGalleryInputRef?.click()"
+                >
+                  <ImageIcon class="w-4 h-4 text-cyan-400" />
+                  <span>Da galeria</span>
+                </button>
+              </div>
 
               <div v-else class="space-y-1.5">
                 <img
@@ -757,8 +789,11 @@ async function handleDelete() {
                 <p class="text-[11px] text-slate-400 tabular-nums">
                   {{ formatKb(bombaPhoto.originalSize) }} → {{ formatKb(bombaPhoto.compressedSize) }}
                 </p>
-                <p v-if="bombaPhoto.exifDateFound" class="text-[11px] text-cyan-300 font-semibold">
-                  EXIF: {{ bombaPhoto.capturedAt.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) }}
+                <p v-if="bombaPhoto.exifDateFound" class="text-[11px] text-cyan-300 font-semibold tabular-nums">
+                  EXIF: {{ formatExifDateTime(bombaPhoto.capturedAt) }}
+                </p>
+                <p v-else class="text-[11px] text-amber-300/90 leading-snug">
+                  Sem data EXIF — confira data/hora
                 </p>
               </div>
             </div>
@@ -770,6 +805,13 @@ async function handleDelete() {
                 type="file"
                 accept="image/*"
                 capture="environment"
+                class="hidden"
+                @change="handlePhotoSelect('painel', $event)"
+              />
+              <input
+                ref="painelGalleryInputRef"
+                type="file"
+                accept="image/*"
                 class="hidden"
                 @change="handlePhotoSelect('painel', $event)"
               />
@@ -787,25 +829,36 @@ async function handleDelete() {
                 </button>
               </div>
 
-              <button
-                v-if="!painelPhoto"
-                type="button"
-                :disabled="processingPhoto === 'painel'"
-                class="w-full min-h-24 rounded-xl bg-slate-950 border border-dashed border-slate-700 hover:border-cyan-400 flex flex-col items-center justify-center gap-1.5 text-xs text-slate-300 transition"
-                @click="painelInputRef?.click()"
-              >
-                <LoaderCircle v-if="processingPhoto === 'painel'" class="w-5 h-5 text-cyan-400 animate-spin" />
-                <Camera v-else class="w-5 h-5 text-cyan-400" />
-                <span class="font-semibold">
-                  {{
-                    processingPhoto === 'painel'
-                      ? 'Comprimindo...'
-                      : isEditing && editingEntry?.foto_painel_url
-                        ? 'Substituir painel'
-                        : 'Capturar painel'
-                  }}
-                </span>
-              </button>
+              <div v-if="!painelPhoto" class="space-y-2">
+                <button
+                  type="button"
+                  :disabled="processingPhoto === 'painel'"
+                  class="w-full min-h-20 rounded-xl bg-slate-950 border border-dashed border-slate-700 hover:border-cyan-400 flex flex-col items-center justify-center gap-1.5 text-xs text-slate-300 transition disabled:opacity-50"
+                  @click="painelInputRef?.click()"
+                >
+                  <LoaderCircle v-if="processingPhoto === 'painel'" class="w-5 h-5 text-cyan-400 animate-spin" />
+                  <Camera v-else class="w-5 h-5 text-cyan-400" />
+                  <span class="font-semibold">
+                    {{
+                      processingPhoto === 'painel'
+                        ? 'Comprimindo...'
+                        : isEditing && editingEntry?.foto_painel_url
+                          ? 'Substituir (câmera)'
+                          : 'Câmera'
+                    }}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  :disabled="processingPhoto === 'painel'"
+                  class="w-full min-h-11 rounded-xl bg-slate-950 border border-slate-700 hover:border-cyan-400 text-slate-200 font-semibold text-xs flex items-center justify-center gap-1.5 transition disabled:opacity-50"
+                  @click="painelGalleryInputRef?.click()"
+                >
+                  <ImageIcon class="w-4 h-4 text-cyan-400" />
+                  <span>Da galeria</span>
+                </button>
+              </div>
 
               <div v-else class="space-y-1.5">
                 <img
@@ -816,8 +869,11 @@ async function handleDelete() {
                 <p class="text-[11px] text-slate-400 tabular-nums">
                   {{ formatKb(painelPhoto.originalSize) }} → {{ formatKb(painelPhoto.compressedSize) }}
                 </p>
-                <p v-if="painelPhoto.exifDateFound" class="text-[11px] text-cyan-300 font-semibold">
-                  EXIF: {{ painelPhoto.capturedAt.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) }}
+                <p v-if="painelPhoto.exifDateFound" class="text-[11px] text-cyan-300 font-semibold tabular-nums">
+                  EXIF: {{ formatExifDateTime(painelPhoto.capturedAt) }}
+                </p>
+                <p v-else class="text-[11px] text-amber-300/90 leading-snug">
+                  Sem data EXIF — confira data/hora
                 </p>
               </div>
 
