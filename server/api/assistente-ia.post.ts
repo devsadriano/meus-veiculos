@@ -6,6 +6,11 @@ import {
   executeAssistantTool,
   type AssistantDataContext,
 } from '../utils/assistantTools'
+import {
+  callGeminiWithRetry,
+  enforceAiQuota,
+  isNonRetryableGeminiAuthError,
+} from '../utils/geminiGuard'
 
 interface AssistantRequestBody {
   conversaId?: string | null
@@ -93,15 +98,6 @@ function extractReadableGeminiError(err: unknown): string {
   return msg.length > 200 ? `${msg.slice(0, 197)}...` : msg
 }
 
-function isNonRetryableAuthError(err: unknown): boolean {
-  const status = (err as { status?: number })?.status
-  if (status === 401 || status === 403) {
-    return true
-  }
-  const msg = err instanceof Error ? err.message.toLowerCase() : ''
-  return msg.includes('api key not valid') || msg.includes('api_key_invalid')
-}
-
 export default defineEventHandler(async (event) => {
   const user = await serverSupabaseUser(event)
   const uid = user?.sub
@@ -132,6 +128,8 @@ export default defineEventHandler(async (event) => {
       message: `Envie uma mensagem entre 1 e ${MAX_MESSAGE_LENGTH} caracteres.`,
     })
   }
+
+  await enforceAiQuota(event, 'assistente')
 
   const requestedConversationId =
     typeof body?.conversaId === 'string' && body.conversaId.trim() ? body.conversaId.trim() : null
@@ -314,16 +312,19 @@ export default defineEventHandler(async (event) => {
       let resolvedText = ''
 
       for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
-        const response = await ai.models.generateContent({
-          model: attempt.model,
-          contents,
-          config: {
-            systemInstruction,
-            temperature: 0.2,
-            ...(attempt.thinkingConfig ? { thinkingConfig: attempt.thinkingConfig } : {}),
-            tools: [{ functionDeclarations: ASSISTANT_TOOL_DECLARATIONS }],
-          },
-        })
+        const response = await callGeminiWithRetry(() =>
+          ai.models.generateContent({
+            model: attempt.model,
+            contents,
+            config: {
+              systemInstruction,
+              temperature: 0.2,
+              maxOutputTokens: 1200,
+              ...(attempt.thinkingConfig ? { thinkingConfig: attempt.thinkingConfig } : {}),
+              tools: [{ functionDeclarations: ASSISTANT_TOOL_DECLARATIONS }],
+            },
+          }),
+        )
 
         const functionCalls = response.functionCalls
         const candidateContent = response.candidates?.[0]?.content
@@ -361,15 +362,18 @@ export default defineEventHandler(async (event) => {
       }
 
       if (!resolvedText) {
-        const fallbackResponse = await ai.models.generateContent({
-          model: attempt.model,
-          contents,
-          config: {
-            systemInstruction,
-            temperature: 0.2,
-            ...(attempt.thinkingConfig ? { thinkingConfig: attempt.thinkingConfig } : {}),
-          },
-        })
+        const fallbackResponse = await callGeminiWithRetry(() =>
+          ai.models.generateContent({
+            model: attempt.model,
+            contents,
+            config: {
+              systemInstruction,
+              temperature: 0.2,
+              maxOutputTokens: 1200,
+              ...(attempt.thinkingConfig ? { thinkingConfig: attempt.thinkingConfig } : {}),
+            },
+          }),
+        )
         resolvedText = fallbackResponse.text?.trim() || ''
       }
 
@@ -383,7 +387,7 @@ export default defineEventHandler(async (event) => {
     } catch (err) {
       lastError = err
       console.error('[assistente-ia]', attempt.model, err)
-      if (isNonRetryableAuthError(err)) {
+      if (isNonRetryableGeminiAuthError(err)) {
         break
       }
     }

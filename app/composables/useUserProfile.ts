@@ -1,6 +1,22 @@
 import type { Database, Tables } from '~/types/database.types'
 
 export type UserProfile = Tables<'perfis'>
+export type UserPlan = 'free' | 'pro' | 'admin'
+
+export interface AiQuotaStatus {
+  plano: UserPlan
+  ocrUsedToday: number
+  ocrDailyLimit: number
+  assistantUsedToday: number
+  assistantDailyLimit: number
+}
+
+function normalizeUserPlan(raw: unknown): UserPlan {
+  if (raw === 'pro' || raw === 'admin') {
+    return raw
+  }
+  return 'free'
+}
 
 export function useUserProfile() {
   const supabase = useSupabaseClient<Database>()
@@ -10,6 +26,8 @@ export function useUserProfile() {
   const profile = useState<UserProfile | null>('user-profile:data', () => null)
   const loading = useState<boolean>('user-profile:loading', () => false)
   const loaded = useState<boolean>('user-profile:loaded', () => false)
+  const aiQuota = useState<AiQuotaStatus | null>('user-profile:ai-quota', () => null)
+  const loadingQuota = useState<boolean>('user-profile:ai-quota-loading', () => false)
 
   const userId = computed(() => user.value?.sub ?? null)
 
@@ -33,6 +51,40 @@ export function useUserProfile() {
   })
 
   const isDeactivated = computed(() => profile.value?.status === 'desativada')
+  const plan = computed<UserPlan>(() => normalizeUserPlan(profile.value?.plano))
+
+  async function fetchAiQuota(): Promise<AiQuotaStatus | null> {
+    const uid = userId.value
+    if (!uid) {
+      aiQuota.value = null
+      return null
+    }
+    if (import.meta.client && !navigator.onLine) {
+      return aiQuota.value
+    }
+
+    loadingQuota.value = true
+    try {
+      const { data, error } = await supabase.rpc('get_ai_quota_status')
+      if (error || !data || typeof data !== 'object' || Array.isArray(data)) {
+        return aiQuota.value
+      }
+      const raw = data as Record<string, unknown>
+      const parsed: AiQuotaStatus = {
+        plano: normalizeUserPlan(raw.plano ?? profile.value?.plano),
+        ocrUsedToday: Number(raw.ocr_used_today ?? 0),
+        ocrDailyLimit: Number(raw.ocr_daily_limit ?? 5),
+        assistantUsedToday: Number(raw.assistant_used_today ?? 0),
+        assistantDailyLimit: Number(raw.assistant_daily_limit ?? 10),
+      }
+      aiQuota.value = parsed
+      return parsed
+    } catch {
+      return aiQuota.value
+    } finally {
+      loadingQuota.value = false
+    }
+  }
 
   async function fetchProfile(force = false): Promise<UserProfile | null> {
     const uid = userId.value
@@ -166,6 +218,7 @@ export function useUserProfile() {
   function clearSessionState() {
     profile.value = null
     loaded.value = false
+    aiQuota.value = null
     clearPersistedUserId()
     useState<unknown[]>('active-vehicle:list').value = []
     useState<string | null>('active-vehicle:id').value = null
@@ -188,7 +241,9 @@ export function useUserProfile() {
           const key = localStorage.key(i)
           if (
             key &&
-            (key.startsWith('meus_veiculos:cache:vehicles:') ||
+            (key === 'meus_veiculos:active_vehicle_id' ||
+              key.startsWith('meus_veiculos:last_fuel_type:') ||
+              key.startsWith('meus_veiculos:cache:vehicles:') ||
               key.startsWith('meus_veiculos:cache:entries:'))
           ) {
             keysToRemove.push(key)
@@ -243,8 +298,12 @@ export function useUserProfile() {
     loading: readonly(loading),
     loaded: readonly(loaded),
     displayName,
+    plan,
+    aiQuota: readonly(aiQuota),
+    loadingQuota: readonly(loadingQuota),
     isDeactivated,
     fetchProfile,
+    fetchAiQuota,
     updateName,
     updateEmail,
     updatePassword,

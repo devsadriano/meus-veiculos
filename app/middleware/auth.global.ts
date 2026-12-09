@@ -1,4 +1,4 @@
-const PUBLIC_ROUTES = ['/login', '/confirm']
+const PUBLIC_ROUTES = ['/bem-vindo', '/login', '/confirm']
 
 export default defineNuxtRouteMiddleware((to) => {
   if (PUBLIC_ROUTES.some((route) => to.path === route || to.path.startsWith(`${route}/`))) {
@@ -16,6 +16,10 @@ export default defineNuxtRouteMiddleware((to) => {
     if (persistedUid) {
       return
     }
+  }
+
+  if (to.path === '/') {
+    return navigateTo('/bem-vindo')
   }
 
   const redirectInfo = useSupabaseCookieRedirect()

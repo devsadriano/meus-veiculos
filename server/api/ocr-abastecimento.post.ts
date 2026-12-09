@@ -2,6 +2,11 @@ import { GoogleGenAI, Type } from '@google/genai'
 import { serverSupabaseUser } from '#supabase/server'
 import type { FuelType } from '~/utils/fuelCalculations'
 import { sanitizeOcrImageRoles, type OcrImageRole } from '~/utils/fuelPhotos'
+import {
+  callGeminiWithRetry,
+  enforceAiQuota,
+  isNonRetryableGeminiAuthError,
+} from '../utils/geminiGuard'
 
 interface OcrImageInput {
   base64: string
@@ -65,15 +70,6 @@ function extractReadableGeminiError(err: unknown): string {
   }
 
   return msg.length > 200 ? `${msg.slice(0, 197)}...` : msg
-}
-
-function isNonRetryableAuthError(err: unknown): boolean {
-  const status = (err as { status?: number })?.status
-  if (status === 401 || status === 403) {
-    return true
-  }
-  const msg = err instanceof Error ? err.message.toLowerCase() : ''
-  return msg.includes('api key not valid') || msg.includes('api_key_invalid')
 }
 
 function stripDataUrlPrefix(raw: string): string {
@@ -185,6 +181,8 @@ export default defineEventHandler(async (event): Promise<OcrFuelResult> => {
     })
   }
 
+  await enforceAiQuota(event, 'ocr')
+
   const parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [
     {
       text: [
@@ -258,16 +256,19 @@ export default defineEventHandler(async (event): Promise<OcrFuelResult> => {
 
   for (const attempt of OCR_MODEL_ATTEMPTS) {
     try {
-      const response = await ai.models.generateContent({
-        model: attempt.model,
-        contents: [{ role: 'user', parts }],
-        config: {
-          temperature: 0,
-          ...(attempt.thinkingConfig ? { thinkingConfig: attempt.thinkingConfig } : {}),
-          responseMimeType: 'application/json',
-          responseSchema,
-        },
-      })
+      const response = await callGeminiWithRetry(() =>
+        ai.models.generateContent({
+          model: attempt.model,
+          contents: [{ role: 'user', parts }],
+          config: {
+            temperature: 0,
+            maxOutputTokens: 512,
+            ...(attempt.thinkingConfig ? { thinkingConfig: attempt.thinkingConfig } : {}),
+            responseMimeType: 'application/json',
+            responseSchema,
+          },
+        }),
+      )
 
       const rawText = response.text?.trim() || '{}'
       const parsed = JSON.parse(rawText) as Record<string, unknown>
@@ -286,7 +287,7 @@ export default defineEventHandler(async (event): Promise<OcrFuelResult> => {
     } catch (err) {
       lastError = err
       console.error('[ocr-abastecimento]', attempt.model, err)
-      if (isNonRetryableAuthError(err)) {
+      if (isNonRetryableGeminiAuthError(err)) {
         break
       }
     }

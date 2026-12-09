@@ -7,19 +7,42 @@ import {
   LogOut,
   Mail,
   ShieldAlert,
+  Sparkles,
   User,
 } from 'lucide-vue-next'
 
 const user = useSupabaseUser()
 const {
   displayName,
+  plan,
+  aiQuota,
+  loadingQuota,
   fetchProfile,
+  fetchAiQuota,
   updateName,
   updateEmail,
   updatePassword,
   deactivateAccount,
   signOutAccount,
 } = useUserProfile()
+
+const planLabel = computed(() => {
+  switch (aiQuota.value?.plano ?? plan.value) {
+    case 'admin':
+      return 'Admin'
+    case 'pro':
+      return 'Pro'
+    default:
+      return 'Grátis'
+  }
+})
+
+function calcUsagePercent(used: number, limit: number): number {
+  if (limit <= 0) {
+    return 0
+  }
+  return Math.min(100, Math.round((used / limit) * 100))
+}
 
 const nomeInput = ref('')
 const savingName = ref(false)
@@ -45,7 +68,7 @@ const deactivating = ref(false)
 const deactivateError = ref<string | null>(null)
 
 onMounted(async () => {
-  await fetchProfile()
+  await Promise.all([fetchProfile(), fetchAiQuota()])
   nomeInput.value = displayName.value
   emailInput.value = user.value?.email ?? ''
 })
@@ -185,6 +208,79 @@ async function handleDeactivate() {
         </p>
       </div>
     </div>
+
+    <!-- Cartão 0: Plano e Uso de IA -->
+    <section class="rounded-2xl bg-slate-900 border border-slate-800 p-4 space-y-3.5">
+      <div class="flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2">
+          <Sparkles class="w-4 h-4 text-cyan-400" />
+          <h2 class="text-sm font-bold uppercase tracking-wider text-slate-200">
+            Plano & Uso de IA
+          </h2>
+        </div>
+        <span
+          class="px-2.5 py-0.5 rounded-lg border text-xs font-extrabold uppercase tracking-wider"
+          :class="
+            (aiQuota?.plano ?? plan) === 'free'
+              ? 'bg-cyan-500/15 border-cyan-400/50 text-cyan-300'
+              : 'bg-amber-500/15 border-amber-400/50 text-amber-300'
+          "
+        >
+          {{ planLabel }}
+        </span>
+      </div>
+
+      <div v-if="loadingQuota && !aiQuota" class="space-y-2">
+        <div class="h-10 rounded-xl bg-slate-950 animate-pulse" />
+        <div class="h-10 rounded-xl bg-slate-950 animate-pulse" />
+      </div>
+
+      <div v-else-if="aiQuota" class="space-y-3">
+        <div class="space-y-1">
+          <div class="flex items-center justify-between text-xs">
+            <span class="font-semibold text-slate-300">Leituras de foto (OCR) hoje</span>
+            <span class="font-bold text-slate-100 tabular-nums">
+              {{ aiQuota.ocrUsedToday }}/{{ aiQuota.ocrDailyLimit }}
+            </span>
+          </div>
+          <div class="h-2 rounded-full bg-slate-950 border border-slate-800 overflow-hidden">
+            <div
+              class="h-full rounded-full transition-all"
+              :class="
+                aiQuota.ocrUsedToday >= aiQuota.ocrDailyLimit ? 'bg-amber-400' : 'bg-cyan-400'
+              "
+              :style="{ width: `${calcUsagePercent(aiQuota.ocrUsedToday, aiQuota.ocrDailyLimit)}%` }"
+            />
+          </div>
+        </div>
+
+        <div class="space-y-1">
+          <div class="flex items-center justify-between text-xs">
+            <span class="font-semibold text-slate-300">Perguntas ao Assistente IA hoje</span>
+            <span class="font-bold text-slate-100 tabular-nums">
+              {{ aiQuota.assistantUsedToday }}/{{ aiQuota.assistantDailyLimit }}
+            </span>
+          </div>
+          <div class="h-2 rounded-full bg-slate-950 border border-slate-800 overflow-hidden">
+            <div
+              class="h-full rounded-full transition-all"
+              :class="
+                aiQuota.assistantUsedToday >= aiQuota.assistantDailyLimit
+                  ? 'bg-amber-400'
+                  : 'bg-emerald-400'
+              "
+              :style="{
+                width: `${calcUsagePercent(aiQuota.assistantUsedToday, aiQuota.assistantDailyLimit)}%`,
+              }"
+            />
+          </div>
+        </div>
+      </div>
+
+      <p class="text-[11px] text-slate-400 leading-relaxed">
+        Registros manuais, gráficos e sincronização offline são ilimitados em qualquer plano.
+      </p>
+    </section>
 
     <!-- Cartão 1: Editar Nome -->
     <section class="rounded-2xl bg-slate-900 border border-slate-800 p-4 space-y-3.5">

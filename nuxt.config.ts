@@ -72,7 +72,7 @@ export default defineNuxtConfig({
     redirectOptions: {
       login: '/login',
       callback: '/confirm',
-      exclude: ['/login', '/confirm'],
+      exclude: ['/bem-vindo', '/login', '/confirm'],
       saveRedirectToCookie: true,
     },
   },

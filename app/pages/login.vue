@@ -12,7 +12,7 @@ const runtimeConfig = useRuntimeConfig()
 
 const deactivatedBanner = computed(() => route.query.desativada === '1')
 
-const isLoginMode = ref(true)
+const isLoginMode = ref(route.query.modo !== 'cadastro')
 const isRecoveryMode = ref(false)
 const isOtpMode = ref(false)
 const otpCode = ref('')
@@ -484,7 +484,7 @@ useHead({
                   v-model="form.nome"
                   type="text"
                   autocomplete="name"
-                  placeholder="Ex.: Adriano Rocha"
+                  placeholder="Seu nome"
                   :disabled="loading"
                   class="w-full min-h-13 px-4 rounded-2xl bg-slate-950 border border-slate-700 text-base text-slate-50 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-cyan-400 focus:border-cyan-400 transition"
                 />
@@ -582,7 +582,7 @@ useHead({
               </button>
             </form>
 
-            <div class="mt-6 border-t border-slate-800 pt-5 text-center">
+            <div class="mt-6 border-t border-slate-800 pt-5 text-center space-y-2">
               <button
                 type="button"
                 class="min-h-12 px-4 text-xs font-bold uppercase tracking-widest text-slate-400 hover:text-cyan-400 transition"
@@ -590,6 +590,14 @@ useHead({
               >
                 {{ isLoginMode ? 'NÃO TEM CONTA? CRIAR CONTA' : 'JÁ POSSUI CONTA? FAÇA LOGIN' }}
               </button>
+              <div>
+                <NuxtLink
+                  to="/bem-vindo"
+                  class="inline-flex items-center justify-center min-h-10 px-3 text-xs font-semibold text-slate-500 hover:text-cyan-300 transition"
+                >
+                  ← Conhecer o Meus Veículos
+                </NuxtLink>
+              </div>
             </div>
           </div>
         </div>

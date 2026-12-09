@@ -170,6 +170,7 @@ export type Database = {
           desativada_em: string | null
           id: string
           nome: string | null
+          plano: string
           status: string
           updated_at: string
         }
@@ -179,6 +180,7 @@ export type Database = {
           desativada_em?: string | null
           id: string
           nome?: string | null
+          plano?: string
           status?: string
           updated_at?: string
         }
@@ -187,8 +189,31 @@ export type Database = {
           desativada_em?: string | null
           id?: string
           nome?: string | null
+          plano?: string
           status?: string
           updated_at?: string
+        }
+        Relationships: []
+      }
+      uso_ia: {
+        Row: {
+          created_at: string
+          id: string
+          tipo: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          id?: string
+          tipo: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          tipo?: string
+          user_id?: string
         }
         Relationships: []
       }
@@ -264,7 +289,16 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
-      [_ in never]: never
+      consume_ai_quota: {
+        Args: {
+          p_tipo: string
+        }
+        Returns: Json
+      }
+      get_ai_quota_status: {
+        Args: Record<PropertyKey, never>
+        Returns: Json
+      }
     }
     Enums: {
       [_ in never]: never
