@@ -11,6 +11,7 @@ interface AssistantRequestBody {
   conversaId?: string | null
   message?: string
   activeVehicleId?: string | null
+  timeZone?: string | null
 }
 
 interface GeminiModelAttempt {
@@ -138,6 +139,15 @@ export default defineEventHandler(async (event) => {
     typeof body?.activeVehicleId === 'string' && body.activeVehicleId.trim()
       ? body.activeVehicleId.trim()
       : null
+  let userTimeZone = 'America/Sao_Paulo'
+  if (typeof body?.timeZone === 'string' && body.timeZone.trim()) {
+    try {
+      new Intl.DateTimeFormat('pt-BR', { timeZone: body.timeZone.trim() })
+      userTimeZone = body.timeZone.trim()
+    } catch {
+      userTimeZone = 'America/Sao_Paulo'
+    }
+  }
 
   const supabase = await serverSupabaseClient<Database>(event)
 
@@ -250,6 +260,7 @@ export default defineEventHandler(async (event) => {
     vehicles: vehiclesRes.data ?? [],
     entries: entriesRes.data ?? [],
     activeVehicleId: activeVehicleId ?? conversation.veiculo_id,
+    timeZone: userTimeZone,
   }
 
   const activeVehicle =
@@ -260,7 +271,7 @@ export default defineEventHandler(async (event) => {
 
   const todayPtBr = new Intl.DateTimeFormat('pt-BR', {
     dateStyle: 'short',
-    timeZone: 'America/Sao_Paulo',
+    timeZone: userTimeZone,
   }).format(new Date())
 
   const systemInstruction = [

@@ -1,5 +1,6 @@
 import { GoogleGenAI, Type } from '@google/genai'
 import { serverSupabaseUser } from '#supabase/server'
+import type { FuelType } from '~/utils/fuelCalculations'
 
 interface OcrRequestBody {
   bombaBase64?: string | null
@@ -15,6 +16,8 @@ export interface OcrFuelResult {
   odo_km: number | null
   pressao_dianteiro: number | null
   pressao_traseiro: number | null
+  tipo_combustivel: FuelType | null
+  posto_nome: string | null
 }
 
 const MAX_BASE64_LENGTH = 5_500_000
@@ -73,11 +76,37 @@ function stripDataUrlPrefix(raw: string): string {
   return raw.trim()
 }
 
+const ALLOWED_OCR_FUELS: ReadonlySet<FuelType> = new Set([
+  'gasolina_comum',
+  'gasolina_aditivada',
+  'gasolina_premium',
+  'etanol',
+])
+
 function sanitizeOptionalNumber(value: unknown, integer = false): number | null {
   if (typeof value !== 'number' || !Number.isFinite(value)) {
     return null
   }
   return integer ? Math.round(value) : value
+}
+
+function sanitizeOptionalFuelType(value: unknown): FuelType | null {
+  if (typeof value !== 'string') {
+    return null
+  }
+  const normalized = value.trim().toLowerCase()
+  return ALLOWED_OCR_FUELS.has(normalized as FuelType) ? (normalized as FuelType) : null
+}
+
+function sanitizeOptionalStationName(value: unknown): string | null {
+  if (typeof value !== 'string') {
+    return null
+  }
+  const cleaned = value.replace(/\s+/g, ' ').trim()
+  if (!cleaned || cleaned.toLowerCase() === 'null') {
+    return null
+  }
+  return cleaned.length > 80 ? cleaned.slice(0, 80).trim() : cleaned
 }
 
 export default defineEventHandler(async (event): Promise<OcrFuelResult> => {
@@ -123,10 +152,12 @@ export default defineEventHandler(async (event): Promise<OcrFuelResult> => {
   const parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [
     {
       text: [
-        'Extraia exclusivamente os valores numéricos visíveis nas fotos deste abastecimento.',
+        'Extraia exclusivamente os dados visíveis nas fotos deste abastecimento.',
         'Regras estritas:',
-        '- Não faça cálculos nem estime valores ausentes; se algum campo não estiver visível ou legível, retorne null.',
+        '- Não faça cálculos nem estime ou chute valores ausentes; se algum campo não estiver visível, legível ou estiver ambíguo, retorne null.',
         '- Na foto da bomba: extraia litros, preco_litro (preço por litro) e valor_pago (total em reais).',
+        '- Na foto da bomba: identifique tipo_combustivel apenas se houver etiqueta, adesivo ou texto claro identificando o bico usado ("GC", "Comum" -> "gasolina_comum"; "GA", "Aditivada", "Grid", "V-Power", "DT Clean", "Maxx" -> "gasolina_aditivada"; "Podium", "Racing", "Octapro", "Premium" -> "gasolina_premium"; "ET", "Etanol", "Álcool", "Hidratado" -> "etanol"). Se houver dois bicos diferentes na mesma foto sem ficar claro qual foi usado, ou nenhum rótulo visível, retorne null.',
+        '- Se o nome ou bandeira do posto estiver claramente visível (ex.: na bomba ou cupom), extraia posto_nome; caso contrário retorne null.',
         '- Na foto do painel: extraia o odômetro total em odo_km (apenas número inteiro em km; ignore Trip A, Trip B ou parciais).',
         '- Se o painel exibir TPMS (pressão dos pneus em psi), extraia pressao_dianteiro e pressao_traseiro; caso contrário retorne null.',
       ].join('\n'),
@@ -164,6 +195,12 @@ export default defineEventHandler(async (event): Promise<OcrFuelResult> => {
       odo_km: { type: Type.INTEGER, nullable: true },
       pressao_dianteiro: { type: Type.NUMBER, nullable: true },
       pressao_traseiro: { type: Type.NUMBER, nullable: true },
+      tipo_combustivel: {
+        type: Type.STRING,
+        nullable: true,
+        enum: ['gasolina_comum', 'gasolina_aditivada', 'gasolina_premium', 'etanol'],
+      },
+      posto_nome: { type: Type.STRING, nullable: true },
     },
     required: [
       'litros',
@@ -172,6 +209,8 @@ export default defineEventHandler(async (event): Promise<OcrFuelResult> => {
       'odo_km',
       'pressao_dianteiro',
       'pressao_traseiro',
+      'tipo_combustivel',
+      'posto_nome',
     ],
   }
 
@@ -200,6 +239,8 @@ export default defineEventHandler(async (event): Promise<OcrFuelResult> => {
         odo_km: sanitizeOptionalNumber(parsed.odo_km, true),
         pressao_dianteiro: sanitizeOptionalNumber(parsed.pressao_dianteiro),
         pressao_traseiro: sanitizeOptionalNumber(parsed.pressao_traseiro),
+        tipo_combustivel: sanitizeOptionalFuelType(parsed.tipo_combustivel),
+        posto_nome: sanitizeOptionalStationName(parsed.posto_nome),
       }
     } catch (err) {
       lastError = err

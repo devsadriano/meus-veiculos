@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {
   AlertTriangle,
+  ArrowUpDown,
   BarChart3,
   Bike,
   Camera,
@@ -70,6 +71,11 @@ const editingEntry = ref<FuelEntryRecord | null>(null)
 const editingOdoEntry = ref<FuelEntryRecord | null>(null)
 const viewingPhotosEntry = ref<FuelEntryRecord | null>(null)
 const feedbackBanner = ref<{ kind: 'success' | 'offline'; text: string } | null>(null)
+const historySortOrder = ref<'desc' | 'asc'>('desc')
+
+const displayedHistory = computed(() => {
+  return historySortOrder.value === 'desc' ? historyDescending.value : calculatedItems.value
+})
 
 watch(
   () => activeVehicle.value?.id,
@@ -430,14 +436,25 @@ async function handleSyncNow() {
 
       <!-- Histórico completo desde 0 km -->
       <section class="space-y-2.5">
-        <div class="flex items-center justify-between px-1">
-          <h2 class="text-sm font-bold uppercase tracking-wider text-slate-300 flex items-center gap-2">
-            <Fuel class="w-4 h-4 text-cyan-400" />
-            Histórico ({{ activeVehicle.apelido }})
+        <div class="flex items-center justify-between gap-2 px-1">
+          <h2 class="text-sm font-bold uppercase tracking-wider text-slate-300 flex items-center gap-2 min-w-0">
+            <Fuel class="w-4 h-4 text-cyan-400 shrink-0" />
+            <span class="truncate">Histórico ({{ activeVehicle.apelido }})</span>
           </h2>
-          <span class="text-xs text-slate-400 tabular-nums">
-            {{ historyDescending.length }} registro{{ historyDescending.length === 1 ? '' : 's' }}
-          </span>
+          <div class="flex items-center gap-2 shrink-0">
+            <button
+              v-if="displayedHistory.length > 1"
+              type="button"
+              class="min-h-10 px-2.5 rounded-xl bg-slate-900 border border-slate-800 hover:border-cyan-400/60 text-[11px] font-bold text-slate-200 flex items-center gap-1.5 transition"
+              @click="historySortOrder = historySortOrder === 'desc' ? 'asc' : 'desc'"
+            >
+              <ArrowUpDown class="w-3.5 h-3.5 text-cyan-400" />
+              {{ historySortOrder === 'desc' ? 'Mais recentes' : 'Mais antigos' }}
+            </button>
+            <span class="text-xs text-slate-400 tabular-nums">
+              {{ displayedHistory.length }} registro{{ displayedHistory.length === 1 ? '' : 's' }}
+            </span>
+          </div>
         </div>
 
         <div v-if="loadingEntries && !hasLoadedActiveVehicle" class="space-y-2">
@@ -453,7 +470,7 @@ async function handleSyncNow() {
         </div>
 
         <div
-          v-else-if="historyDescending.length === 0"
+          v-else-if="displayedHistory.length === 0"
           class="rounded-2xl bg-slate-900 border border-slate-800 p-5 text-center space-y-1"
         >
           <p class="text-sm font-semibold text-slate-200">
@@ -466,7 +483,7 @@ async function handleSyncNow() {
 
         <ul v-else class="space-y-2.5">
           <li
-            v-for="item in historyDescending"
+            v-for="item in displayedHistory"
             :key="item.entry.id"
             class="rounded-2xl bg-slate-900 border border-slate-800 p-3.5 space-y-2"
           >
@@ -558,6 +575,25 @@ async function handleSyncNow() {
                   class="inline-flex items-center px-2 py-0.5 rounded-md bg-cyan-500/15 border border-cyan-500/40 text-cyan-300 text-[11px] font-semibold"
                 >
                   Marco Inicial
+                </span>
+                <span
+                  v-if="item.odoInconsistente"
+                  class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-red-500/20 border border-red-500/50 text-red-200 text-[11px] font-bold"
+                >
+                  <AlertTriangle class="w-3 h-3" />
+                  Ordem/Odo inconsistente
+                </span>
+                <span
+                  v-if="item.isMisturaCombustivel"
+                  class="inline-flex items-center px-2 py-0.5 rounded-md bg-slate-800 border border-slate-700 text-amber-200 text-[11px] font-semibold"
+                >
+                  Mistura
+                </span>
+                <span
+                  v-else-if="item.trocaCombustivel"
+                  class="inline-flex items-center px-2 py-0.5 rounded-md bg-slate-800 border border-slate-700 text-cyan-300 text-[11px] font-semibold"
+                >
+                  Troca de combustível
                 </span>
                 <span
                   v-if="item.entry.sync_status === 'pending'"

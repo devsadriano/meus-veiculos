@@ -32,6 +32,10 @@ const bounds = computed(() => {
       pendingLiters: 0,
       pendingCost: 0,
       pendingCount: 0,
+      nextEntryLitros: null,
+      nextEntryValorPago: null,
+      nextEntryTanqueCheio: true,
+      nextEntryFaltaPainel: false,
     }
   }
   return findChronologicalOdoBounds(

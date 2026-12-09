@@ -21,6 +21,7 @@ function makeVehicle(overrides: Partial<AssistantVehicleRow> = {}): AssistantVeh
     ano: 2026,
     placa: 'ABC1D23',
     capacidade_tanque_litros: 20,
+    combustiveis_aceitos: ['gasolina_comum', 'gasolina_aditivada', 'gasolina_premium'],
     reserva_litros: 3.2,
     pressao_dianteiro_psi: 32.6,
     pressao_traseiro_psi: 36.2,
@@ -185,6 +186,33 @@ describe('assistantTools', () => {
     expect(result.resumo_recorte.abastecimentos_parciais).toBe(1)
     // Média geral da IBEX: 750 / 35 = 21.43 km/L
     expect(result.comparacao_com_historico_geral.media_geral_km_por_l).toBe(21.43)
+  })
+
+  it('filtra por intervalo de datas respeitando o fuso horário local do usuário', () => {
+    const ctx = buildSampleContext()
+    // 2026-02-01T22:30:00-04:00 equivale a 2026-02-02T02:30:00Z em UTC, mas é dia 01/02 no Brasil (-04:00)
+    ctx.entries.push(
+      makeEntry({
+        id: 'e-night',
+        data_hora: '2026-02-01T22:30:00-04:00',
+        odo_km: 560,
+        litros: 5,
+        valor_pago: 32,
+        tanque_cheio: false,
+      }),
+    )
+    ctx.timeZone = 'America/Campo_Grande'
+
+    const result = toolAnalisarPeriodoOuResumo(ctx, {
+      data_inicio: '2026-02-01',
+      data_fim: '2026-02-01',
+    }) as {
+      resumo: {
+        quantidade_abastecimentos: number
+      }
+    }
+
+    expect(result.resumo.quantidade_abastecimentos).toBe(2)
   })
 
   it('filtra por intervalo de datas em analisar_periodo_ou_resumo', () => {

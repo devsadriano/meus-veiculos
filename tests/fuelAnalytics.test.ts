@@ -87,10 +87,13 @@ describe('computeVehicleAnalytics', () => {
     expect(analytics30d.distanciaMedidaKm).toBe(238 + 180 + 254)
   })
 
-  it('identifica o combustível mais econômico pelo menor R$/km real', () => {
+  it('atribui consumo ao combustível queimado no ciclo, sinaliza mistura e elege menor R$/km real', () => {
     const flexEntries: FuelEntryRecord[] = [
-      makeEntry({ id: 'f0', data_hora: '2026-10-01T10:00:00-04:00', odo_km: 0, litros: null, preco_litro: null, valor_pago: 100, tipo_combustivel: null }),
-      makeEntry({ id: 'f1', data_hora: '2026-10-10T10:00:00-04:00', odo_km: 300, litros: 20, preco_litro: 6.5, valor_pago: 130, tipo_combustivel: 'gasolina_comum' }),
+      // Marco inicial enchendo com Gasolina Comum
+      makeEntry({ id: 'f0', data_hora: '2026-10-01T10:00:00-04:00', odo_km: 0, litros: null, preco_litro: 6.5, valor_pago: 100, tipo_combustivel: 'gasolina_comum' }),
+      // Rodou 300 km na Gasolina, chegou no posto e colocou 20 L de Etanol (troca de combustível!)
+      makeEntry({ id: 'f1', data_hora: '2026-10-10T10:00:00-04:00', odo_km: 300, litros: 20, preco_litro: 3.8, valor_pago: 76, tipo_combustivel: 'etanol' }),
+      // Rodou 220 km no Etanol, encheu novamente com 20 L de Etanol => 11 km/L real no Etanol!
       makeEntry({ id: 'f2', data_hora: '2026-10-20T10:00:00-04:00', odo_km: 520, litros: 20, preco_litro: 3.8, valor_pago: 76, tipo_combustivel: 'etanol' }),
     ]
 
@@ -103,11 +106,32 @@ describe('computeVehicleAnalytics', () => {
     const etanol = analytics.fuelBreakdown.find((f) => f.key === 'etanol')
     const gas = analytics.fuelBreakdown.find((f) => f.key === 'gasolina_comum')
 
+    expect(items[1]?.trocaCombustivel).toBe(true)
+    expect(items[1]?.combustivelConsumido).toBe('gasolina_comum')
     expect(gas?.mediaKmPorL).toBeCloseTo(15, 4)
     expect(etanol?.mediaKmPorL).toBeCloseTo(11, 4)
     expect(etanol?.custoPorKm).toBeLessThan(gas?.custoPorKm ?? Infinity)
     expect(etanol?.isMostEconomical).toBe(true)
     expect(gas?.isMostEconomical).toBe(false)
+  })
+
+  it('classifica parciais de combustíveis diferentes no ciclo como Mistura / Transição', () => {
+    const mixedCycleEntries: FuelEntryRecord[] = [
+      makeEntry({ id: 'm0', data_hora: '2026-10-01T10:00:00-04:00', odo_km: 0, litros: null, preco_litro: 6.0, valor_pago: 100, tipo_combustivel: 'gasolina_comum' }),
+      makeEntry({ id: 'm1', data_hora: '2026-10-05T10:00:00-04:00', odo_km: 120, litros: 10, preco_litro: 3.8, valor_pago: 38, tanque_cheio: false, tipo_combustivel: 'etanol' }),
+      makeEntry({ id: 'm2', data_hora: '2026-10-10T10:00:00-04:00', odo_km: 370, litros: 15, preco_litro: 6.0, valor_pago: 90, tanque_cheio: true, tipo_combustivel: 'gasolina_comum' }),
+    ]
+
+    const { items } = calculateFuelHistory(mixedCycleEntries, IBEX_ID)
+    const analytics = computeVehicleAnalytics(items, ibexVehicle, {
+      period: 'all',
+      now: new Date('2026-11-01T10:00:00-04:00'),
+    })
+
+    const mistura = analytics.fuelBreakdown.find((f) => f.key === 'mistura')
+    expect(items[2]?.isMisturaCombustivel).toBe(true)
+    expect(mistura?.label).toBe('Mistura / Transição')
+    expect(mistura?.mediaKmPorL).toBeCloseTo(370 / 25, 4)
   })
 
   it('lida com estado vazio sem gerar NaN ou Infinity', () => {

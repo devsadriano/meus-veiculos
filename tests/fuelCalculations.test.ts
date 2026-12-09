@@ -415,5 +415,109 @@ describe('guardrails, bounds cronológicos, prévia e atalhos', () => {
     expect(findLastPriceForFuel(withStations, IBEX_ID, 'gasolina_comum')).toBe(6.19)
     expect(findLastPriceForFuel(withStations, IBEX_ID, 'etanol')).toBe(6.49)
   })
+
+  it('bloqueia etanol na IBEX 700 e sugere veículo flex compatível', () => {
+    const ibexGasOnly: VehicleCapacityInfo = {
+      ...ibexVehicle,
+      combustiveis_aceitos: ['gasolina_comum', 'gasolina_aditivada', 'gasolina_premium'],
+    }
+    const carFlex: VehicleCapacityInfo = {
+      ...carVehicle,
+      combustiveis_aceitos: ['gasolina_comum', 'gasolina_aditivada', 'gasolina_premium', 'etanol'],
+    }
+
+    const res = validateFuelEntry(
+      {
+        litros: 12,
+        preco_litro: 4.19,
+        valor_pago: 50.28,
+        odo_km: 1900,
+        falta_painel: false,
+        tanque_cheio: true,
+        tipo_combustivel: 'etanol',
+      },
+      ibexGasOnly,
+      [ibexGasOnly, carFlex],
+      1695,
+    )
+
+    expect(res.isValid).toBe(false)
+    expect(res.fuelIncompatible).toBe(true)
+    expect(res.fuelCompatibleVehicles.map((v) => v.id)).toEqual([CAR_ID])
+  })
+
+  it('calcula prévia do trecho seguinte em lançamento tardio e valida salto acima da autonomia', () => {
+    const bounds = findChronologicalOdoBounds(
+      ibexSeedEntries,
+      IBEX_ID,
+      '2026-10-05T10:00:00-04:00', // Entre #3 (578 km) e #4 (809 km, 16.45 L)
+    )
+    expect(bounds.prevOdoKm).toBe(578)
+    expect(bounds.nextOdoKm).toBe(809)
+
+    const preview = estimateFuelPreview(
+      {
+        litros: 8,
+        preco_litro: 8.79,
+        valor_pago: 70.32,
+        odo_km: 700,
+        falta_painel: false,
+        tanque_cheio: true,
+      },
+      bounds,
+    )
+    expect(preview.distanciaKm).toBe(122)
+    expect(preview.nextSegmentDistanceKm).toBe(109)
+    expect(preview.nextSegmentKmPorLitro).toBeCloseTo(109 / 16.45, 4)
+
+    // Odômetro menor que prevOdoKm ativa isLateEntryOdoHint
+    const lateErr = validateFuelEntry(
+      {
+        litros: 10,
+        preco_litro: 8.8,
+        valor_pago: 88,
+        odo_km: 1500,
+        falta_painel: false,
+        tanque_cheio: true,
+      },
+      ibexVehicle,
+      [ibexVehicle],
+      1695,
+    )
+    expect(lateErr.isValid).toBe(false)
+    expect(lateErr.isLateEntryOdoHint).toBe(true)
+
+    // Salto > 900 km (20L * 45 km/L) dispara aviso baseado no tanque do veículo
+    const jumpWarn = validateFuelEntry(
+      {
+        litros: 18,
+        preco_litro: 8.8,
+        valor_pago: 158.4,
+        odo_km: 2700,
+        falta_painel: false,
+        tanque_cheio: true,
+      },
+      ibexVehicle,
+      [ibexVehicle],
+      1695,
+      {
+        previewDistanceKm: 1005,
+        previewKmPorLitro: 55.8,
+      },
+    )
+    expect(jumpWarn.maxReasonableDistanceKm).toBe(900)
+    expect(jumpWarn.unrealisticConsumptionWarning).toContain('900 km')
+  })
+
+  it('sinaliza odoInconsistente quando data posterior possui odômetro menor', () => {
+    const outOfOrder: FuelEntryRecord[] = [
+      makeEntry({ id: 'o0', data_hora: '2026-10-01T10:00:00-04:00', odo_km: 0, litros: null, valor_pago: 0 }),
+      makeEntry({ id: 'o1', data_hora: '2026-10-10T10:00:00-04:00', odo_km: 500, litros: 15, valor_pago: 120 }),
+      makeEntry({ id: 'o2', data_hora: '2026-10-12T10:00:00-04:00', odo_km: 300, litros: 10, valor_pago: 80 }),
+    ]
+    const result = calculateFuelHistory(outOfOrder, IBEX_ID)
+    expect(result.items[2]?.odoInconsistente).toBe(true)
+    expect(result.items[2]?.kmPorLitro).toBeNull()
+  })
 })
 

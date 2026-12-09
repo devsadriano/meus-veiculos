@@ -15,6 +15,13 @@ import {
   X,
 } from 'lucide-vue-next'
 import type { Vehicle } from '~/composables/useActiveVehicle'
+import {
+  DEFAULT_GASOLINE_FUELS,
+  FLEX_FUELS,
+  FUEL_TYPE_OPTIONS,
+  getAcceptedFuelTypes,
+  type FuelType,
+} from '~/utils/fuelCalculations'
 
 const {
   vehicles,
@@ -48,6 +55,7 @@ const capacidadeTanque = ref('')
 const reservaLitros = ref('')
 const pressaoDianteiro = ref('')
 const pressaoTraseiro = ref('')
+const combustiveisAceitos = ref<FuelType[]>([...DEFAULT_GASOLINE_FUELS])
 const modoUsoSevero = ref(false)
 const isDefault = ref(false)
 
@@ -101,9 +109,26 @@ function resetForm() {
   reservaLitros.value = ''
   pressaoDianteiro.value = ''
   pressaoTraseiro.value = ''
+  combustiveisAceitos.value = [...DEFAULT_GASOLINE_FUELS]
   modoUsoSevero.value = false
   isDefault.value = false
   formError.value = null
+}
+
+function applyFuelPreset(preset: 'gasolina' | 'flex') {
+  combustiveisAceitos.value = preset === 'flex' ? [...FLEX_FUELS] : [...DEFAULT_GASOLINE_FUELS]
+}
+
+function toggleFuelType(fuel: FuelType) {
+  const exists = combustiveisAceitos.value.includes(fuel)
+  if (exists) {
+    if (combustiveisAceitos.value.length <= 1) {
+      return
+    }
+    combustiveisAceitos.value = combustiveisAceitos.value.filter((item) => item !== fuel)
+  } else {
+    combustiveisAceitos.value = [...combustiveisAceitos.value, fuel]
+  }
 }
 
 function openCreateForm() {
@@ -116,7 +141,11 @@ function openCreateForm() {
   showForm.value = true
 }
 
-function startEditVehicle(vehicle: Vehicle) {
+type GaragemVehicleItem = Omit<Vehicle, 'combustiveis_aceitos'> & {
+  readonly combustiveis_aceitos: readonly string[]
+}
+
+function startEditVehicle(vehicle: GaragemVehicleItem) {
   formError.value = null
   formSuccess.value = null
   confirmDeleteId.value = null
@@ -133,6 +162,7 @@ function startEditVehicle(vehicle: Vehicle) {
     vehicle.pressao_dianteiro_psi !== null ? formatPtBr(vehicle.pressao_dianteiro_psi, 1) : ''
   pressaoTraseiro.value =
     vehicle.pressao_traseiro_psi !== null ? formatPtBr(vehicle.pressao_traseiro_psi, 1) : ''
+  combustiveisAceitos.value = getAcceptedFuelTypes(vehicle)
   modoUsoSevero.value = vehicle.modo_uso_severo
   isDefault.value = vehicle.is_default
   showForm.value = true
@@ -172,6 +202,7 @@ async function handleSubmitVehicle() {
     reserva_litros: parseDecimal(reservaLitros.value),
     pressao_dianteiro_psi: parseDecimal(pressaoDianteiro.value),
     pressao_traseiro_psi: parseDecimal(pressaoTraseiro.value),
+    combustiveis_aceitos: combustiveisAceitos.value,
     modo_uso_severo: modoUsoSevero.value,
     is_default: isDefault.value,
   }
@@ -206,7 +237,7 @@ async function handleSetDefault(id: string) {
   }
 }
 
-async function handleDeleteVehicle(vehicle: Vehicle) {
+async function handleDeleteVehicle(vehicle: GaragemVehicleItem) {
   deletingId.value = vehicle.id
   formError.value = null
   formSuccess.value = null
@@ -442,6 +473,58 @@ async function handleDeleteVehicle(vehicle: Vehicle) {
           </div>
         </div>
 
+        <div class="space-y-2">
+          <div class="flex items-center justify-between gap-2">
+            <span class="block text-xs font-semibold text-slate-300">
+              Combustíveis aceitos *
+            </span>
+            <div class="flex items-center gap-1.5">
+              <button
+                type="button"
+                class="min-h-8 px-2.5 rounded-lg border text-[11px] font-bold transition"
+                :class="
+                  !combustiveisAceitos.includes('etanol')
+                    ? 'bg-cyan-500/15 border-cyan-400 text-cyan-200'
+                    : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200'
+                "
+                @click="applyFuelPreset('gasolina')"
+              >
+                Só Gasolina
+              </button>
+              <button
+                type="button"
+                class="min-h-8 px-2.5 rounded-lg border text-[11px] font-bold transition"
+                :class="
+                  combustiveisAceitos.includes('etanol')
+                    ? 'bg-emerald-500/15 border-emerald-400 text-emerald-200'
+                    : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200'
+                "
+                @click="applyFuelPreset('flex')"
+              >
+                Flex
+              </button>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-2 gap-2">
+            <button
+              v-for="opt in FUEL_TYPE_OPTIONS"
+              :key="opt.value"
+              type="button"
+              class="min-h-11 px-3 rounded-xl border text-xs font-bold flex items-center justify-between gap-2 transition"
+              :class="
+                combustiveisAceitos.includes(opt.value)
+                  ? 'bg-cyan-500/15 border-cyan-400 text-cyan-200'
+                  : 'bg-slate-950 border-slate-800 text-slate-400'
+              "
+              @click="toggleFuelType(opt.value)"
+            >
+              <span class="truncate">{{ opt.label }}</span>
+              <Check v-if="combustiveisAceitos.includes(opt.value)" class="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+            </button>
+          </div>
+        </div>
+
         <label class="flex items-center gap-3 min-h-12 px-3 rounded-xl bg-slate-950 border border-slate-800 cursor-pointer">
           <input
             v-model="modoUsoSevero"
@@ -452,6 +535,58 @@ async function handleDeleteVehicle(vehicle: Vehicle) {
             Modo uso severo (trilha, poeira, serra)
           </span>
         </label>
+
+        <div class="space-y-2">
+          <div class="flex items-center justify-between gap-2">
+            <span class="block text-xs font-semibold text-slate-300">
+              Combustíveis aceitos *
+            </span>
+            <div class="flex items-center gap-1.5">
+              <button
+                type="button"
+                class="min-h-8 px-2.5 rounded-lg border text-[11px] font-bold transition"
+                :class="
+                  !combustiveisAceitos.includes('etanol')
+                    ? 'bg-cyan-500/15 border-cyan-400 text-cyan-200'
+                    : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200'
+                "
+                @click="applyFuelPreset('gasolina')"
+              >
+                Só Gasolina
+              </button>
+              <button
+                type="button"
+                class="min-h-8 px-2.5 rounded-lg border text-[11px] font-bold transition"
+                :class="
+                  combustiveisAceitos.includes('etanol')
+                    ? 'bg-emerald-500/15 border-emerald-400 text-emerald-200'
+                    : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200'
+                "
+                @click="applyFuelPreset('flex')"
+              >
+                Flex
+              </button>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-2 gap-2">
+            <button
+              v-for="opt in FUEL_TYPE_OPTIONS"
+              :key="opt.value"
+              type="button"
+              class="min-h-11 px-3 rounded-xl border text-xs font-bold flex items-center justify-between gap-2 transition"
+              :class="
+                combustiveisAceitos.includes(opt.value)
+                  ? 'bg-cyan-500/15 border-cyan-400 text-cyan-200'
+                  : 'bg-slate-950 border-slate-800 text-slate-400'
+              "
+              @click="toggleFuelType(opt.value)"
+            >
+              <span class="truncate">{{ opt.label }}</span>
+              <Check v-if="combustiveisAceitos.includes(opt.value)" class="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+            </button>
+          </div>
+        </div>
 
         <label class="flex items-center gap-3 min-h-12 px-3 rounded-xl bg-slate-950 border border-slate-800 cursor-pointer">
           <input
@@ -537,6 +672,18 @@ async function handleDeleteVehicle(vehicle: Vehicle) {
                     class="px-2 py-0.5 rounded-md bg-cyan-500/20 border border-cyan-500/40 text-cyan-300 text-[11px] font-bold"
                   >
                     Ativo
+                  </span>
+                  <span
+                    v-if="getAcceptedFuelTypes(vehicle).includes('etanol')"
+                    class="px-2 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-[11px] font-semibold"
+                  >
+                    Flex
+                  </span>
+                  <span
+                    v-else
+                    class="px-2 py-0.5 rounded-md bg-slate-800 border border-slate-700 text-slate-300 text-[11px] font-semibold"
+                  >
+                    Só Gasolina
                   </span>
                   <span
                     v-if="vehicle.modo_uso_severo"

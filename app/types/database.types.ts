@@ -197,6 +197,7 @@ export type Database = {
           ano: number | null
           apelido: string
           capacidade_tanque_litros: number
+          combustiveis_aceitos: string[]
           created_at: string
           data_emissao_nf: string | null
           data_entrega: string | null
@@ -218,6 +219,7 @@ export type Database = {
           ano?: number | null
           apelido: string
           capacidade_tanque_litros: number
+          combustiveis_aceitos?: string[]
           created_at?: string
           data_emissao_nf?: string | null
           data_entrega?: string | null
@@ -238,6 +240,7 @@ export type Database = {
           ano?: number | null
           apelido?: string
           capacidade_tanque_litros?: number
+          combustiveis_aceitos?: string[]
           created_at?: string
           data_emissao_nf?: string | null
           data_entrega?: string | null

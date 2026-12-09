@@ -25,6 +25,7 @@ export interface VehicleCapacityInfo {
   apelido: string
   tipo: string
   capacidade_tanque_litros: number
+  combustiveis_aceitos?: readonly string[] | null
 }
 
 export interface CalculatedFuelItem {
@@ -32,11 +33,16 @@ export interface CalculatedFuelItem {
   distanciaKm: number | null
   litrosConsolidados: number | null
   valorConsolidado: number | null
+  valorCombustivelQueimado: number | null
   kmPorLitro: number | null
   lPor100Km: number | null
   custoPorKm: number | null
   consolidouRegistros: boolean
   isMarcoInicial: boolean
+  combustivelConsumido: string | null
+  isMisturaCombustivel: boolean
+  trocaCombustivel: boolean
+  odoInconsistente: boolean
 }
 
 export interface VehicleFuelSummary {
@@ -60,6 +66,7 @@ export interface FuelValidationInput {
   odo_km: number | null
   falta_painel: boolean
   tanque_cheio: boolean
+  tipo_combustivel?: string | null
 }
 
 export interface FuelValidationContext {
@@ -71,6 +78,9 @@ export interface FuelValidationContext {
   lastPriceForFuel?: number | null
   previewKmPorLitro?: number | null
   previewDistanceKm?: number | null
+  previewNextDistanceKm?: number | null
+  previewNextKmPorLitro?: number | null
+  pendingCount?: number
 }
 
 export interface FuelValidationResult {
@@ -78,6 +88,7 @@ export interface FuelValidationResult {
   errors: string[]
   warnings: string[]
   odoError: string | null
+  isLateEntryOdoHint: boolean
   odoEqualWarning: string | null
   unrealisticConsumptionWarning: string | null
   pricePerLiterWarning: string | null
@@ -88,6 +99,9 @@ export interface FuelValidationResult {
   tankIncompatible: boolean
   maxTankLiters: number
   compatibleVehicles: VehicleCapacityInfo[]
+  fuelIncompatible: boolean
+  fuelCompatibleVehicles: VehicleCapacityInfo[]
+  maxReasonableDistanceKm: number
 }
 
 export interface ChronologicalOdoBounds {
@@ -97,6 +111,10 @@ export interface ChronologicalOdoBounds {
   pendingLiters: number
   pendingCost: number
   pendingCount: number
+  nextEntryLitros: number | null
+  nextEntryValorPago: number | null
+  nextEntryTanqueCheio: boolean
+  nextEntryFaltaPainel: boolean
 }
 
 export interface FuelPreviewEstimate {
@@ -104,9 +122,24 @@ export interface FuelPreviewEstimate {
   kmPorLitro: number | null
   custoPorKm: number | null
   consolidouRegistros: boolean
+  nextSegmentDistanceKm: number | null
+  nextSegmentKmPorLitro: number | null
 }
 
 export type FuelType = 'gasolina_comum' | 'gasolina_aditivada' | 'gasolina_premium' | 'etanol'
+
+export const DEFAULT_GASOLINE_FUELS: FuelType[] = [
+  'gasolina_comum',
+  'gasolina_aditivada',
+  'gasolina_premium',
+]
+
+export const FLEX_FUELS: FuelType[] = [
+  'gasolina_comum',
+  'gasolina_aditivada',
+  'gasolina_premium',
+  'etanol',
+]
 
 export const FUEL_TYPE_OPTIONS: ReadonlyArray<{
   value: FuelType
@@ -118,6 +151,29 @@ export const FUEL_TYPE_OPTIONS: ReadonlyArray<{
   { value: 'gasolina_premium', label: 'Gasolina Premium', shortLabel: 'Gas. Premium' },
   { value: 'etanol', label: 'Etanol', shortLabel: 'Etanol' },
 ]
+
+export function getAcceptedFuelTypes(
+  vehicle?: { combustiveis_aceitos?: readonly string[] | null } | null,
+): FuelType[] {
+  const raw = vehicle?.combustiveis_aceitos
+  if (!Array.isArray(raw) || raw.length === 0) {
+    return [...DEFAULT_GASOLINE_FUELS]
+  }
+  const valid = raw.filter((val): val is FuelType =>
+    FUEL_TYPE_OPTIONS.some((opt) => opt.value === val),
+  )
+  return valid.length > 0 ? valid : [...DEFAULT_GASOLINE_FUELS]
+}
+
+export function isFuelAcceptedByVehicle(
+  fuel: string | null | undefined,
+  vehicle?: { combustiveis_aceitos?: readonly string[] | null } | null,
+): boolean {
+  if (!fuel) {
+    return true
+  }
+  return getAcceptedFuelTypes(vehicle).includes(fuel as FuelType)
+}
 
 export function getFuelTypeLabel(value: string | null | undefined): string | null {
   if (!value) {
@@ -229,9 +285,12 @@ export function calculateFuelHistory(
   const items: CalculatedFuelItem[] = []
 
   let lastAnchorOdoKm: number | null = null
+  let lastAnchorFuelType: string | null = null
+  let lastAnchorPricePerLiter: number | null = null
   let pendingLiters = 0
   let pendingCost = 0
   let pendingCount = 0
+  const pendingFuelTypes = new Set<string>()
 
   let primeiroOdoKm: number | null = null
   let ultimoOdoKm: number | null = null
@@ -272,38 +331,57 @@ export function calculateFuelHistory(
       if (odoKm !== null) {
         lastAnchorOdoKm = odoKm
       }
+      lastAnchorFuelType = entry.tipo_combustivel ?? null
+      lastAnchorPricePerLiter =
+        entry.preco_litro !== null && Number(entry.preco_litro) > 0 ? Number(entry.preco_litro) : null
+      pendingFuelTypes.clear()
       items.push({
         entry,
         distanciaKm: null,
         litrosConsolidados: null,
         valorConsolidado: null,
+        valorCombustivelQueimado: null,
         kmPorLitro: null,
         lPor100Km: null,
         custoPorKm: null,
         consolidouRegistros: false,
         isMarcoInicial: true,
+        combustivelConsumido: null,
+        isMisturaCombustivel: false,
+        trocaCombustivel: false,
+        odoInconsistente: false,
       })
       continue
     }
 
     // Sem painel válido ou tanque parcial: acumula para consolidar no próximo tanque cheio com odômetro
     if (faltaPainel || !entry.tanque_cheio || litros === null || litros <= 0 || odoKm === null) {
+      const odoInconsistente =
+        !faltaPainel && odoKm !== null && lastAnchorOdoKm !== null && odoKm < lastAnchorOdoKm
       if (litros !== null && litros > 0) {
         pendingLiters += litros
       }
       pendingCost += valorPago
       pendingCount += 1
+      if (entry.tipo_combustivel) {
+        pendingFuelTypes.add(entry.tipo_combustivel)
+      }
 
       items.push({
         entry,
         distanciaKm: null,
         litrosConsolidados: null,
         valorConsolidado: null,
+        valorCombustivelQueimado: null,
         kmPorLitro: null,
         lPor100Km: null,
         custoPorKm: null,
         consolidouRegistros: false,
         isMarcoInicial: false,
+        combustivelConsumido: null,
+        isMisturaCombustivel: false,
+        trocaCombustivel: false,
+        odoInconsistente,
       })
       continue
     }
@@ -311,16 +389,54 @@ export function calculateFuelHistory(
     let distanciaKm: number | null = null
     let litrosConsolidados: number | null = null
     let valorConsolidado: number | null = null
+    let valorCombustivelQueimado: number | null = null
     let kmPorLitro: number | null = null
     let lPor100Km: number | null = null
     let custoPorKm: number | null = null
     let consolidouRegistros = false
+    let combustivelConsumido: string | null = null
+    let isMisturaCombustivel = false
+    let trocaCombustivel = false
+    const odoInconsistente = lastAnchorOdoKm !== null && odoKm < lastAnchorOdoKm
 
     if (lastAnchorOdoKm !== null && odoKm > lastAnchorOdoKm) {
       distanciaKm = odoKm - lastAnchorOdoKm
       litrosConsolidados = pendingLiters + litros
       valorConsolidado = pendingCost + valorPago
       consolidouRegistros = pendingCount > 0
+
+      const cycleFuels = new Set<string>()
+      if (lastAnchorFuelType) {
+        cycleFuels.add(lastAnchorFuelType)
+      }
+      for (const pf of pendingFuelTypes) {
+        cycleFuels.add(pf)
+      }
+      if (cycleFuels.size === 0 && entry.tipo_combustivel) {
+        cycleFuels.add(entry.tipo_combustivel)
+      }
+
+      if (cycleFuels.size > 1) {
+        isMisturaCombustivel = true
+        combustivelConsumido = 'mistura'
+      } else if (cycleFuels.size === 1) {
+        combustivelConsumido = Array.from(cycleFuels)[0] ?? null
+      }
+
+      trocaCombustivel = Boolean(
+        lastAnchorFuelType && entry.tipo_combustivel && lastAnchorFuelType !== entry.tipo_combustivel,
+      )
+
+      if (
+        trocaCombustivel &&
+        !consolidouRegistros &&
+        lastAnchorPricePerLiter !== null &&
+        litrosConsolidados > 0
+      ) {
+        valorCombustivelQueimado = litrosConsolidados * lastAnchorPricePerLiter
+      } else {
+        valorCombustivelQueimado = valorConsolidado
+      }
 
       if (litrosConsolidados > 0) {
         kmPorLitro = distanciaKm / litrosConsolidados
@@ -335,20 +451,32 @@ export function calculateFuelHistory(
     }
 
     lastAnchorOdoKm = odoKm
+    if (entry.tipo_combustivel) {
+      lastAnchorFuelType = entry.tipo_combustivel
+    }
+    if (entry.preco_litro !== null && Number(entry.preco_litro) > 0) {
+      lastAnchorPricePerLiter = Number(entry.preco_litro)
+    }
     pendingLiters = 0
     pendingCost = 0
     pendingCount = 0
+    pendingFuelTypes.clear()
 
     items.push({
       entry,
       distanciaKm,
       litrosConsolidados,
       valorConsolidado,
+      valorCombustivelQueimado,
       kmPorLitro,
       lPor100Km,
       custoPorKm,
       consolidouRegistros,
       isMarcoInicial: false,
+      combustivelConsumido,
+      isMisturaCombustivel,
+      trocaCombustivel,
+      odoInconsistente,
     })
   }
 
@@ -445,9 +573,18 @@ export function findChronologicalOdoBounds(
   }
 
   let nextOdoKm: number | null = null
+  let nextEntryLitros: number | null = null
+  let nextEntryValorPago: number | null = null
+  let nextEntryTanqueCheio = true
+  let nextEntryFaltaPainel = false
+
   for (const entry of after) {
     if (entry.odo_km !== null) {
       nextOdoKm = Number(entry.odo_km)
+      nextEntryLitros = entry.litros !== null ? Number(entry.litros) : null
+      nextEntryValorPago = Number(entry.valor_pago) || null
+      nextEntryTanqueCheio = entry.tanque_cheio
+      nextEntryFaltaPainel = entry.falta_painel
       break
     }
   }
@@ -459,6 +596,10 @@ export function findChronologicalOdoBounds(
     pendingLiters,
     pendingCost,
     pendingCount,
+    nextEntryLitros,
+    nextEntryValorPago,
+    nextEntryTanqueCheio,
+    nextEntryFaltaPainel,
   }
 }
 
@@ -472,7 +613,25 @@ export function estimateFuelPreview(
       kmPorLitro: null,
       custoPorKm: null,
       consolidouRegistros: false,
+      nextSegmentDistanceKm: null,
+      nextSegmentKmPorLitro: null,
     }
+  }
+
+  let nextSegmentDistanceKm: number | null = null
+  let nextSegmentKmPorLitro: number | null = null
+
+  if (
+    input.tanque_cheio &&
+    bounds.nextOdoKm !== null &&
+    bounds.nextEntryTanqueCheio &&
+    !bounds.nextEntryFaltaPainel &&
+    bounds.nextEntryLitros !== null &&
+    bounds.nextEntryLitros > 0 &&
+    bounds.nextOdoKm > input.odo_km
+  ) {
+    nextSegmentDistanceKm = bounds.nextOdoKm - input.odo_km
+    nextSegmentKmPorLitro = nextSegmentDistanceKm / bounds.nextEntryLitros
   }
 
   if (!input.tanque_cheio) {
@@ -483,6 +642,8 @@ export function estimateFuelPreview(
       kmPorLitro: null,
       custoPorKm: null,
       consolidouRegistros: false,
+      nextSegmentDistanceKm: null,
+      nextSegmentKmPorLitro: null,
     }
   }
 
@@ -492,6 +653,8 @@ export function estimateFuelPreview(
       kmPorLitro: null,
       custoPorKm: null,
       consolidouRegistros: false,
+      nextSegmentDistanceKm,
+      nextSegmentKmPorLitro,
     }
   }
 
@@ -502,6 +665,8 @@ export function estimateFuelPreview(
       kmPorLitro: null,
       custoPorKm: null,
       consolidouRegistros: bounds.pendingCount > 0,
+      nextSegmentDistanceKm,
+      nextSegmentKmPorLitro,
     }
   }
 
@@ -513,6 +678,8 @@ export function estimateFuelPreview(
     kmPorLitro: totalLiters > 0 ? distanciaKm / totalLiters : null,
     custoPorKm: totalCost > 0 ? totalCost / distanciaKm : null,
     consolidouRegistros: bounds.pendingCount > 0,
+    nextSegmentDistanceKm,
+    nextSegmentKmPorLitro,
   }
 }
 
@@ -586,11 +753,23 @@ export function validateFuelEntry(
   const warnings: string[] = []
 
   let odoError: string | null = null
+  let isLateEntryOdoHint = false
   let odoEqualWarning: string | null = null
   let unrealisticConsumptionWarning: string | null = null
   let pricePerLiterWarning: string | null = null
   let futureDateWarning: string | null = null
   let possibleDuplicateWarning: string | null = null
+
+  let fuelIncompatible = false
+  let fuelCompatibleVehicles: VehicleCapacityInfo[] = []
+  if (input.tipo_combustivel && !isFuelAcceptedByVehicle(input.tipo_combustivel, activeVehicle)) {
+    fuelIncompatible = true
+    fuelCompatibleVehicles = allVehicles.filter(
+      (v) => v.id !== activeVehicle.id && isFuelAcceptedByVehicle(input.tipo_combustivel, v),
+    )
+    const fuelLabel = getFuelTypeLabel(input.tipo_combustivel) ?? input.tipo_combustivel
+    errors.push(`${activeVehicle.apelido} não aceita ${fuelLabel}. Troque o combustível ou selecione um veículo compatível.`)
+  }
 
   if (input.litros === null || !Number.isFinite(input.litros) || input.litros <= 0) {
     errors.push('Informe a litragem abastecida (maior que zero).')
@@ -605,6 +784,7 @@ export function validateFuelEntry(
       odoError = 'Informe o odômetro (km) ou marque "Falta Painel".'
     } else if (lastValidOdoKm !== null && input.odo_km < lastValidOdoKm) {
       odoError = `O odômetro (${input.odo_km.toLocaleString('pt-BR')} km) não pode ser menor que o anterior (${lastValidOdoKm.toLocaleString('pt-BR')} km) para ${activeVehicle.apelido}.`
+      isLateEntryOdoHint = true
     } else if (
       context?.nextOdoKm !== null &&
       context?.nextOdoKm !== undefined &&
@@ -657,8 +837,18 @@ export function validateFuelEntry(
 
   const minKmPerL = activeVehicle.tipo === 'carro' ? 3 : 4
   const maxKmPerL = activeVehicle.tipo === 'carro' ? 30 : 45
-  if (context?.previewDistanceKm !== null && context?.previewDistanceKm !== undefined && context.previewDistanceKm > 1500) {
-    unrealisticConsumptionWarning = `Salto de ${context.previewDistanceKm.toLocaleString('pt-BR')} km em um único trecho. Verifique se não sobrou um dígito no odômetro.`
+  const cycleMultiplier = Math.max(1, (context?.pendingCount ?? 0) + 1)
+  const maxReasonableDistanceKm = Math.min(
+    2500,
+    Math.max(400, Math.round(activeVehicle.capacidade_tanque_litros * maxKmPerL * cycleMultiplier)),
+  )
+
+  if (
+    context?.previewDistanceKm !== null &&
+    context?.previewDistanceKm !== undefined &&
+    context.previewDistanceKm > maxReasonableDistanceKm
+  ) {
+    unrealisticConsumptionWarning = `Salto de ${context.previewDistanceKm.toLocaleString('pt-BR')} km supera a autonomia estimada de ${activeVehicle.apelido} (máx. ~${maxReasonableDistanceKm.toLocaleString('pt-BR')} km). Verifique o odômetro.`
     warnings.push(unrealisticConsumptionWarning)
   } else if (
     context?.previewKmPorLitro !== null &&
@@ -666,6 +856,13 @@ export function validateFuelEntry(
     (context.previewKmPorLitro < minKmPerL || context.previewKmPorLitro > maxKmPerL)
   ) {
     unrealisticConsumptionWarning = `Consumo previsto de ${context.previewKmPorLitro.toFixed(2).replace('.', ',')} km/L está fora da curva para ${activeVehicle.apelido}. Confira odômetro e litros.`
+    warnings.push(unrealisticConsumptionWarning)
+  } else if (
+    context?.previewNextKmPorLitro !== null &&
+    context?.previewNextKmPorLitro !== undefined &&
+    (context.previewNextKmPorLitro < minKmPerL || context.previewNextKmPorLitro > maxKmPerL)
+  ) {
+    unrealisticConsumptionWarning = `No lançamento tardio, o trecho seguinte ficaria com ${context.previewNextKmPorLitro.toFixed(2).replace('.', ',')} km/L (+${(context.previewNextDistanceKm ?? 0).toLocaleString('pt-BR')} km), fora da curva de ${activeVehicle.apelido}.`
     warnings.push(unrealisticConsumptionWarning)
   }
 
@@ -726,6 +923,7 @@ export function validateFuelEntry(
     errors,
     warnings,
     odoError,
+    isLateEntryOdoHint,
     odoEqualWarning,
     unrealisticConsumptionWarning,
     pricePerLiterWarning,
@@ -736,6 +934,9 @@ export function validateFuelEntry(
     tankIncompatible,
     maxTankLiters,
     compatibleVehicles,
+    fuelIncompatible,
+    fuelCompatibleVehicles,
+    maxReasonableDistanceKm,
   }
 }
 

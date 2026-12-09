@@ -19,6 +19,9 @@ import {
   extractRecentStations,
   findChronologicalOdoBounds,
   findLastPriceForFuel,
+  getAcceptedFuelTypes,
+  getFuelTypeLabel,
+  isFuelAcceptedByVehicle,
   parsePtBrNumber,
   recalculateFuelTriangle,
   validateFuelEntry,
@@ -36,6 +39,8 @@ interface OcrApiResponse {
   odo_km: number | null
   pressao_dianteiro: number | null
   pressao_traseiro: number | null
+  tipo_combustivel: FuelType | null
+  posto_nome: string | null
 }
 
 const props = defineProps<{
@@ -68,6 +73,8 @@ const processingPhoto = ref<'bomba' | 'painel' | null>(null)
 const ocrLoading = ref(false)
 const ocrError = ref<string | null>(null)
 const ocrApplied = ref(false)
+const ocrDetectedFuelLabel = ref<string | null>(null)
+const ocrIncompatibleFuel = ref<FuelType | null>(null)
 
 const precoLitroStr = ref('')
 const valorPagoStr = ref('')
@@ -76,10 +83,13 @@ const autoCalculatedField = ref<FuelTriangleField | null>(null)
 
 const tipoCombustivel = ref<FuelType>('gasolina_comum')
 const odoKmStr = ref('')
+const showTripHelper = ref(false)
+const tripKmStr = ref('')
 const tanqueCheio = ref(true)
 const faltaPainel = ref(false)
 const dataStr = ref('')
 const horaStr = ref('')
+const dateInputRef = ref<HTMLInputElement | null>(null)
 const dateEditedManually = ref(false)
 const postoNome = ref('')
 const observacoes = ref('')
@@ -112,14 +122,17 @@ function isFuelType(val: string | null | undefined): val is FuelType {
 }
 
 function loadSavedFuelType(vehicleId: string): FuelType {
+  const vehicle = vehicles.value.find((v) => v.id === vehicleId) ?? null
+  const accepted = getAcceptedFuelTypes(vehicle)
+  const fallback = accepted[0] ?? 'gasolina_comum'
   if (!import.meta.client || !vehicleId) {
-    return 'gasolina_comum'
+    return fallback
   }
   try {
     const stored = localStorage.getItem(`meus_veiculos:last_fuel_type:${vehicleId}`)
-    return isFuelType(stored) ? stored : 'gasolina_comum'
+    return isFuelType(stored) && accepted.includes(stored) ? stored : fallback
   } catch {
-    return 'gasolina_comum'
+    return fallback
   }
 }
 
@@ -195,9 +208,13 @@ function initializeForm() {
   }
 
   confirmIncompatibleTank.value = false
+  showTripHelper.value = false
+  tripKmStr.value = ''
   ocrLoading.value = false
   ocrError.value = null
   ocrApplied.value = false
+  ocrDetectedFuelLabel.value = null
+  ocrIncompatibleFuel.value = null
   saving.value = false
   deleting.value = false
   confirmDelete.value = false
@@ -214,24 +231,40 @@ watch(isOpen, (open) => {
 
 watch(selectedVehicleId, (vid) => {
   confirmIncompatibleTank.value = false
-  if (!vid || isEditing.value) {
+  if (!vid) {
     return
   }
-  tipoCombustivel.value = loadSavedFuelType(vid)
+  const targetVehicle = vehicles.value.find((v) => v.id === vid) ?? null
+  if (ocrIncompatibleFuel.value && isFuelAcceptedByVehicle(ocrIncompatibleFuel.value, targetVehicle)) {
+    tipoCombustivel.value = ocrIncompatibleFuel.value
+    ocrDetectedFuelLabel.value = getFuelTypeLabel(ocrIncompatibleFuel.value)
+    ocrIncompatibleFuel.value = null
+    return
+  }
+  if (!isEditing.value) {
+    tipoCombustivel.value = loadSavedFuelType(vid)
+  } else if (!isFuelAcceptedByVehicle(tipoCombustivel.value, targetVehicle)) {
+    tipoCombustivel.value = getAcceptedFuelTypes(targetVehicle)[0] ?? 'gasolina_comum'
+  }
 })
 
 watch(faltaPainel, (missing) => {
   if (missing) {
     odoKmStr.value = ''
+    showTripHelper.value = false
+    tripKmStr.value = ''
   }
-})
-
-onBeforeUnmount(() => {
-  clearPhotos()
 })
 
 const selectedVehicle = computed(() => {
   return vehicles.value.find((v) => v.id === selectedVehicleId.value) ?? activeVehicle.value ?? null
+})
+
+const acceptedFuelOptions = computed(() => {
+  const allowed = getAcceptedFuelTypes(selectedVehicle.value)
+  return FUEL_TYPE_OPTIONS.filter(
+    (opt) => allowed.includes(opt.value) || (isEditing.value && tipoCombustivel.value === opt.value),
+  )
 })
 
 const allVehicleCapacities = computed<VehicleCapacityInfo[]>(() => {
@@ -240,7 +273,12 @@ const allVehicleCapacities = computed<VehicleCapacityInfo[]>(() => {
     apelido: v.apelido,
     tipo: v.tipo,
     capacidade_tanque_litros: Number(v.capacidade_tanque_litros),
+    combustiveis_aceitos: getAcceptedFuelTypes(v),
   }))
+})
+
+onBeforeUnmount(() => {
+  clearPhotos()
 })
 
 const parsedLitros = computed(() => parsePtBrNumber(litrosStr.value))
@@ -272,6 +310,10 @@ const odoBounds = computed(() => {
       pendingLiters: 0,
       pendingCost: 0,
       pendingCount: 0,
+      nextEntryLitros: null,
+      nextEntryValorPago: null,
+      nextEntryTanqueCheio: true,
+      nextEntryFaltaPainel: false,
     }
   }
   return findChronologicalOdoBounds(
@@ -349,12 +391,14 @@ const validation = computed(() => {
         apelido: selectedVehicle.value.apelido,
         tipo: selectedVehicle.value.tipo,
         capacidade_tanque_litros: Number(selectedVehicle.value.capacidade_tanque_litros),
+        combustiveis_aceitos: getAcceptedFuelTypes(selectedVehicle.value),
       }
     : {
         id: 'none',
         apelido: 'Veículo',
         tipo: 'moto',
         capacidade_tanque_litros: 20,
+        combustiveis_aceitos: DEFAULT_GASOLINE_FUELS,
       }
 
   const baseInput = {
@@ -364,6 +408,7 @@ const validation = computed(() => {
     odo_km: parsedOdoKm.value,
     falta_painel: faltaPainel.value,
     tanque_cheio: tanqueCheio.value,
+    tipo_combustivel: isEditingMarcoInicial.value ? null : tipoCombustivel.value,
   }
 
   return validateFuelEntry(baseInput, current, allVehicleCapacities.value, odoBounds.value.prevOdoKm, {
@@ -374,6 +419,9 @@ const validation = computed(() => {
     lastPriceForFuel: lastPriceForFuel.value,
     previewKmPorLitro: previewEstimate.value.kmPorLitro,
     previewDistanceKm: previewEstimate.value.distanciaKm,
+    previewNextDistanceKm: previewEstimate.value.nextSegmentDistanceKm,
+    previewNextKmPorLitro: previewEstimate.value.nextSegmentKmPorLitro,
+    pendingCount: odoBounds.value.pendingCount,
   })
 })
 
@@ -485,6 +533,8 @@ async function runOcr() {
   ocrLoading.value = true
   ocrError.value = null
   ocrApplied.value = false
+  ocrDetectedFuelLabel.value = null
+  ocrIncompatibleFuel.value = null
 
   try {
     const result = await $fetch<OcrApiResponse>('/api/ocr-abastecimento', {
@@ -510,6 +560,17 @@ async function runOcr() {
     if (result.odo_km !== null) {
       faltaPainel.value = false
       odoKmStr.value = String(result.odo_km)
+    }
+    if (result.posto_nome && !postoNome.value.trim()) {
+      postoNome.value = result.posto_nome
+    }
+    if (result.tipo_combustivel && isFuelType(result.tipo_combustivel)) {
+      if (isFuelAcceptedByVehicle(result.tipo_combustivel, selectedVehicle.value)) {
+        tipoCombustivel.value = result.tipo_combustivel
+        ocrDetectedFuelLabel.value = getFuelTypeLabel(result.tipo_combustivel)
+      } else {
+        ocrIncompatibleFuel.value = result.tipo_combustivel
+      }
     }
 
     if (result.pressao_dianteiro !== null || result.pressao_traseiro !== null) {
@@ -538,6 +599,32 @@ async function runOcr() {
 function handleSwitchVehicle(vehicleId: string) {
   selectedVehicleId.value = vehicleId
   confirmIncompatibleTank.value = false
+}
+
+const ocrIncompatibleVehicles = computed(() => {
+  if (!ocrIncompatibleFuel.value || !selectedVehicle.value) {
+    return []
+  }
+  return allVehicleCapacities.value.filter(
+    (v) => v.id !== selectedVehicle.value?.id && isFuelAcceptedByVehicle(ocrIncompatibleFuel.value, v),
+  )
+})
+
+function onTripInput() {
+  const prev = odoBounds.value.prevOdoKm
+  if (prev === null) {
+    return
+  }
+  const trip = parsePtBrNumber(tripKmStr.value)
+  if (trip === null || trip < 0) {
+    return
+  }
+  odoKmStr.value = String(Math.round(prev + trip))
+}
+
+function focusDateField() {
+  dateInputRef.value?.focus()
+  dateInputRef.value?.scrollIntoView({ behavior: 'smooth', block: 'center' })
 }
 
 async function handleSave() {
@@ -920,7 +1007,13 @@ async function handleDelete() {
               class="rounded-xl bg-emerald-500/15 border border-emerald-500/40 px-3.5 py-2 text-xs text-emerald-200 flex items-center gap-2"
             >
               <Check class="w-4 h-4 shrink-0 text-emerald-300" />
-              <span>Dados extraídos! Confira os números abaixo antes de salvar.</span>
+              <span>
+                Dados extraídos!
+                <template v-if="ocrDetectedFuelLabel">
+                  Combustível identificado: <strong>{{ ocrDetectedFuelLabel }}</strong>.
+                </template>
+                Confira os números abaixo antes de salvar.
+              </span>
             </div>
 
             <div
@@ -930,6 +1023,54 @@ async function handleDelete() {
               {{ ocrError }}
             </div>
           </div>
+        </section>
+
+        <!-- Alerta de Combustível Incompatível (OCR ou edição) -->
+        <section
+          v-if="(ocrIncompatibleFuel || validation.fuelIncompatible) && selectedVehicle"
+          class="rounded-2xl bg-red-500/15 border border-red-400 p-4 space-y-3"
+          role="alert"
+        >
+          <div class="flex items-start gap-2.5">
+            <AlertTriangle class="w-5 h-5 text-red-300 shrink-0 mt-0.5" />
+            <div class="space-y-1">
+              <h3 class="text-sm font-extrabold text-red-200">
+                {{ getFuelTypeLabel(ocrIncompatibleFuel ?? tipoCombustivel) }} não aceito em {{ selectedVehicle.apelido }}
+              </h3>
+              <p class="text-xs text-red-100 leading-relaxed">
+                {{ selectedVehicle.apelido }} não está configurado como veículo Flex para este combustível.
+                Troque para um veículo compatível abaixo ou ajuste o combustível.
+              </p>
+            </div>
+          </div>
+
+          <div
+            v-if="(ocrIncompatibleFuel ? ocrIncompatibleVehicles : validation.fuelCompatibleVehicles).length > 0"
+            class="flex flex-col gap-2"
+          >
+            <button
+              v-for="compat in (ocrIncompatibleFuel ? ocrIncompatibleVehicles : validation.fuelCompatibleVehicles)"
+              :key="compat.id"
+              type="button"
+              class="w-full min-h-12 px-3.5 rounded-xl bg-amber-400 text-slate-950 font-extrabold text-sm flex items-center justify-between gap-2 active:scale-[0.99] transition"
+              @click="handleSwitchVehicle(compat.id)"
+            >
+              <span class="flex items-center gap-2">
+                <ArrowRightLeft class="w-4 h-4" />
+                Trocar para {{ compat.apelido }}
+              </span>
+              <span class="text-xs font-bold">Aceita {{ getFuelTypeLabel(ocrIncompatibleFuel ?? tipoCombustivel) }}</span>
+            </button>
+          </div>
+
+          <button
+            v-if="ocrIncompatibleFuel"
+            type="button"
+            class="w-full min-h-11 px-3 rounded-xl bg-slate-950 border border-slate-700 text-xs font-semibold text-slate-200"
+            @click="ocrIncompatibleFuel = null"
+          >
+            Ignorar e manter em {{ selectedVehicle.apelido }} ({{ getFuelTypeLabel(tipoCombustivel) }})
+          </button>
         </section>
 
         <!-- Alerta de Tanque Incompatível + Atalho Multi-Veículo -->
@@ -990,12 +1131,20 @@ async function handleDelete() {
         <form class="space-y-4" @submit.prevent="handleSave">
           <!-- Combustível -->
           <div v-if="!isEditingMarcoInicial" class="space-y-1.5">
-            <span class="block text-xs font-semibold text-slate-300">
-              Combustível *
-            </span>
+            <div class="flex items-center justify-between gap-2">
+              <span class="block text-xs font-semibold text-slate-300">
+                Combustível *
+              </span>
+              <span
+                v-if="selectedVehicle && !getAcceptedFuelTypes(selectedVehicle).includes('etanol')"
+                class="text-[11px] text-slate-400"
+              >
+                {{ selectedVehicle.apelido }}: só gasolina
+              </span>
+            </div>
             <div class="grid grid-cols-2 gap-2">
               <button
-                v-for="option in FUEL_TYPE_OPTIONS"
+                v-for="option in acceptedFuelOptions"
                 :key="option.value"
                 type="button"
                 class="min-h-12 px-3 rounded-xl border text-xs font-bold flex items-center justify-between gap-2 transition"
@@ -1160,25 +1309,89 @@ async function handleDelete() {
             </div>
           </div>
 
-          <!-- Odômetro (km) com validação inline colada no campo -->
+          <!-- Data e Hora acima do Odômetro (facilita abastecimentos tardios) -->
+          <div class="grid grid-cols-2 gap-3">
+            <div class="space-y-1">
+              <label for="fuel-data" class="block text-xs font-semibold text-slate-300">
+                Data
+              </label>
+              <input
+                id="fuel-data"
+                ref="dateInputRef"
+                v-model="dataStr"
+                type="date"
+                class="w-full min-h-12 px-3 rounded-xl bg-slate-900 border border-slate-700 text-base text-slate-50 focus:outline-none focus:border-cyan-400 tabular-nums"
+                @input="dateEditedManually = true"
+              />
+            </div>
+
+            <div class="space-y-1">
+              <label for="fuel-hora" class="block text-xs font-semibold text-slate-300">
+                Hora
+              </label>
+              <input
+                id="fuel-hora"
+                v-model="horaStr"
+                type="time"
+                class="w-full min-h-12 px-3 rounded-xl bg-slate-900 border border-slate-700 text-base text-slate-50 focus:outline-none focus:border-cyan-400 tabular-nums"
+                @input="dateEditedManually = true"
+              />
+            </div>
+          </div>
+
+          <!-- Odômetro (km) com validação inline + atalho opcional pelo Trip -->
           <div class="space-y-2">
             <div class="space-y-1">
               <div class="flex items-center justify-between gap-2">
                 <label for="fuel-odo" class="block text-xs font-semibold text-slate-300">
                   Odômetro (km) {{ faltaPainel ? '' : '*' }}
                 </label>
-                <span
-                  v-if="odoBounds.prevOdoKm !== null && odoBounds.nextOdoKm !== null"
-                  class="text-[11px] text-slate-400 tabular-nums"
-                >
-                  Entre {{ odoBounds.prevOdoKm.toLocaleString('pt-BR') }} e {{ odoBounds.nextOdoKm.toLocaleString('pt-BR') }} km
-                </span>
-                <span
-                  v-else-if="odoBounds.prevOdoKm !== null"
-                  class="text-[11px] text-slate-400 tabular-nums"
-                >
-                  Anterior: {{ odoBounds.prevOdoKm.toLocaleString('pt-BR') }} km
-                </span>
+                <div class="flex items-center gap-2">
+                  <button
+                    v-if="odoBounds.prevOdoKm !== null && !faltaPainel"
+                    type="button"
+                    class="text-[11px] font-bold text-cyan-300 hover:text-cyan-200 underline"
+                    @click="showTripHelper = !showTripHelper"
+                  >
+                    {{ showTripHelper ? 'Fechar Trip' : '+ Calcular pelo Trip' }}
+                  </button>
+                  <span
+                    v-if="odoBounds.prevOdoKm !== null && odoBounds.nextOdoKm !== null"
+                    class="text-[11px] text-slate-400 tabular-nums"
+                  >
+                    {{ odoBounds.prevOdoKm.toLocaleString('pt-BR') }} – {{ odoBounds.nextOdoKm.toLocaleString('pt-BR') }} km
+                  </span>
+                  <span
+                    v-else-if="odoBounds.prevOdoKm !== null"
+                    class="text-[11px] text-slate-400 tabular-nums"
+                  >
+                    Ant.: {{ odoBounds.prevOdoKm.toLocaleString('pt-BR') }} km
+                  </span>
+                </div>
+              </div>
+
+              <!-- Atalho recolhido: calcular ODO somando km rodados (Trip) -->
+              <div
+                v-if="showTripHelper && odoBounds.prevOdoKm !== null && !faltaPainel"
+                class="rounded-xl bg-slate-900 border border-cyan-500/40 p-2.5 space-y-1.5"
+              >
+                <div class="flex items-center justify-between gap-2">
+                  <label for="fuel-trip-km" class="text-[11px] font-bold text-cyan-300">
+                    Km rodados (Trip)
+                  </label>
+                  <span class="text-[11px] text-slate-400 tabular-nums">
+                    Soma automática sobre {{ odoBounds.prevOdoKm.toLocaleString('pt-BR') }} km
+                  </span>
+                </div>
+                <input
+                  id="fuel-trip-km"
+                  v-model="tripKmStr"
+                  type="text"
+                  inputmode="decimal"
+                  placeholder="Ex.: 244"
+                  class="w-full min-h-10 px-3 rounded-lg bg-slate-950 border border-slate-700 text-sm text-slate-50 placeholder:text-slate-500 focus:outline-none focus:border-cyan-400 tabular-nums"
+                  @input="onTripInput"
+                />
               </div>
 
               <input
@@ -1199,12 +1412,19 @@ async function handleDelete() {
                 "
               />
 
-              <p
-                v-if="validation.odoError && odoKmStr.trim()"
-                class="text-xs font-semibold text-red-300"
-              >
-                {{ validation.odoError }}
-              </p>
+              <div v-if="validation.odoError && odoKmStr.trim()" class="space-y-1">
+                <p class="text-xs font-semibold text-red-300">
+                  {{ validation.odoError }}
+                </p>
+                <button
+                  v-if="validation.isLateEntryOdoHint"
+                  type="button"
+                  class="text-[11px] font-semibold text-cyan-300 underline text-left"
+                  @click="focusDateField"
+                >
+                  Lançamento antigo? Ajuste a Data/Hora acima para encaixar na ordem correta.
+                </button>
+              </div>
               <p
                 v-else-if="validation.odoEqualWarning"
                 class="text-xs font-semibold text-amber-300"
@@ -1232,35 +1452,6 @@ async function handleDelete() {
                 ⚠️ Sem foto / sem odômetro (Falta Painel — preencher depois)
               </span>
             </label>
-          </div>
-
-          <!-- Data e Hora separadas -->
-          <div class="grid grid-cols-2 gap-3">
-            <div class="space-y-1">
-              <label for="fuel-data" class="block text-xs font-semibold text-slate-300">
-                Data
-              </label>
-              <input
-                id="fuel-data"
-                v-model="dataStr"
-                type="date"
-                class="w-full min-h-12 px-3 rounded-xl bg-slate-900 border border-slate-700 text-base text-slate-50 focus:outline-none focus:border-cyan-400 tabular-nums"
-                @input="dateEditedManually = true"
-              />
-            </div>
-
-            <div class="space-y-1">
-              <label for="fuel-hora" class="block text-xs font-semibold text-slate-300">
-                Hora
-              </label>
-              <input
-                id="fuel-hora"
-                v-model="horaStr"
-                type="time"
-                class="w-full min-h-12 px-3 rounded-xl bg-slate-900 border border-slate-700 text-base text-slate-50 focus:outline-none focus:border-cyan-400 tabular-nums"
-                @input="dateEditedManually = true"
-              />
-            </div>
           </div>
 
           <!-- Posto + chips rápidos -->
@@ -1338,28 +1529,39 @@ async function handleDelete() {
           <!-- Barrinha de Prévia Instantânea acima do botão Salvar -->
           <div
             v-if="previewEstimate.distanciaKm !== null && previewEstimate.distanciaKm > 0"
-            class="rounded-xl px-3.5 py-2.5 border text-xs font-bold flex flex-wrap items-center justify-between gap-2 tabular-nums"
+            class="rounded-xl px-3.5 py-2.5 border text-xs font-bold space-y-1 tabular-nums"
             :class="
               validation.unrealisticConsumptionWarning
                 ? 'bg-amber-500/15 border-amber-500/50 text-amber-200'
                 : 'bg-slate-900 border-cyan-500/40 text-cyan-200'
             "
           >
-            <span>Prévia do trecho:</span>
-            <span class="flex items-center gap-2">
-              <span>+{{ previewEstimate.distanciaKm.toLocaleString('pt-BR') }} km</span>
-              <template v-if="previewEstimate.kmPorLitro !== null">
-                <span>·</span>
-                <span class="text-emerald-300">{{ previewEstimate.kmPorLitro.toFixed(2).replace('.', ',') }} km/L</span>
-              </template>
-              <template v-if="previewEstimate.custoPorKm !== null">
-                <span>·</span>
-                <span class="text-amber-300">R$ {{ previewEstimate.custoPorKm.toFixed(2).replace('.', ',') }}/km</span>
-              </template>
-              <span v-if="previewEstimate.consolidouRegistros" class="text-[10px] uppercase text-emerald-300">
-                (consolidado)
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <span>Prévia do trecho:</span>
+              <span class="flex items-center gap-2">
+                <span>+{{ previewEstimate.distanciaKm.toLocaleString('pt-BR') }} km</span>
+                <template v-if="previewEstimate.kmPorLitro !== null">
+                  <span>·</span>
+                  <span class="text-emerald-300">{{ previewEstimate.kmPorLitro.toFixed(2).replace('.', ',') }} km/L</span>
+                </template>
+                <template v-if="previewEstimate.custoPorKm !== null">
+                  <span>·</span>
+                  <span class="text-amber-300">R$ {{ previewEstimate.custoPorKm.toFixed(2).replace('.', ',') }}/km</span>
+                </template>
+                <span v-if="previewEstimate.consolidouRegistros" class="text-[10px] uppercase text-emerald-300">
+                  (consolidado)
+                </span>
               </span>
-            </span>
+            </div>
+            <p
+              v-if="previewEstimate.nextSegmentDistanceKm !== null"
+              class="text-[11px] font-semibold text-slate-300"
+            >
+              Próximo trecho recalculado: +{{ previewEstimate.nextSegmentDistanceKm.toLocaleString('pt-BR') }} km
+              <template v-if="previewEstimate.nextSegmentKmPorLitro !== null">
+                · {{ previewEstimate.nextSegmentKmPorLitro.toFixed(2).replace('.', ',') }} km/L
+              </template>
+            </p>
           </div>
 
           <button

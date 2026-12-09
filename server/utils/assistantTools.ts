@@ -14,6 +14,29 @@ export interface AssistantDataContext {
   vehicles: AssistantVehicleRow[]
   entries: FuelEntryRecord[]
   activeVehicleId: string | null
+  timeZone?: string
+}
+
+function formatIsoDateInTimeZone(iso: string, timeZone: string): string | null {
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) {
+    return null
+  }
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(date)
+  } catch {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/Sao_Paulo',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(date)
+  }
 }
 
 function roundTo(value: number | null | undefined, decimals: number): number | null {
@@ -288,8 +311,9 @@ export function toolAnalisarPeriodoOuResumo(
 
   const hasCustomDates = Boolean(args.data_inicio || args.data_fim)
   if (hasCustomDates) {
-    const startMs = args.data_inicio ? new Date(`${args.data_inicio}T00:00:00`).getTime() : null
-    const endMs = args.data_fim ? new Date(`${args.data_fim}T23:59:59.999`).getTime() : null
+    const tz = ctx.timeZone || 'America/Sao_Paulo'
+    const startYmd = args.data_inicio?.trim() || null
+    const endYmd = args.data_fim?.trim() || null
 
     const filtered = items.filter((item) => {
       if (item.isMarcoInicial) {
@@ -298,14 +322,14 @@ export function toolAnalisarPeriodoOuResumo(
       if (fuelFilter && item.entry.tipo_combustivel !== fuelFilter) {
         return false
       }
-      const ms = new Date(item.entry.data_hora).getTime()
-      if (!Number.isFinite(ms)) {
+      const localYmd = formatIsoDateInTimeZone(item.entry.data_hora, tz)
+      if (!localYmd) {
         return false
       }
-      if (startMs !== null && Number.isFinite(startMs) && ms < startMs) {
+      if (startYmd && localYmd < startYmd) {
         return false
       }
-      if (endMs !== null && Number.isFinite(endMs) && ms > endMs) {
+      if (endYmd && localYmd > endYmd) {
         return false
       }
       return true

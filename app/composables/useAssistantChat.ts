@@ -1,7 +1,9 @@
 import type { Database, Tables } from '~/types/database.types'
 
 export type ChatConversation = Tables<'chat_conversas'>
-export type ChatMessage = Tables<'chat_mensagens'>
+export type ChatMessage = Omit<Tables<'chat_mensagens'>, 'ferramentas_usadas'> & {
+  ferramentas_usadas: unknown
+}
 
 interface AssistantApiResponse {
   conversaId: string
@@ -174,12 +176,18 @@ export function useAssistantChat() {
     messages.value = [...messages.value, optimisticMsg]
 
     try {
+      const timeZone =
+        import.meta.client && typeof Intl !== 'undefined'
+          ? Intl.DateTimeFormat().resolvedOptions().timeZone
+          : 'America/Sao_Paulo'
+
       const res = await $fetch<AssistantApiResponse>('/api/assistente-ia', {
         method: 'POST',
         body: {
           conversaId: activeConversationId.value,
           message: trimmed,
           activeVehicleId,
+          timeZone,
         },
       })
 

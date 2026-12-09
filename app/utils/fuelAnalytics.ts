@@ -473,7 +473,7 @@ export function computeVehicleAnalytics(
 
   const monthlySeries = Array.from(monthlyMap.values()).sort((a, b) => a.key.localeCompare(b.key))
 
-  // Comparativo por combustível
+  // Comparativo por combustível (compras no combustível pago na bomba; eficiência no combustível efetivamente queimado no ciclo)
   interface FuelAcc {
     key: string
     label: string
@@ -486,11 +486,15 @@ export function computeVehicleAnalytics(
   }
   const fuelMap = new Map<string, FuelAcc>()
 
-  for (const item of refuels) {
-    const key = item.entry.tipo_combustivel || 'nao_informado'
-    const label = getFuelTypeLabel(item.entry.tipo_combustivel) ?? 'Não classificado'
+  const getOrCreateFuelBucket = (key: string): FuelAcc => {
     let acc = fuelMap.get(key)
     if (!acc) {
+      const label =
+        key === 'mistura'
+          ? 'Mistura / Transição'
+          : key === 'nao_informado'
+            ? 'Não classificado'
+            : (getFuelTypeLabel(key) ?? key)
       acc = {
         key,
         label,
@@ -503,21 +507,30 @@ export function computeVehicleAnalytics(
       }
       fuelMap.set(key, acc)
     }
+    return acc
+  }
 
-    acc.count += 1
-    acc.totalGasto += Number(item.entry.valor_pago) || 0
+  for (const item of refuels) {
+    const purchasedKey = item.entry.tipo_combustivel || 'nao_informado'
+    const purchaseBucket = getOrCreateFuelBucket(purchasedKey)
+    purchaseBucket.count += 1
+    purchaseBucket.totalGasto += Number(item.entry.valor_pago) || 0
     if (item.entry.litros !== null && Number(item.entry.litros) > 0) {
-      acc.totalLitros += Number(item.entry.litros)
+      purchaseBucket.totalLitros += Number(item.entry.litros)
     }
+
     if (
       item.kmPorLitro !== null &&
       item.distanciaKm !== null &&
       item.litrosConsolidados !== null &&
       item.litrosConsolidados > 0
     ) {
-      acc.distSum += item.distanciaKm
-      acc.litConsSum += item.litrosConsolidados
-      acc.valConsSum += item.valorConsolidado ?? Number(item.entry.valor_pago)
+      const burnedKey = item.combustivelConsumido || purchasedKey
+      const burnedBucket = getOrCreateFuelBucket(burnedKey)
+      burnedBucket.distSum += item.distanciaKm
+      burnedBucket.litConsSum += item.litrosConsolidados
+      burnedBucket.valConsSum +=
+        item.valorCombustivelQueimado ?? item.valorConsolidado ?? Number(item.entry.valor_pago)
     }
   }
 
@@ -546,7 +559,7 @@ export function computeVehicleAnalytics(
     .sort((a, b) => b.totalLitros - a.totalLitros)
 
   const classifiedWithCost = fuelBreakdownRaw.filter(
-    (item) => item.key !== 'nao_informado' && item.custoPorKm !== null,
+    (item) => item.key !== 'nao_informado' && item.key !== 'mistura' && item.custoPorKm !== null,
   )
   if (classifiedWithCost.length >= 2) {
     let bestKey: string | null = null
