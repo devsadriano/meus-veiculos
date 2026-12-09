@@ -42,14 +42,12 @@ function getQueueDb(): Promise<IDBPDatabase<FuelQueueDB>> {
 
 export function useFuelQueue() {
   const supabase = useSupabaseClient<Database>()
-  const user = useSupabaseUser()
+  const { effectiveUserId: userId } = useOfflineUserId()
   const { isOnline, setPendingSyncCount } = useNetworkStatus()
 
   const pendingItems = useState<PendingFuelQueueItem[]>('fuel-queue:items', () => [])
   const syncing = useState<boolean>('fuel-queue:syncing', () => false)
   const lastSyncError = useState<string | null>('fuel-queue:last-error', () => null)
-
-  const userId = computed(() => user.value?.sub ?? null)
 
   async function refreshQueue(): Promise<PendingFuelQueueItem[]> {
     if (!import.meta.client) {

@@ -38,15 +38,13 @@ function writeVehiclesCache(uid: string, list: Vehicle[]) {
 
 export function useActiveVehicle() {
   const supabase = useSupabaseClient<Database>()
-  const user = useSupabaseUser()
+  const { effectiveUserId: userId } = useOfflineUserId()
 
   const vehicles = useState<Vehicle[]>('active-vehicle:list', () => [])
   const activeVehicleId = useState<string | null>('active-vehicle:id', () => null)
   const loading = useState<boolean>('active-vehicle:loading', () => false)
   const initialized = useState<boolean>('active-vehicle:initialized', () => false)
   const error = useState<string | null>('active-vehicle:error', () => null)
-
-  const userId = computed(() => user.value?.sub ?? null)
 
   const activeVehicle = computed<Vehicle | null>(() => {
     if (vehicles.value.length === 0) {
@@ -122,13 +120,19 @@ export function useActiveVehicle() {
     return activeVehicle.value?.id ?? readPersistedActiveId()
   }
 
-  function hydrateVehiclesFromCache(uidOverride?: string | null): Vehicle | null {
+  function hydrateVehiclesFromCache(
+    uidOverride?: string | null,
+    options?: { markInitializedOnMiss?: boolean },
+  ): Vehicle | null {
     const uid = uidOverride ?? userId.value
     if (!uid) {
       return null
     }
     const cached = readVehiclesCache(uid)
     if (!cached) {
+      if (options?.markInitializedOnMiss) {
+        initialized.value = true
+      }
       return null
     }
     vehicles.value = cached
@@ -148,6 +152,12 @@ export function useActiveVehicle() {
     }
 
     if (initialized.value && !force) {
+      return vehicles.value
+    }
+
+    if (import.meta.client && !navigator.onLine) {
+      hydrateVehiclesFromCache(uid, { markInitializedOnMiss: true })
+      error.value = null
       return vehicles.value
     }
 

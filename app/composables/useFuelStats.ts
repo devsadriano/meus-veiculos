@@ -53,7 +53,7 @@ const EMPTY_SUMMARY: VehicleFuelSummary = {
 
 export function useFuelStats() {
   const supabase = useSupabaseClient<Database>()
-  const user = useSupabaseUser()
+  const { effectiveUserId: userId } = useOfflineUserId()
   const { activeVehicle } = useActiveVehicle()
   const { pendingItems, updatePendingOdo, removePendingItem, getPendingItem } = useFuelQueue()
 
@@ -61,8 +61,6 @@ export function useFuelStats() {
   const loadedVehicleId = useState<string | null>('fuel-stats:loaded-vehicle-id', () => null)
   const loading = useState<boolean>('fuel-stats:loading', () => false)
   const error = useState<string | null>('fuel-stats:error', () => null)
-
-  const userId = computed(() => user.value?.sub ?? null)
 
   const hasLoadedActiveVehicle = computed(() => {
     return Boolean(activeVehicle.value && loadedVehicleId.value === activeVehicle.value.id)
@@ -100,6 +98,15 @@ export function useFuelStats() {
 
     if (loadedVehicleId.value !== vehicleId) {
       hydrateEntriesFromCache(vehicleId, uid)
+    }
+
+    if (import.meta.client && !navigator.onLine) {
+      if (loadedVehicleId.value !== vehicleId) {
+        remoteEntries.value = []
+        loadedVehicleId.value = vehicleId
+      }
+      error.value = null
+      return remoteEntries.value
     }
 
     loading.value = true

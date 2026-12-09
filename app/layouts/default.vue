@@ -1,7 +1,14 @@
 <script setup lang="ts">
 import { Ban, LogOut } from 'lucide-vue-next'
 
+const supabase = useSupabaseClient()
 const user = useSupabaseUser()
+const {
+  effectiveUserId,
+  persistedUserId,
+  hydratePersistedUserId,
+  persistUserId,
+} = useOfflineUserId()
 const {
   activeVehicle,
   fetchVehicles,
@@ -26,11 +33,23 @@ async function initUserSessionData(uid: string | null) {
   }
   lastBootUid.value = uid
 
+  if (user.value?.sub) {
+    persistUserId(user.value.sub)
+  }
+
   // Hidrata imediatamente (0ms) a partir do cache local para evitar flash/skeleton
-  hydrateVehiclesFromCache(uid)
+  hydrateVehiclesFromCache(uid, { markInitializedOnMiss: !isOnline.value })
   const prefVehicleId = getPreferredVehicleId()
   if (prefVehicleId) {
     hydrateEntriesFromCache(prefVehicleId, uid)
+  }
+
+  if (!isOnline.value) {
+    await Promise.all([
+      refreshQueue(),
+      prefVehicleId ? fetchEntries(prefVehicleId) : Promise.resolve([]),
+    ])
+    return
   }
 
   // Dispara todas as buscas iniciais em paralelo em 1 única rodada de rede
@@ -59,22 +78,52 @@ async function initUserSessionData(uid: string | null) {
 }
 
 onMounted(() => {
-  void initUserSessionData(user.value?.sub ?? null)
+  hydratePersistedUserId()
+  if (user.value?.sub) {
+    persistUserId(user.value.sub)
+  }
+  void initUserSessionData(effectiveUserId.value)
 })
 
 watch(
   () => user.value?.sub,
+  (uid) => {
+    if (uid) {
+      persistUserId(uid)
+    }
+  },
+)
+
+watch(
+  () => effectiveUserId.value,
   (uid) => {
     void initUserSessionData(uid ?? null)
   },
 )
 
 watch(isOnline, async (online) => {
-  if (online && user.value?.sub && !isDeactivated.value && pendingSyncCount.value > 0) {
-    const result = await syncPendingEntries()
-    if (result.synced > 0 && activeVehicle.value) {
-      await fetchEntries(activeVehicle.value.id)
-    }
+  if (!online) {
+    return
+  }
+  const activeUid = user.value?.sub ?? persistedUserId.value
+  if (!activeUid) {
+    return
+  }
+  try {
+    await supabase.auth.getSession()
+  } catch {
+    // Mantém tentativa normal abaixo se sessão ainda estiver válida
+  }
+  await fetchProfile()
+  if (isDeactivated.value) {
+    return
+  }
+  await fetchVehicles(true)
+  if (pendingSyncCount.value > 0) {
+    await syncPendingEntries()
+  }
+  if (activeVehicle.value) {
+    await fetchEntries(activeVehicle.value.id)
   }
 })
 

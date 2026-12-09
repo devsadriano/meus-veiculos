@@ -5,6 +5,7 @@ export type UserProfile = Tables<'perfis'>
 export function useUserProfile() {
   const supabase = useSupabaseClient<Database>()
   const user = useSupabaseUser()
+  const { clearPersistedUserId } = useOfflineUserId()
 
   const profile = useState<UserProfile | null>('user-profile:data', () => null)
   const loading = useState<boolean>('user-profile:loading', () => false)
@@ -165,6 +166,7 @@ export function useUserProfile() {
   function clearSessionState() {
     profile.value = null
     loaded.value = false
+    clearPersistedUserId()
     useState<unknown[]>('active-vehicle:list').value = []
     useState<string | null>('active-vehicle:id').value = null
     useState<boolean>('active-vehicle:initialized').value = false
@@ -177,6 +179,9 @@ export function useUserProfile() {
     useState<boolean>('assistant-chat:schema-missing').value = false
 
     if (import.meta.client) {
+      if ('caches' in window) {
+        void caches.delete('pages-cache')
+      }
       try {
         const keysToRemove: string[] = []
         for (let i = 0; i < localStorage.length; i++) {

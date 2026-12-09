@@ -94,9 +94,39 @@ export default defineNuxtConfig({
         },
       ],
     },
-    workbox: {
+    generateSW: {
       globPatterns: ['**/*.{js,css,html,png,svg,ico,woff2}'],
       navigateFallback: null,
+      cleanupOutdatedCaches: true,
+      runtimeCaching: [
+        {
+          urlPattern: ({ request, url }) =>
+            request.mode === 'navigate' &&
+            !url.pathname.startsWith('/api/') &&
+            !url.pathname.startsWith('/confirm') &&
+            !url.pathname.startsWith('/login'),
+          handler: 'NetworkFirst',
+          options: {
+            cacheName: 'pages-cache',
+            networkTimeoutSeconds: 4,
+            cacheableResponse: {
+              statuses: [200],
+            },
+            expiration: {
+              maxEntries: 20,
+              maxAgeSeconds: 60 * 60 * 24 * 30,
+            },
+            plugins: [
+              {
+                handlerDidError: async () => {
+                  const cachedShell = await caches.match('/')
+                  return cachedShell || Response.error()
+                },
+              },
+            ],
+          },
+        },
+      ],
     },
     client: {
       installPrompt: true,
