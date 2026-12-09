@@ -181,6 +181,7 @@ export type Database = {
           created_at: string
           desativada_em: string | null
           id: string
+          is_admin: boolean
           nome: string | null
           plano: string
           status: string
@@ -191,6 +192,7 @@ export type Database = {
           created_at?: string
           desativada_em?: string | null
           id: string
+          is_admin?: boolean
           nome?: string | null
           plano?: string
           status?: string
@@ -200,6 +202,7 @@ export type Database = {
           created_at?: string
           desativada_em?: string | null
           id?: string
+          is_admin?: boolean
           nome?: string | null
           plano?: string
           status?: string
@@ -301,6 +304,23 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      admin_get_overview: {
+        Args: Record<PropertyKey, never>
+        Returns: Json
+      }
+      admin_list_users: {
+        Args: Record<PropertyKey, never>
+        Returns: Json
+      }
+      admin_update_user_account: {
+        Args: {
+          p_is_admin?: boolean | null
+          p_plano?: string | null
+          p_status?: string | null
+          p_target_user_id: string
+        }
+        Returns: Json
+      }
       consume_ai_quota: {
         Args: {
           p_tipo: string

@@ -15,6 +15,7 @@ const user = useSupabaseUser()
 const {
   displayName,
   plan,
+  isAdmin,
   aiQuota,
   loadingQuota,
   fetchProfile,
@@ -27,14 +28,7 @@ const {
 } = useUserProfile()
 
 const planLabel = computed(() => {
-  switch (aiQuota.value?.plano ?? plan.value) {
-    case 'admin':
-      return 'Admin'
-    case 'pro':
-      return 'Pro'
-    default:
-      return 'Grátis'
-  }
+  return (aiQuota.value?.plano ?? plan.value) === 'pro' ? 'Pro' : 'Grátis'
 })
 
 function calcUsagePercent(used: number, limit: number): number {
@@ -218,16 +212,24 @@ async function handleDeactivate() {
             Plano & Uso de IA
           </h2>
         </div>
-        <span
-          class="px-2.5 py-0.5 rounded-lg border text-xs font-extrabold uppercase tracking-wider"
-          :class="
-            (aiQuota?.plano ?? plan) === 'free'
-              ? 'bg-cyan-500/15 border-cyan-400/50 text-cyan-300'
-              : 'bg-amber-500/15 border-amber-400/50 text-amber-300'
-          "
-        >
-          {{ planLabel }}
-        </span>
+        <div class="flex items-center gap-1.5">
+          <span
+            v-if="isAdmin"
+            class="px-2 py-0.5 rounded-lg border bg-emerald-500/15 border-emerald-400/50 text-emerald-300 text-xs font-extrabold uppercase tracking-wider"
+          >
+            Admin
+          </span>
+          <span
+            class="px-2.5 py-0.5 rounded-lg border text-xs font-extrabold uppercase tracking-wider"
+            :class="
+              (aiQuota?.plano ?? plan) === 'free'
+                ? 'bg-cyan-500/15 border-cyan-400/50 text-cyan-300'
+                : 'bg-amber-500/15 border-amber-400/50 text-amber-300'
+            "
+          >
+            {{ planLabel }}
+          </span>
+        </div>
       </div>
 
       <div v-if="loadingQuota && !aiQuota" class="space-y-2">
@@ -280,6 +282,14 @@ async function handleDeactivate() {
       <p class="text-[11px] text-slate-400 leading-relaxed">
         Registros manuais, gráficos e sincronização offline são ilimitados em qualquer plano.
       </p>
+
+      <NuxtLink
+        v-if="isAdmin"
+        to="/admin"
+        class="w-full min-h-11 px-4 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/50 text-emerald-200 font-bold text-xs flex items-center justify-center gap-2 transition"
+      >
+        Abrir Painel Admin
+      </NuxtLink>
     </section>
 
     <!-- Cartão 1: Editar Nome -->

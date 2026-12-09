@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import { BarChart3, ChevronRight, Fuel, LogOut, Sparkles, User, UserCog, Warehouse, X } from 'lucide-vue-next'
+import { BarChart3, ChevronRight, Fuel, LogOut, ShieldCheck, Sparkles, User, UserCog, Warehouse, X } from 'lucide-vue-next'
 
 const isOpen = defineModel<boolean>({ required: true })
 
 const user = useSupabaseUser()
 const route = useRoute()
-const { displayName, signOutAccount } = useUserProfile()
+const { displayName, isAdmin, signOutAccount } = useUserProfile()
 
 const signingOut = ref(false)
 
@@ -101,6 +101,27 @@ const navItems = [
 
         <!-- Links de navegação -->
         <nav class="flex-1 p-3 space-y-2 overflow-y-auto" aria-label="Menu da conta">
+          <button
+            v-if="isAdmin"
+            type="button"
+            class="w-full min-h-14 px-3.5 py-2.5 rounded-xl border transition flex items-center justify-between gap-3 text-left"
+            :class="
+              route.path === '/admin'
+                ? 'bg-emerald-500/15 border-emerald-400/70 text-slate-50'
+                : 'bg-emerald-950/30 border-emerald-500/35 text-emerald-100 hover:border-emerald-400/70'
+            "
+            @click="navigateAndClose('/admin')"
+          >
+            <div class="flex items-center gap-3 min-w-0">
+              <ShieldCheck class="w-5 h-5 shrink-0 text-emerald-400" />
+              <div class="min-w-0">
+                <span class="block font-bold text-sm truncate">Painel Admin</span>
+                <span class="block text-[11px] text-emerald-300/80 truncate">Usuários, planos e uso de IA</span>
+              </div>
+            </div>
+            <ChevronRight class="w-4 h-4 text-emerald-400 shrink-0" />
+          </button>
+
           <button
             v-for="item in navItems"
             :key="item.to"

@@ -15,6 +15,7 @@ import {
   Pencil,
   Plus,
   RefreshCw,
+  ShieldCheck,
   Warehouse,
 } from 'lucide-vue-next'
 import { getFuelTypeLabel, type FuelEntryRecord } from '~/utils/fuelCalculations'
@@ -25,6 +26,7 @@ import {
 } from '~/utils/fuelTelemetry'
 
 const { activeVehicle, initialized: vehiclesInitialized } = useActiveVehicle()
+const { isAdmin } = useUserProfile()
 const { isOnline, pendingSyncCount } = useNetworkStatus()
 const { syncing, lastSyncError, syncPendingEntries } = useFuelQueue()
 const {
@@ -217,13 +219,29 @@ async function handleSyncNow() {
         </div>
       </div>
 
-      <NuxtLink
-        to="/garagem"
-        class="w-full min-h-13 px-4 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-extrabold text-base flex items-center justify-center gap-2 transition"
-      >
-        <Plus class="w-5 h-5" />
-        Cadastrar primeiro veículo
-      </NuxtLink>
+      <div class="space-y-2.5">
+        <NuxtLink
+          v-if="isAdmin"
+          to="/admin"
+          class="w-full min-h-13 px-4 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-extrabold text-base flex items-center justify-center gap-2 transition"
+        >
+          <ShieldCheck class="w-5 h-5" />
+          Abrir Painel Admin
+        </NuxtLink>
+
+        <NuxtLink
+          to="/garagem"
+          class="w-full min-h-13 px-4 rounded-xl font-extrabold text-base flex items-center justify-center gap-2 transition"
+          :class="
+            isAdmin
+              ? 'bg-slate-950 border border-slate-700 hover:border-cyan-400 text-slate-200'
+              : 'bg-cyan-400 hover:bg-cyan-300 text-slate-950'
+          "
+        >
+          <Plus class="w-5 h-5" />
+          Cadastrar primeiro veículo
+        </NuxtLink>
+      </div>
     </section>
 
     <!-- Painel principal do veículo ativo -->

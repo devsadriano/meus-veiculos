@@ -1,10 +1,11 @@
 import type { Database, Tables } from '~/types/database.types'
 
 export type UserProfile = Tables<'perfis'>
-export type UserPlan = 'free' | 'pro' | 'admin'
+export type UserPlan = 'free' | 'pro'
 
 export interface AiQuotaStatus {
   plano: UserPlan
+  isAdmin: boolean
   ocrUsedToday: number
   ocrDailyLimit: number
   assistantUsedToday: number
@@ -12,10 +13,7 @@ export interface AiQuotaStatus {
 }
 
 function normalizeUserPlan(raw: unknown): UserPlan {
-  if (raw === 'pro' || raw === 'admin') {
-    return raw
-  }
-  return 'free'
+  return raw === 'pro' ? 'pro' : 'free'
 }
 
 export function useUserProfile() {
@@ -51,6 +49,7 @@ export function useUserProfile() {
   })
 
   const isDeactivated = computed(() => profile.value?.status === 'desativada')
+  const isAdmin = computed<boolean>(() => Boolean(profile.value?.is_admin || aiQuota.value?.isAdmin))
   const plan = computed<UserPlan>(() => normalizeUserPlan(profile.value?.plano))
 
   async function fetchAiQuota(): Promise<AiQuotaStatus | null> {
@@ -72,6 +71,7 @@ export function useUserProfile() {
       const raw = data as Record<string, unknown>
       const parsed: AiQuotaStatus = {
         plano: normalizeUserPlan(raw.plano ?? profile.value?.plano),
+        isAdmin: Boolean(raw.is_admin ?? profile.value?.is_admin),
         ocrUsedToday: Number(raw.ocr_used_today ?? 0),
         ocrDailyLimit: Number(raw.ocr_daily_limit ?? 5),
         assistantUsedToday: Number(raw.assistant_used_today ?? 0),
@@ -299,6 +299,7 @@ export function useUserProfile() {
     loaded: readonly(loaded),
     displayName,
     plan,
+    isAdmin,
     aiQuota: readonly(aiQuota),
     loadingQuota: readonly(loadingQuota),
     isDeactivated,
