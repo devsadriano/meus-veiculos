@@ -18,6 +18,7 @@ import {
   estimateFuelPreview,
   extractRecentStations,
   findChronologicalOdoBounds,
+  findLastFuelType,
   findLastPriceForFuel,
   getAcceptedFuelTypes,
   getFuelTypeLabel,
@@ -89,6 +90,7 @@ const ocrLoading = ref(false)
 const ocrError = ref<string | null>(null)
 const ocrApplied = ref(false)
 const ocrDetectedFuelLabel = ref<string | null>(null)
+const ocrFuelNotDetected = ref(false)
 const ocrIncompatibleFuel = ref<FuelType | null>(null)
 
 const hasBombaDetected = computed(() => {
@@ -156,14 +158,20 @@ function loadSavedFuelType(vehicleId: string): FuelType {
   const vehicle = vehicles.value.find((v) => v.id === vehicleId) ?? null
   const accepted = getAcceptedFuelTypes(vehicle)
   const fallback = accepted[0] ?? 'gasolina_comum'
+  const historyFuel = vehicleId ? findLastFuelType(combinedEntries.value, vehicleId) : null
+  const historyFallback = historyFuel && accepted.includes(historyFuel) ? historyFuel : fallback
+
   if (!import.meta.client || !vehicleId) {
-    return fallback
+    return historyFallback
   }
   try {
     const stored = localStorage.getItem(`meus_veiculos:last_fuel_type:${vehicleId}`)
-    return isFuelType(stored) && accepted.includes(stored) ? stored : fallback
+    if (isFuelType(stored) && accepted.includes(stored)) {
+      return stored
+    }
+    return historyFallback
   } catch {
-    return fallback
+    return historyFallback
   }
 }
 
@@ -242,6 +250,7 @@ function initializeForm() {
   ocrError.value = null
   ocrApplied.value = false
   ocrDetectedFuelLabel.value = null
+  ocrFuelNotDetected.value = false
   ocrIncompatibleFuel.value = null
   saving.value = false
   deleting.value = false
@@ -590,6 +599,7 @@ async function runOcr() {
   ocrError.value = null
   ocrApplied.value = false
   ocrDetectedFuelLabel.value = null
+  ocrFuelNotDetected.value = false
   ocrIncompatibleFuel.value = null
 
   try {
@@ -625,12 +635,15 @@ async function runOcr() {
       postoNome.value = result.posto_nome
     }
     if (result.tipo_combustivel && isFuelType(result.tipo_combustivel)) {
+      ocrFuelNotDetected.value = false
       if (isFuelAcceptedByVehicle(result.tipo_combustivel, selectedVehicle.value)) {
         tipoCombustivel.value = result.tipo_combustivel
         ocrDetectedFuelLabel.value = getFuelTypeLabel(result.tipo_combustivel)
       } else {
         ocrIncompatibleFuel.value = result.tipo_combustivel
       }
+    } else if (attachedPhotos.value.some((p) => p.role === 'bomba' || p.role === 'ambos' || p.role === 'auto')) {
+      ocrFuelNotDetected.value = true
     }
 
     if (result.pressao_dianteiro !== null || result.pressao_traseiro !== null) {
@@ -1064,6 +1077,9 @@ async function handleDelete() {
                 Dados extraídos!
                 <template v-if="ocrDetectedFuelLabel">
                   Combustível identificado: <strong>{{ ocrDetectedFuelLabel }}</strong>.
+                </template>
+                <template v-else-if="ocrFuelNotDetected">
+                  Combustível não identificado na foto — mantido: <strong>{{ getFuelTypeLabel(tipoCombustivel) }}</strong> (confira abaixo).
                 </template>
                 Confira os números abaixo antes de salvar.
               </span>

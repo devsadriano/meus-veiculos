@@ -742,6 +742,28 @@ export function findLastPriceForFuel(
   return fallback && fallback.preco_litro !== null ? Number(fallback.preco_litro) : null
 }
 
+/**
+ * Retorna o último tipo_combustivel válido registrado para o veículo.
+ */
+export function findLastFuelType(
+  entries: FuelEntryRecord[],
+  vehicleId: string,
+): FuelType | null {
+  const sortedDesc = entries
+    .filter(
+      (entry) =>
+        entry.veiculo_id === vehicleId &&
+        typeof entry.tipo_combustivel === 'string' &&
+        FUEL_TYPE_OPTIONS.some((opt) => opt.value === entry.tipo_combustivel),
+    )
+    .slice()
+    .sort(compareEntriesChronologically)
+    .reverse()
+
+  const latest = sortedDesc[0]
+  return latest ? (latest.tipo_combustivel as FuelType) : null
+}
+
 export function validateFuelEntry(
   input: FuelValidationInput,
   activeVehicle: VehicleCapacityInfo,

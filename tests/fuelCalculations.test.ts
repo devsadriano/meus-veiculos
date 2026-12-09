@@ -4,6 +4,7 @@ import {
   estimateFuelPreview,
   extractRecentStations,
   findChronologicalOdoBounds,
+  findLastFuelType,
   findLastPriceForFuel,
   getFuelTypeLabel,
   parsePtBrNumber,
@@ -518,6 +519,18 @@ describe('guardrails, bounds cronológicos, prévia e atalhos', () => {
     const result = calculateFuelHistory(outOfOrder, IBEX_ID)
     expect(result.items[2]?.odoInconsistente).toBe(true)
     expect(result.items[2]?.kmPorLitro).toBeNull()
+  })
+
+  it('findLastFuelType retorna o combustível válido mais recente do veículo', () => {
+    const entries: FuelEntryRecord[] = [
+      makeEntry({ id: 'f1', data_hora: '2026-10-01T10:00:00-04:00', odo_km: 100, tipo_combustivel: 'gasolina_comum' }),
+      makeEntry({ id: 'f2', data_hora: '2026-10-10T10:00:00-04:00', odo_km: 300, tipo_combustivel: 'gasolina_premium' }),
+      makeEntry({ id: 'f3', data_hora: '2026-10-20T10:00:00-04:00', odo_km: 500, tipo_combustivel: null }),
+      makeEntry({ id: 'f4', veiculo_id: CAR_ID, data_hora: '2026-10-25T10:00:00-04:00', odo_km: 1000, tipo_combustivel: 'etanol' }),
+    ]
+    expect(findLastFuelType(entries, IBEX_ID)).toBe('gasolina_premium')
+    expect(findLastFuelType(entries, CAR_ID)).toBe('etanol')
+    expect(findLastFuelType([], IBEX_ID)).toBeNull()
   })
 })
 
