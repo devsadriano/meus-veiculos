@@ -31,6 +31,14 @@ import {
   type VehicleCapacityInfo,
 } from '~/utils/fuelCalculations'
 import type { ProcessedFuelPhoto } from '~/composables/useImageExif'
+import {
+  applyOcrRolesToPhotos,
+  cyclePhotoRole,
+  getPhotoRoleLabel,
+  resolvePhotoBlobsForSave,
+  type FuelPhotoRole,
+  type OcrImageRole,
+} from '~/utils/fuelPhotos'
 
 interface OcrApiResponse {
   litros: number | null
@@ -41,7 +49,16 @@ interface OcrApiResponse {
   pressao_traseiro: number | null
   tipo_combustivel: FuelType | null
   posto_nome: string | null
+  image_roles?: OcrImageRole[]
 }
+
+interface AttachedPhotoItem {
+  id: string
+  photo: ProcessedFuelPhoto
+  role: FuelPhotoRole
+}
+
+const MAX_PHOTOS = 2
 
 const props = defineProps<{
   editingEntry?: FuelEntryRecord | null
@@ -60,21 +77,35 @@ const { processImageFile, revokePhotoPreview } = useImageExif()
 const { saveFuelEntry, updateFuelEntry } = useFuelQueue()
 const { combinedEntries, deleteFuelEntry } = useFuelStats()
 
-const bombaInputRef = ref<HTMLInputElement | null>(null)
-const bombaGalleryInputRef = ref<HTMLInputElement | null>(null)
-const painelInputRef = ref<HTMLInputElement | null>(null)
-const painelGalleryInputRef = ref<HTMLInputElement | null>(null)
+const cameraInputRef = ref<HTMLInputElement | null>(null)
+const galleryInputRef = ref<HTMLInputElement | null>(null)
 
 const selectedVehicleId = ref<string>('')
 
-const bombaPhoto = ref<ProcessedFuelPhoto | null>(null)
-const painelPhoto = ref<ProcessedFuelPhoto | null>(null)
-const processingPhoto = ref<'bomba' | 'painel' | null>(null)
+const attachedPhotos = ref<AttachedPhotoItem[]>([])
+const processingPhotos = ref(false)
+const photoLimitNotice = ref<string | null>(null)
 const ocrLoading = ref(false)
 const ocrError = ref<string | null>(null)
 const ocrApplied = ref(false)
 const ocrDetectedFuelLabel = ref<string | null>(null)
 const ocrIncompatibleFuel = ref<FuelType | null>(null)
+
+const hasBombaDetected = computed(() => {
+  return (
+    attachedPhotos.value.some((p) => p.role === 'bomba' || p.role === 'ambos') ||
+    Boolean(props.editingEntry?.foto_bomba_url)
+  )
+})
+
+const hasPainelDetected = computed(() => {
+  return (
+    attachedPhotos.value.some((p) => p.role === 'painel' || p.role === 'ambos') ||
+    Boolean(props.editingEntry?.foto_painel_url)
+  )
+})
+
+const canAddMorePhotos = computed(() => attachedPhotos.value.length < MAX_PHOTOS)
 
 const precoLitroStr = ref('')
 const valorPagoStr = ref('')
@@ -148,14 +179,11 @@ function persistFuelType(vehicleId: string, fuel: FuelType) {
 }
 
 function clearPhotos() {
-  if (bombaPhoto.value) {
-    revokePhotoPreview(bombaPhoto.value.previewUrl)
-    bombaPhoto.value = null
+  for (const item of attachedPhotos.value) {
+    revokePhotoPreview(item.photo.previewUrl)
   }
-  if (painelPhoto.value) {
-    revokePhotoPreview(painelPhoto.value.previewUrl)
-    painelPhoto.value = null
-  }
+  attachedPhotos.value = []
+  photoLimitNotice.value = null
 }
 
 function initializeForm() {
@@ -455,55 +483,83 @@ const canSubmit = computed(() => {
   return true
 })
 
-async function handlePhotoSelect(kind: 'bomba' | 'painel', event: Event) {
+async function handlePhotosSelect(event: Event) {
   const target = event.target as HTMLInputElement
-  const file = target.files?.[0]
+  const rawFiles = Array.from(target.files ?? [])
   target.value = ''
-  if (!file) {
+  if (rawFiles.length === 0) {
     return
   }
 
-  processingPhoto.value = kind
-  ocrError.value = null
-  try {
-    const processed = await processImageFile(file)
-    if (kind === 'bomba') {
-      if (bombaPhoto.value) {
-        revokePhotoPreview(bombaPhoto.value.previewUrl)
-      }
-      bombaPhoto.value = processed
-    } else {
-      if (painelPhoto.value) {
-        revokePhotoPreview(painelPhoto.value.previewUrl)
-      }
-      painelPhoto.value = processed
-      faltaPainel.value = false
-    }
+  const remaining = MAX_PHOTOS - attachedPhotos.value.length
+  if (remaining <= 0) {
+    photoLimitNotice.value = 'Máximo de 2 fotos por abastecimento.'
+    return
+  }
 
-    if (processed.exifDateFound && !dateEditedManually.value) {
-      dataStr.value = toDateInputValue(processed.capturedAt)
-      horaStr.value = toTimeInputValue(processed.capturedAt)
+  const files = rawFiles.slice(0, remaining)
+  photoLimitNotice.value =
+    rawFiles.length > remaining
+      ? 'Máximo de 2 fotos por abastecimento (mantidas as 2 primeiras).'
+      : null
+
+  processingPhotos.value = true
+  ocrError.value = null
+  let exifAppliedInBatch = false
+
+  try {
+    for (const file of files) {
+      const processed = await processImageFile(file)
+      attachedPhotos.value.push({
+        id: crypto.randomUUID(),
+        photo: processed,
+        role: 'auto',
+      })
+
+      if (processed.exifDateFound && !dateEditedManually.value && !exifAppliedInBatch) {
+        dataStr.value = toDateInputValue(processed.capturedAt)
+        horaStr.value = toTimeInputValue(processed.capturedAt)
+        exifAppliedInBatch = true
+      }
     }
   } catch (err) {
     ocrError.value = err instanceof Error ? err.message : 'Erro ao processar a foto selecionada.'
   } finally {
-    processingPhoto.value = null
+    processingPhotos.value = false
   }
 }
 
-function removePhoto(kind: 'bomba' | 'painel') {
-  if (kind === 'bomba' && bombaPhoto.value) {
-    revokePhotoPreview(bombaPhoto.value.previewUrl)
-    bombaPhoto.value = null
-  } else if (kind === 'painel' && painelPhoto.value) {
-    revokePhotoPreview(painelPhoto.value.previewUrl)
-    painelPhoto.value = null
+function removePhotoById(id: string) {
+  const idx = attachedPhotos.value.findIndex((item) => item.id === id)
+  if (idx === -1) {
+    return
+  }
+  const [removed] = attachedPhotos.value.splice(idx, 1)
+  if (removed) {
+    revokePhotoPreview(removed.photo.previewUrl)
+  }
+  photoLimitNotice.value = null
+}
+
+function handleCyclePhotoRole(id: string) {
+  attachedPhotos.value = cyclePhotoRole(attachedPhotos.value, id)
+  const updated = attachedPhotos.value.find((item) => item.id === id)
+  if (updated?.role === 'painel' || updated?.role === 'ambos') {
+    faltaPainel.value = false
   }
 }
 
-function markMissingPanel() {
-  removePhoto('painel')
-  faltaPainel.value = true
+function getRoleBadgeClass(role: FuelPhotoRole): string {
+  switch (role) {
+    case 'bomba':
+      return 'bg-cyan-500/90 text-slate-950 border-cyan-300'
+    case 'painel':
+      return 'bg-amber-400/95 text-slate-950 border-amber-200'
+    case 'ambos':
+      return 'bg-emerald-400/95 text-slate-950 border-emerald-200'
+    default:
+      return 'bg-slate-900/90 text-slate-200 border-slate-600'
+  }
 }
 
 function formatKb(bytes: number): string {
@@ -522,7 +578,7 @@ function formatExifDateTime(date: Date): string {
 }
 
 async function runOcr() {
-  if (!bombaPhoto.value && !painelPhoto.value) {
+  if (attachedPhotos.value.length === 0) {
     return
   }
   if (!isOnline.value) {
@@ -540,12 +596,16 @@ async function runOcr() {
     const result = await $fetch<OcrApiResponse>('/api/ocr-abastecimento', {
       method: 'POST',
       body: {
-        bombaBase64: bombaPhoto.value?.base64 ?? null,
-        painelBase64: painelPhoto.value?.base64 ?? null,
-        bombaMimeType: bombaPhoto.value?.mimeType,
-        painelMimeType: painelPhoto.value?.mimeType,
+        images: attachedPhotos.value.map((item) => ({
+          base64: item.photo.base64,
+          mimeType: item.photo.mimeType,
+        })),
       },
     })
+
+    if (Array.isArray(result.image_roles) && result.image_roles.length > 0) {
+      attachedPhotos.value = applyOcrRolesToPhotos(attachedPhotos.value, result.image_roles)
+    }
 
     autoCalculatedField.value = null
     if (result.litros !== null) {
@@ -636,7 +696,7 @@ async function handleSave() {
 
   saving.value = true
   try {
-    const gpsNote = bombaPhoto.value?.gps ?? painelPhoto.value?.gps
+    const gpsNote = attachedPhotos.value.find((item) => item.photo.gps)?.photo.gps ?? null
     let finalObs = observacoes.value.trim()
     if (gpsNote && !finalObs.includes('GPS:')) {
       const gpsLabel = `GPS: ${gpsNote.latitude.toFixed(5)}, ${gpsNote.longitude.toFixed(5)}`
@@ -646,6 +706,19 @@ async function handleSave() {
     if (!isEditingMarcoInicial.value) {
       persistFuelType(vehicle.id, tipoCombustivel.value)
     }
+
+    const resolvedBlobs = resolvePhotoBlobsForSave(
+      attachedPhotos.value.map((item) => ({
+        id: item.id,
+        role: item.role,
+        blob: item.photo.blob,
+      })),
+      {
+        isEditing: Boolean(props.editingEntry),
+        hasExistingBomba: Boolean(props.editingEntry?.foto_bomba_url),
+        hasExistingPainel: Boolean(props.editingEntry?.foto_painel_url),
+      },
+    )
 
     const commonFields = {
       veiculo_id: vehicle.id,
@@ -664,8 +737,8 @@ async function handleSave() {
     if (props.editingEntry) {
       const updated = await updateFuelEntry(props.editingEntry.id, {
         payload: commonFields,
-        bombaBlob: bombaPhoto.value?.blob,
-        painelBlob: painelPhoto.value?.blob,
+        bombaBlob: resolvedBlobs.bombaBlob,
+        painelBlob: resolvedBlobs.painelBlob,
       })
 
       if (vehicle.id !== activeVehicle.value?.id) {
@@ -684,8 +757,8 @@ async function handleSave() {
 
     const result = await saveFuelEntry({
       payload: commonFields,
-      bombaBlob: bombaPhoto.value?.blob ?? null,
-      painelBlob: painelPhoto.value?.blob ?? null,
+      bombaBlob: resolvedBlobs.bombaBlob ?? null,
+      painelBlob: resolvedBlobs.painelBlob ?? null,
     })
 
     if (vehicle.id !== activeVehicle.value?.id) {
@@ -746,7 +819,7 @@ async function handleDelete() {
               {{
                 isEditing
                   ? 'Corrija os dados e o consumo será recalculado na hora'
-                  : 'Foto dupla ou preenchimento manual rápido na bomba'
+                  : 'Anexe até 2 fotos (a IA identifica bomba e painel) ou preencha manual'
               }}
             </p>
           </div>
@@ -807,82 +880,100 @@ async function handleDelete() {
           </div>
         </section>
 
-        <!-- Seção 2: Câmera Dupla (Bomba + Painel) -->
+        <!-- Seção 2: Fotos do Abastecimento (Unificada: até 2 fotos) -->
         <section class="space-y-3">
-          <div class="grid grid-cols-2 gap-3">
-            <!-- Slot Foto 1: Bomba -->
-            <div class="rounded-2xl bg-slate-900 border border-slate-800 p-3 space-y-2">
-              <input
-                ref="bombaInputRef"
-                type="file"
-                accept="image/*"
-                capture="environment"
-                class="hidden"
-                @change="handlePhotoSelect('bomba', $event)"
-              />
-              <input
-                ref="bombaGalleryInputRef"
-                type="file"
-                accept="image/*"
-                class="hidden"
-                @change="handlePhotoSelect('bomba', $event)"
-              />
+          <div class="rounded-2xl bg-slate-900 border border-slate-800 p-3.5 space-y-3">
+            <input
+              ref="cameraInputRef"
+              type="file"
+              accept="image/*"
+              capture="environment"
+              class="hidden"
+              @change="handlePhotosSelect"
+            />
+            <input
+              ref="galleryInputRef"
+              type="file"
+              accept="image/*"
+              multiple
+              class="hidden"
+              @change="handlePhotosSelect"
+            />
 
-              <div class="flex items-center justify-between gap-1">
-                <span class="text-xs font-bold text-slate-200">1. Foto Bomba</span>
-                <button
-                  v-if="bombaPhoto"
-                  type="button"
-                  class="text-slate-400 hover:text-red-400 p-1"
-                  aria-label="Remover foto da bomba"
-                  @click="removePhoto('bomba')"
-                >
-                  <Trash2 class="w-4 h-4" />
-                </button>
+            <!-- Cabeçalho da área de fotos + micro-badges de status -->
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2">
+                <span class="text-xs font-bold uppercase tracking-wider text-slate-300">
+                  Fotos (opcional)
+                </span>
+                <span class="px-1.5 py-0.5 rounded-md bg-slate-950 border border-slate-800 text-[11px] font-bold text-slate-400 tabular-nums">
+                  {{ attachedPhotos.length }}/{{ MAX_PHOTOS }}
+                </span>
               </div>
 
-              <div v-if="!bombaPhoto" class="space-y-2">
-                <button
-                  type="button"
-                  :disabled="processingPhoto === 'bomba'"
-                  class="w-full min-h-20 rounded-xl bg-slate-950 border border-dashed border-slate-700 hover:border-cyan-400 flex flex-col items-center justify-center gap-1.5 text-xs text-slate-300 transition disabled:opacity-50"
-                  @click="bombaInputRef?.click()"
+              <div class="flex items-center gap-1.5">
+                <span
+                  class="px-2 py-0.5 rounded-md border text-[10px] font-bold transition"
+                  :class="
+                    hasBombaDetected
+                      ? 'bg-cyan-500/15 border-cyan-400/60 text-cyan-300'
+                      : 'bg-slate-950 border-slate-800 text-slate-500'
+                  "
                 >
-                  <LoaderCircle v-if="processingPhoto === 'bomba'" class="w-5 h-5 text-cyan-400 animate-spin" />
-                  <Camera v-else class="w-5 h-5 text-cyan-400" />
-                  <span class="font-semibold">
-                    {{
-                      processingPhoto === 'bomba'
-                        ? 'Comprimindo...'
-                        : isEditing && editingEntry?.foto_bomba_url
-                          ? 'Substituir (câmera)'
-                          : 'Câmera'
-                    }}
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  :disabled="processingPhoto === 'bomba'"
-                  class="w-full min-h-11 rounded-xl bg-slate-950 border border-slate-700 hover:border-cyan-400 text-slate-200 font-semibold text-xs flex items-center justify-center gap-1.5 transition disabled:opacity-50"
-                  @click="bombaGalleryInputRef?.click()"
+                  Bomba
+                </span>
+                <span
+                  class="px-2 py-0.5 rounded-md border text-[10px] font-bold transition"
+                  :class="
+                    hasPainelDetected
+                      ? 'bg-amber-500/15 border-amber-400/60 text-amber-300'
+                      : 'bg-slate-950 border-slate-800 text-slate-500'
+                  "
                 >
-                  <ImageIcon class="w-4 h-4 text-cyan-400" />
-                  <span>Da galeria</span>
-                </button>
+                  Painel
+                </span>
               </div>
+            </div>
 
-              <div v-else class="space-y-1.5">
-                <img
-                  :src="bombaPhoto.previewUrl"
-                  alt="Prévia da foto da bomba"
-                  class="w-full h-24 object-cover rounded-xl border border-slate-700"
-                />
+            <!-- Grid de miniaturas anexadas -->
+            <div v-if="attachedPhotos.length > 0" class="grid grid-cols-2 gap-2.5">
+              <div
+                v-for="(item, index) in attachedPhotos"
+                :key="item.id"
+                class="rounded-xl bg-slate-950 border border-slate-800 p-2 space-y-1.5"
+              >
+                <div class="relative">
+                  <img
+                    :src="item.photo.previewUrl"
+                    :alt="`Prévia da foto ${index + 1}`"
+                    class="w-full h-28 object-cover rounded-lg border border-slate-700"
+                  />
+
+                  <button
+                    type="button"
+                    class="absolute top-1.5 right-1.5 min-h-8 min-w-8 rounded-lg bg-slate-950/85 border border-slate-700/80 text-slate-200 hover:text-red-400 flex items-center justify-center transition"
+                    :aria-label="`Remover foto ${index + 1}`"
+                    @click="removePhotoById(item.id)"
+                  >
+                    <Trash2 class="w-3.5 h-3.5" />
+                  </button>
+
+                  <button
+                    type="button"
+                    class="absolute bottom-1.5 left-1.5 px-2 py-0.5 rounded-md border text-[11px] font-extrabold shadow-sm transition active:scale-95"
+                    :class="getRoleBadgeClass(item.role)"
+                    title="Toque para alternar entre Bomba e Painel"
+                    @click="handleCyclePhotoRole(item.id)"
+                  >
+                    {{ getPhotoRoleLabel(item.role) }}
+                  </button>
+                </div>
+
                 <p class="text-[11px] text-slate-400 tabular-nums">
-                  {{ formatKb(bombaPhoto.originalSize) }} → {{ formatKb(bombaPhoto.compressedSize) }}
+                  {{ formatKb(item.photo.originalSize) }} → {{ formatKb(item.photo.compressedSize) }}
                 </p>
-                <p v-if="bombaPhoto.exifDateFound" class="text-[11px] text-cyan-300 font-semibold tabular-nums">
-                  EXIF: {{ formatExifDateTime(bombaPhoto.capturedAt) }}
+                <p v-if="item.photo.exifDateFound" class="text-[11px] text-cyan-300 font-semibold tabular-nums">
+                  EXIF: {{ formatExifDateTime(item.photo.capturedAt) }}
                 </p>
                 <p v-else class="text-[11px] text-amber-300/90 leading-snug">
                   Sem data EXIF — confira data/hora
@@ -890,102 +981,64 @@ async function handleDelete() {
               </div>
             </div>
 
-            <!-- Slot Foto 2: Painel -->
-            <div class="rounded-2xl bg-slate-900 border border-slate-800 p-3 space-y-2">
-              <input
-                ref="painelInputRef"
-                type="file"
-                accept="image/*"
-                capture="environment"
-                class="hidden"
-                @change="handlePhotoSelect('painel', $event)"
-              />
-              <input
-                ref="painelGalleryInputRef"
-                type="file"
-                accept="image/*"
-                class="hidden"
-                @change="handlePhotoSelect('painel', $event)"
-              />
-
-              <div class="flex items-center justify-between gap-1">
-                <span class="text-xs font-bold text-slate-200">2. Foto Painel</span>
-                <button
-                  v-if="painelPhoto"
-                  type="button"
-                  class="text-slate-400 hover:text-red-400 p-1"
-                  aria-label="Remover foto do painel"
-                  @click="removePhoto('painel')"
-                >
-                  <Trash2 class="w-4 h-4" />
-                </button>
-              </div>
-
-              <div v-if="!painelPhoto" class="space-y-2">
-                <button
-                  type="button"
-                  :disabled="processingPhoto === 'painel'"
-                  class="w-full min-h-20 rounded-xl bg-slate-950 border border-dashed border-slate-700 hover:border-cyan-400 flex flex-col items-center justify-center gap-1.5 text-xs text-slate-300 transition disabled:opacity-50"
-                  @click="painelInputRef?.click()"
-                >
-                  <LoaderCircle v-if="processingPhoto === 'painel'" class="w-5 h-5 text-cyan-400 animate-spin" />
-                  <Camera v-else class="w-5 h-5 text-cyan-400" />
-                  <span class="font-semibold">
-                    {{
-                      processingPhoto === 'painel'
-                        ? 'Comprimindo...'
-                        : isEditing && editingEntry?.foto_painel_url
-                          ? 'Substituir (câmera)'
-                          : 'Câmera'
-                    }}
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  :disabled="processingPhoto === 'painel'"
-                  class="w-full min-h-11 rounded-xl bg-slate-950 border border-slate-700 hover:border-cyan-400 text-slate-200 font-semibold text-xs flex items-center justify-center gap-1.5 transition disabled:opacity-50"
-                  @click="painelGalleryInputRef?.click()"
-                >
-                  <ImageIcon class="w-4 h-4 text-cyan-400" />
-                  <span>Da galeria</span>
-                </button>
-              </div>
-
-              <div v-else class="space-y-1.5">
-                <img
-                  :src="painelPhoto.previewUrl"
-                  alt="Prévia da foto do painel"
-                  class="w-full h-24 object-cover rounded-xl border border-slate-700"
-                />
-                <p class="text-[11px] text-slate-400 tabular-nums">
-                  {{ formatKb(painelPhoto.originalSize) }} → {{ formatKb(painelPhoto.compressedSize) }}
-                </p>
-                <p v-if="painelPhoto.exifDateFound" class="text-[11px] text-cyan-300 font-semibold tabular-nums">
-                  EXIF: {{ formatExifDateTime(painelPhoto.capturedAt) }}
-                </p>
-                <p v-else class="text-[11px] text-amber-300/90 leading-snug">
-                  Sem data EXIF — confira data/hora
-                </p>
-              </div>
+            <!-- Barra única de ação: Câmera + Galeria múltipla -->
+            <div v-if="canAddMorePhotos" class="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                :disabled="processingPhotos"
+                class="rounded-xl bg-slate-950 border border-dashed border-slate-700 hover:border-cyan-400 flex items-center justify-center gap-2 text-xs text-slate-200 font-semibold transition disabled:opacity-50"
+                :class="attachedPhotos.length === 0 ? 'min-h-14' : 'min-h-12'"
+                @click="cameraInputRef?.click()"
+              >
+                <LoaderCircle v-if="processingPhotos" class="w-4 h-4 text-cyan-400 animate-spin" />
+                <Camera v-else class="w-4 h-4 text-cyan-400" />
+                <span>
+                  {{
+                    processingPhotos
+                      ? 'Comprimindo...'
+                      : attachedPhotos.length === 0
+                        ? 'Tirar foto'
+                        : 'Tirar 2ª foto'
+                  }}
+                </span>
+              </button>
 
               <button
-                v-if="!painelPhoto && !faltaPainel"
                 type="button"
-                class="w-full min-h-10 rounded-lg bg-slate-950 border border-slate-800 text-[11px] font-semibold text-amber-300 hover:border-amber-500/50"
-                @click="markMissingPanel"
+                :disabled="processingPhotos"
+                class="rounded-xl bg-slate-950 border border-slate-700 hover:border-cyan-400 flex items-center justify-center gap-2 text-xs text-slate-200 font-semibold transition disabled:opacity-50"
+                :class="attachedPhotos.length === 0 ? 'min-h-14' : 'min-h-12'"
+                @click="galleryInputRef?.click()"
               >
-                Sem foto do painel
+                <ImageIcon class="w-4 h-4 text-cyan-400" />
+                <span>
+                  {{ attachedPhotos.length === 0 ? 'Da galeria (até 2)' : 'Mais 1 da galeria' }}
+                </span>
               </button>
             </div>
+
+            <p v-if="photoLimitNotice" class="text-[11px] font-semibold text-amber-300">
+              {{ photoLimitNotice }}
+            </p>
+
+            <p v-if="attachedPhotos.length === 0" class="text-[11px] text-slate-400 leading-snug">
+              {{
+                isEditing && (editingEntry?.foto_bomba_url || editingEntry?.foto_painel_url)
+                  ? 'Anexe novas fotos se quiser substituir as atuais. A IA identifica bomba e painel automaticamente.'
+                  : 'A IA identifica automaticamente qual foto é da bomba e qual é do painel.'
+              }}
+            </p>
+            <p v-else-if="!ocrApplied" class="text-[11px] text-slate-400 leading-snug">
+              Toque no selo da foto se quiser definir manualmente entre Bomba e Painel.
+            </p>
           </div>
 
           <!-- Botão OCR Gemini Flash -->
-          <div v-if="bombaPhoto || painelPhoto" class="space-y-2">
+          <div v-if="attachedPhotos.length > 0" class="space-y-2">
             <button
               v-if="isOnline"
               type="button"
-              :disabled="ocrLoading"
+              :disabled="ocrLoading || processingPhotos"
               class="w-full min-h-13 px-4 rounded-xl bg-slate-900 border border-cyan-400/60 hover:bg-slate-800 text-cyan-300 font-bold text-sm flex items-center justify-center gap-2 transition disabled:opacity-50"
               @click="runOcr"
             >

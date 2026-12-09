@@ -1,8 +1,15 @@
 import { GoogleGenAI, Type } from '@google/genai'
 import { serverSupabaseUser } from '#supabase/server'
 import type { FuelType } from '~/utils/fuelCalculations'
+import { sanitizeOcrImageRoles, type OcrImageRole } from '~/utils/fuelPhotos'
+
+interface OcrImageInput {
+  base64: string
+  mimeType?: string
+}
 
 interface OcrRequestBody {
+  images?: OcrImageInput[] | null
   bombaBase64?: string | null
   painelBase64?: string | null
   bombaMimeType?: string
@@ -18,6 +25,7 @@ export interface OcrFuelResult {
   pressao_traseiro: number | null
   tipo_combustivel: FuelType | null
   posto_nome: string | null
+  image_roles: OcrImageRole[]
 }
 
 const MAX_BASE64_LENGTH = 5_500_000
@@ -130,10 +138,38 @@ export default defineEventHandler(async (event): Promise<OcrFuelResult> => {
   }
 
   const body = await readBody<OcrRequestBody>(event)
-  const bombaRaw = typeof body?.bombaBase64 === 'string' ? stripDataUrlPrefix(body.bombaBase64) : ''
-  const painelRaw = typeof body?.painelBase64 === 'string' ? stripDataUrlPrefix(body.painelBase64) : ''
 
-  if (!bombaRaw && !painelRaw) {
+  const normalizedImages: Array<{ base64: string; mimeType: string }> = []
+  if (Array.isArray(body?.images) && body.images.length > 0) {
+    for (const img of body.images.slice(0, 2)) {
+      if (typeof img?.base64 === 'string') {
+        const cleaned = stripDataUrlPrefix(img.base64)
+        if (cleaned) {
+          normalizedImages.push({
+            base64: cleaned,
+            mimeType: img.mimeType || 'image/jpeg',
+          })
+        }
+      }
+    }
+  } else {
+    const bombaRaw = typeof body?.bombaBase64 === 'string' ? stripDataUrlPrefix(body.bombaBase64) : ''
+    const painelRaw = typeof body?.painelBase64 === 'string' ? stripDataUrlPrefix(body.painelBase64) : ''
+    if (bombaRaw) {
+      normalizedImages.push({
+        base64: bombaRaw,
+        mimeType: body?.bombaMimeType || 'image/jpeg',
+      })
+    }
+    if (painelRaw) {
+      normalizedImages.push({
+        base64: painelRaw,
+        mimeType: body?.painelMimeType || 'image/jpeg',
+      })
+    }
+  }
+
+  if (normalizedImages.length === 0) {
     throw createError({
       statusCode: 400,
       statusMessage: 'MISSING_IMAGES',
@@ -141,7 +177,7 @@ export default defineEventHandler(async (event): Promise<OcrFuelResult> => {
     })
   }
 
-  if (bombaRaw.length > MAX_BASE64_LENGTH || painelRaw.length > MAX_BASE64_LENGTH) {
+  if (normalizedImages.some((img) => img.base64.length > MAX_BASE64_LENGTH)) {
     throw createError({
       statusCode: 413,
       statusMessage: 'PAYLOAD_TOO_LARGE',
@@ -152,9 +188,15 @@ export default defineEventHandler(async (event): Promise<OcrFuelResult> => {
   const parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [
     {
       text: [
-        'Extraia exclusivamente os dados visíveis nas fotos deste abastecimento.',
+        'Extraia exclusivamente os dados visíveis nas fotos deste abastecimento e identifique o que cada foto mostra.',
+        'As imagens podem vir em qualquer ordem (apenas 1 imagem ou 2 imagens sem rótulo prévio).',
         'Regras estritas:',
         '- Não faça cálculos nem estime ou chute valores ausentes; se algum campo não estiver visível, legível ou estiver ambíguo, retorne null.',
+        '- Classifique cada imagem na mesma ordem enviada em image_roles (Imagem 1, Imagem 2):',
+        '  * "bomba": visor da bomba de combustível, bico ou cupom/nota de abastecimento.',
+        '  * "painel": painel/cluster do veículo mostrando odômetro (e opcionalmente TPMS).',
+        '  * "ambos": única foto onde bomba/cupom e painel aparecem juntos.',
+        '  * "outro": imagem que não mostra bomba nem painel.',
         '- Na foto da bomba: extraia litros, preco_litro (preço por litro) e valor_pago (total em reais).',
         '- Na foto da bomba: identifique tipo_combustivel apenas se houver etiqueta, adesivo ou texto claro identificando o bico usado ("GC", "Comum" -> "gasolina_comum"; "GA", "Aditivada", "Grid", "V-Power", "DT Clean", "Maxx" -> "gasolina_aditivada"; "Podium", "Racing", "Octapro", "Premium" -> "gasolina_premium"; "ET", "Etanol", "Álcool", "Hidratado" -> "etanol"). Se houver dois bicos diferentes na mesma foto sem ficar claro qual foi usado, ou nenhum rótulo visível, retorne null.',
         '- Se o nome ou bandeira do posto estiver claramente visível (ex.: na bomba ou cupom), extraia posto_nome; caso contrário retorne null.',
@@ -164,25 +206,15 @@ export default defineEventHandler(async (event): Promise<OcrFuelResult> => {
     },
   ]
 
-  if (bombaRaw) {
-    parts.push({ text: 'Foto 1: Bomba de combustível' })
+  normalizedImages.forEach((img, idx) => {
+    parts.push({ text: `Imagem ${idx + 1}` })
     parts.push({
       inlineData: {
-        mimeType: body?.bombaMimeType || 'image/jpeg',
-        data: bombaRaw,
+        mimeType: img.mimeType,
+        data: img.base64,
       },
     })
-  }
-
-  if (painelRaw) {
-    parts.push({ text: 'Foto 2: Painel do veículo' })
-    parts.push({
-      inlineData: {
-        mimeType: body?.painelMimeType || 'image/jpeg',
-        data: painelRaw,
-      },
-    })
-  }
+  })
 
   const ai = new GoogleGenAI({ apiKey })
 
@@ -201,6 +233,13 @@ export default defineEventHandler(async (event): Promise<OcrFuelResult> => {
         enum: ['gasolina_comum', 'gasolina_aditivada', 'gasolina_premium', 'etanol'],
       },
       posto_nome: { type: Type.STRING, nullable: true },
+      image_roles: {
+        type: Type.ARRAY,
+        items: {
+          type: Type.STRING,
+          enum: ['bomba', 'painel', 'ambos', 'outro'],
+        },
+      },
     },
     required: [
       'litros',
@@ -211,6 +250,7 @@ export default defineEventHandler(async (event): Promise<OcrFuelResult> => {
       'pressao_traseiro',
       'tipo_combustivel',
       'posto_nome',
+      'image_roles',
     ],
   }
 
@@ -241,6 +281,7 @@ export default defineEventHandler(async (event): Promise<OcrFuelResult> => {
         pressao_traseiro: sanitizeOptionalNumber(parsed.pressao_traseiro),
         tipo_combustivel: sanitizeOptionalFuelType(parsed.tipo_combustivel),
         posto_nome: sanitizeOptionalStationName(parsed.posto_nome),
+        image_roles: sanitizeOcrImageRoles(parsed.image_roles, normalizedImages.length),
       }
     } catch (err) {
       lastError = err
