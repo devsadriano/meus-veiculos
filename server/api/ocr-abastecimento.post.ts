@@ -19,6 +19,52 @@ export interface OcrFuelResult {
 
 const MAX_BASE64_LENGTH = 5_500_000
 
+interface GeminiModelAttempt {
+  model: string
+  thinkingConfig?: { thinkingBudget: number }
+}
+
+const OCR_MODEL_ATTEMPTS: GeminiModelAttempt[] = [
+  { model: 'gemini-3.5-flash-lite' },
+  { model: 'gemini-3.5-flash', thinkingConfig: { thinkingBudget: 0 } },
+]
+
+function extractReadableGeminiError(err: unknown): string {
+  const raw = err instanceof Error ? err.message : 'Falha ao processar OCR com Gemini Flash.'
+  let msg = raw.trim()
+
+  try {
+    const parsed = JSON.parse(msg) as { error?: { message?: string; status?: string; code?: number } }
+    if (parsed?.error?.message) {
+      msg = parsed.error.message.trim()
+    }
+  } catch {
+    // Mantém mensagem bruta caso não seja JSON serializado
+  }
+
+  const lower = msg.toLowerCase()
+  if (lower.includes('api key not valid') || lower.includes('permission denied')) {
+    return 'Chave da API Gemini inválida ou sem permissão.'
+  }
+  if (lower.includes('quota') || lower.includes('resource_exhausted') || lower.includes('429')) {
+    return 'Limite de uso da API Gemini atingido temporariamente. Tente novamente em instantes.'
+  }
+  if (lower.includes('high demand') || lower.includes('unavailable') || lower.includes('overloaded')) {
+    return 'Serviço Gemini temporariamente sobrecarregado. Tente novamente em instantes.'
+  }
+
+  return msg.length > 200 ? `${msg.slice(0, 197)}...` : msg
+}
+
+function isNonRetryableAuthError(err: unknown): boolean {
+  const status = (err as { status?: number })?.status
+  if (status === 401 || status === 403) {
+    return true
+  }
+  const msg = err instanceof Error ? err.message.toLowerCase() : ''
+  return msg.includes('api key not valid') || msg.includes('api_key_invalid')
+}
+
 function stripDataUrlPrefix(raw: string): string {
   const commaIdx = raw.indexOf(',')
   if (raw.startsWith('data:') && commaIdx !== -1) {
@@ -39,16 +85,18 @@ export default defineEventHandler(async (event): Promise<OcrFuelResult> => {
   if (!user?.sub) {
     throw createError({
       statusCode: 401,
-      statusMessage: 'Usuário não autenticado.',
+      statusMessage: 'UNAUTHORIZED',
+      message: 'Usuário não autenticado.',
     })
   }
 
   const config = useRuntimeConfig(event)
-  const apiKey = config.geminiApiKey
+  const apiKey = String(config.geminiApiKey || process.env.GEMINI_API_KEY || '').trim()
   if (!apiKey) {
     throw createError({
       statusCode: 503,
-      statusMessage: 'GEMINI_API_KEY não configurada no servidor.',
+      statusMessage: 'GEMINI_KEY_MISSING',
+      message: 'GEMINI_API_KEY não configurada no servidor.',
     })
   }
 
@@ -59,14 +107,16 @@ export default defineEventHandler(async (event): Promise<OcrFuelResult> => {
   if (!bombaRaw && !painelRaw) {
     throw createError({
       statusCode: 400,
-      statusMessage: 'Envie ao menos uma imagem (bomba ou painel).',
+      statusMessage: 'MISSING_IMAGES',
+      message: 'Envie ao menos uma imagem (bomba ou painel).',
     })
   }
 
   if (bombaRaw.length > MAX_BASE64_LENGTH || painelRaw.length > MAX_BASE64_LENGTH) {
     throw createError({
       statusCode: 413,
-      statusMessage: 'Imagem excede o limite permitido após compressão.',
+      statusMessage: 'PAYLOAD_TOO_LARGE',
+      message: 'Imagem excede o limite permitido após compressão.',
     })
   }
 
@@ -105,52 +155,65 @@ export default defineEventHandler(async (event): Promise<OcrFuelResult> => {
 
   const ai = new GoogleGenAI({ apiKey })
 
-  try {
-    const response = await ai.models.generateContent({
-      model: 'gemini-2.5-flash',
-      contents: [{ role: 'user', parts }],
-      config: {
-        temperature: 0,
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            litros: { type: Type.NUMBER, nullable: true },
-            preco_litro: { type: Type.NUMBER, nullable: true },
-            valor_pago: { type: Type.NUMBER, nullable: true },
-            odo_km: { type: Type.INTEGER, nullable: true },
-            pressao_dianteiro: { type: Type.NUMBER, nullable: true },
-            pressao_traseiro: { type: Type.NUMBER, nullable: true },
-          },
-          required: [
-            'litros',
-            'preco_litro',
-            'valor_pago',
-            'odo_km',
-            'pressao_dianteiro',
-            'pressao_traseiro',
-          ],
-        },
-      },
-    })
-
-    const rawText = response.text?.trim() || '{}'
-    const parsed = JSON.parse(rawText) as Record<string, unknown>
-
-    return {
-      litros: sanitizeOptionalNumber(parsed.litros),
-      preco_litro: sanitizeOptionalNumber(parsed.preco_litro),
-      valor_pago: sanitizeOptionalNumber(parsed.valor_pago),
-      odo_km: sanitizeOptionalNumber(parsed.odo_km, true),
-      pressao_dianteiro: sanitizeOptionalNumber(parsed.pressao_dianteiro),
-      pressao_traseiro: sanitizeOptionalNumber(parsed.pressao_traseiro),
-    }
-  } catch (err) {
-    const message = err instanceof Error ? err.message : 'Falha ao processar OCR com Gemini Flash.'
-    throw createError({
-      statusCode: 502,
-      statusMessage: message,
-    })
+  const responseSchema = {
+    type: Type.OBJECT,
+    properties: {
+      litros: { type: Type.NUMBER, nullable: true },
+      preco_litro: { type: Type.NUMBER, nullable: true },
+      valor_pago: { type: Type.NUMBER, nullable: true },
+      odo_km: { type: Type.INTEGER, nullable: true },
+      pressao_dianteiro: { type: Type.NUMBER, nullable: true },
+      pressao_traseiro: { type: Type.NUMBER, nullable: true },
+    },
+    required: [
+      'litros',
+      'preco_litro',
+      'valor_pago',
+      'odo_km',
+      'pressao_dianteiro',
+      'pressao_traseiro',
+    ],
   }
+
+  let lastError: unknown = null
+
+  for (const attempt of OCR_MODEL_ATTEMPTS) {
+    try {
+      const response = await ai.models.generateContent({
+        model: attempt.model,
+        contents: [{ role: 'user', parts }],
+        config: {
+          temperature: 0,
+          ...(attempt.thinkingConfig ? { thinkingConfig: attempt.thinkingConfig } : {}),
+          responseMimeType: 'application/json',
+          responseSchema,
+        },
+      })
+
+      const rawText = response.text?.trim() || '{}'
+      const parsed = JSON.parse(rawText) as Record<string, unknown>
+
+      return {
+        litros: sanitizeOptionalNumber(parsed.litros),
+        preco_litro: sanitizeOptionalNumber(parsed.preco_litro),
+        valor_pago: sanitizeOptionalNumber(parsed.valor_pago),
+        odo_km: sanitizeOptionalNumber(parsed.odo_km, true),
+        pressao_dianteiro: sanitizeOptionalNumber(parsed.pressao_dianteiro),
+        pressao_traseiro: sanitizeOptionalNumber(parsed.pressao_traseiro),
+      }
+    } catch (err) {
+      lastError = err
+      console.error('[ocr-abastecimento]', attempt.model, err)
+      if (isNonRetryableAuthError(err)) {
+        break
+      }
+    }
+  }
+
+  throw createError({
+    statusCode: 502,
+    statusMessage: 'OCR_UPSTREAM_ERROR',
+    message: extractReadableGeminiError(lastError),
+  })
 })
 

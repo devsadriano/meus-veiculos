@@ -523,7 +523,12 @@ async function runOcr() {
 
     ocrApplied.value = true
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Não foi possível ler as imagens.'
+    const fetchErr = err as { data?: { message?: string; statusMessage?: string }; statusMessage?: string }
+    const message =
+      fetchErr?.data?.message ||
+      fetchErr?.data?.statusMessage ||
+      fetchErr?.statusMessage ||
+      (err instanceof Error ? err.message : 'Não foi possível ler as imagens.')
     ocrError.value = `OCR indisponível (${message}). Você pode preencher manualmente abaixo.`
   } finally {
     ocrLoading.value = false
