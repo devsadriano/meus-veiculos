@@ -18,7 +18,13 @@ export type FuelEntryRecord = Pick<
   | 'foto_painel_url'
   | 'sync_status'
   | 'created_at'
->
+> &
+  Partial<
+    Pick<
+      Tables<'abastecimentos'>,
+      'pressao_dianteiro_psi' | 'pressao_traseiro_psi' | 'bateria_volts' | 'avg_painel'
+    >
+  >
 
 export interface VehicleCapacityInfo {
   id: string

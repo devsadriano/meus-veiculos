@@ -16,6 +16,8 @@ export type Database = {
     Tables: {
       abastecimentos: {
         Row: {
+          avg_painel: string | null
+          bateria_volts: number | null
           created_at: string
           data_hora: string
           falta_painel: boolean
@@ -27,6 +29,8 @@ export type Database = {
           odo_km: number | null
           posto_nome: string | null
           preco_litro: number | null
+          pressao_dianteiro_psi: number | null
+          pressao_traseiro_psi: number | null
           sync_status: string
           tanque_cheio: boolean
           tipo_combustivel: string | null
@@ -38,6 +42,8 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          avg_painel?: string | null
+          bateria_volts?: number | null
           created_at?: string
           data_hora: string
           falta_painel?: boolean
@@ -49,6 +55,8 @@ export type Database = {
           odo_km?: number | null
           posto_nome?: string | null
           preco_litro?: number | null
+          pressao_dianteiro_psi?: number | null
+          pressao_traseiro_psi?: number | null
           sync_status?: string
           tanque_cheio?: boolean
           tipo_combustivel?: string | null
@@ -59,6 +67,8 @@ export type Database = {
           viagem_id?: string | null
         }
         Update: {
+          avg_painel?: string | null
+          bateria_volts?: number | null
           created_at?: string
           data_hora?: string
           falta_painel?: boolean
@@ -70,6 +80,8 @@ export type Database = {
           odo_km?: number | null
           posto_nome?: string | null
           preco_litro?: number | null
+          pressao_dianteiro_psi?: number | null
+          pressao_traseiro_psi?: number | null
           sync_status?: string
           tanque_cheio?: boolean
           tipo_combustivel?: string | null

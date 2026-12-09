@@ -48,6 +48,8 @@ interface OcrApiResponse {
   odo_km: number | null
   pressao_dianteiro: number | null
   pressao_traseiro: number | null
+  bateria_volts: number | null
+  avg_painel: string | null
   tipo_combustivel: FuelType | null
   posto_nome: string | null
   image_roles?: OcrImageRole[]
@@ -126,6 +128,11 @@ const dateInputRef = ref<HTMLInputElement | null>(null)
 const dateEditedManually = ref(false)
 const postoNome = ref('')
 const observacoes = ref('')
+const pressaoDianteiroStr = ref('')
+const pressaoTraseiroStr = ref('')
+const bateriaVoltsStr = ref('')
+const avgPainelStr = ref('')
+const showTelemetryFields = ref(false)
 const confirmIncompatibleTank = ref(false)
 
 const saving = ref(false)
@@ -224,6 +231,25 @@ function initializeForm() {
     dateEditedManually.value = true
     postoNome.value = editing.posto_nome ?? ''
     observacoes.value = editing.observacoes ?? ''
+    pressaoDianteiroStr.value =
+      editing.pressao_dianteiro_psi !== null && editing.pressao_dianteiro_psi !== undefined
+        ? formatNumberPtBr(Number(editing.pressao_dianteiro_psi), 1).replace(',0', '')
+        : ''
+    pressaoTraseiroStr.value =
+      editing.pressao_traseiro_psi !== null && editing.pressao_traseiro_psi !== undefined
+        ? formatNumberPtBr(Number(editing.pressao_traseiro_psi), 1).replace(',0', '')
+        : ''
+    bateriaVoltsStr.value =
+      editing.bateria_volts !== null && editing.bateria_volts !== undefined
+        ? formatNumberPtBr(Number(editing.bateria_volts), 1)
+        : ''
+    avgPainelStr.value = editing.avg_painel ?? ''
+    showTelemetryFields.value = Boolean(
+      pressaoDianteiroStr.value ||
+        pressaoTraseiroStr.value ||
+        bateriaVoltsStr.value ||
+        avgPainelStr.value,
+    )
   } else {
     const initialVehicleId = activeVehicle.value?.id ?? vehicles.value[0]?.id ?? ''
     selectedVehicleId.value = initialVehicleId
@@ -241,6 +267,11 @@ function initializeForm() {
     dateEditedManually.value = false
     postoNome.value = ''
     observacoes.value = ''
+    pressaoDianteiroStr.value = ''
+    pressaoTraseiroStr.value = ''
+    bateriaVoltsStr.value = ''
+    avgPainelStr.value = ''
+    showTelemetryFields.value = false
   }
 
   confirmIncompatibleTank.value = false
@@ -646,13 +677,21 @@ async function runOcr() {
       ocrFuelNotDetected.value = true
     }
 
-    if (result.pressao_dianteiro !== null || result.pressao_traseiro !== null) {
-      const d = result.pressao_dianteiro !== null ? String(result.pressao_dianteiro) : '—'
-      const t = result.pressao_traseiro !== null ? String(result.pressao_traseiro) : '—'
-      const tpmsNote = `Pneus: ${d}/${t} psi`
-      if (!observacoes.value.includes('Pneus:')) {
-        observacoes.value = observacoes.value.trim() ? `${observacoes.value.trim()} | ${tpmsNote}` : tpmsNote
-      }
+    if (result.pressao_dianteiro !== null) {
+      pressaoDianteiroStr.value = formatNumberPtBr(result.pressao_dianteiro, 1).replace(',0', '')
+      showTelemetryFields.value = true
+    }
+    if (result.pressao_traseiro !== null) {
+      pressaoTraseiroStr.value = formatNumberPtBr(result.pressao_traseiro, 1).replace(',0', '')
+      showTelemetryFields.value = true
+    }
+    if (result.bateria_volts !== null) {
+      bateriaVoltsStr.value = formatNumberPtBr(result.bateria_volts, 1)
+      showTelemetryFields.value = true
+    }
+    if (result.avg_painel) {
+      avgPainelStr.value = result.avg_painel
+      showTelemetryFields.value = true
     }
 
     ocrApplied.value = true
@@ -733,6 +772,10 @@ async function handleSave() {
       },
     )
 
+    const parsedFrontPsi = parsePtBrNumber(pressaoDianteiroStr.value)
+    const parsedRearPsi = parsePtBrNumber(pressaoTraseiroStr.value)
+    const parsedBatteryVolts = parsePtBrNumber(bateriaVoltsStr.value)
+
     const commonFields = {
       veiculo_id: vehicle.id,
       data_hora: targetDateIso.value,
@@ -745,6 +788,19 @@ async function handleSave() {
       falta_painel: faltaPainel.value,
       posto_nome: postoNome.value.trim() || null,
       observacoes: finalObs || null,
+      pressao_dianteiro_psi:
+        parsedFrontPsi !== null && parsedFrontPsi > 0 && parsedFrontPsi <= 150
+          ? Number(parsedFrontPsi.toFixed(1))
+          : null,
+      pressao_traseiro_psi:
+        parsedRearPsi !== null && parsedRearPsi > 0 && parsedRearPsi <= 150
+          ? Number(parsedRearPsi.toFixed(1))
+          : null,
+      bateria_volts:
+        parsedBatteryVolts !== null && parsedBatteryVolts > 0 && parsedBatteryVolts <= 30
+          ? Number(parsedBatteryVolts.toFixed(1))
+          : null,
+      avg_painel: avgPainelStr.value.trim() || null,
     }
 
     if (props.editingEntry) {
@@ -1553,6 +1609,84 @@ async function handleDelete() {
             </div>
           </div>
 
+          <!-- Dados do painel (Pneus, Bateria, AVG Painel) -->
+          <div v-if="!isEditingMarcoInicial" class="rounded-2xl bg-slate-900/70 border border-slate-800 p-3.5 space-y-3">
+            <button
+              type="button"
+              class="w-full flex items-center justify-between gap-2 text-left"
+              @click="showTelemetryFields = !showTelemetryFields"
+            >
+              <div>
+                <span class="block text-xs font-bold text-slate-200">
+                  Dados do painel (opcional)
+                </span>
+                <span class="block text-[11px] text-slate-400">
+                  Pneus (psi), bateria (V) e média AVG do painel
+                </span>
+              </div>
+              <span class="text-xs font-bold text-cyan-300">
+                {{ showTelemetryFields ? 'Recolher' : 'Preencher' }}
+              </span>
+            </button>
+
+            <div v-if="showTelemetryFields" class="grid grid-cols-2 gap-2.5 pt-1">
+              <div class="space-y-1">
+                <label for="fuel-psi-front" class="block text-[11px] font-semibold text-slate-300">
+                  Pneu diant. (psi)
+                </label>
+                <input
+                  id="fuel-psi-front"
+                  v-model="pressaoDianteiroStr"
+                  type="text"
+                  inputmode="decimal"
+                  placeholder="32"
+                  class="w-full min-h-11 px-3 rounded-xl bg-slate-950 border border-slate-700 text-sm text-slate-50 placeholder:text-slate-500 focus:outline-none focus:border-cyan-400 tabular-nums"
+                />
+              </div>
+
+              <div class="space-y-1">
+                <label for="fuel-psi-rear" class="block text-[11px] font-semibold text-slate-300">
+                  Pneu tras. (psi)
+                </label>
+                <input
+                  id="fuel-psi-rear"
+                  v-model="pressaoTraseiroStr"
+                  type="text"
+                  inputmode="decimal"
+                  placeholder="37"
+                  class="w-full min-h-11 px-3 rounded-xl bg-slate-950 border border-slate-700 text-sm text-slate-50 placeholder:text-slate-500 focus:outline-none focus:border-cyan-400 tabular-nums"
+                />
+              </div>
+
+              <div class="space-y-1">
+                <label for="fuel-battery" class="block text-[11px] font-semibold text-slate-300">
+                  Bateria (V)
+                </label>
+                <input
+                  id="fuel-battery"
+                  v-model="bateriaVoltsStr"
+                  type="text"
+                  inputmode="decimal"
+                  placeholder="13,7"
+                  class="w-full min-h-11 px-3 rounded-xl bg-slate-950 border border-slate-700 text-sm text-slate-50 placeholder:text-slate-500 focus:outline-none focus:border-cyan-400 tabular-nums"
+                />
+              </div>
+
+              <div class="space-y-1">
+                <label for="fuel-avg-painel" class="block text-[11px] font-semibold text-slate-300">
+                  AVG Painel
+                </label>
+                <input
+                  id="fuel-avg-painel"
+                  v-model="avgPainelStr"
+                  type="text"
+                  placeholder="5,9 L/100km"
+                  class="w-full min-h-11 px-3 rounded-xl bg-slate-950 border border-slate-700 text-sm text-slate-50 placeholder:text-slate-500 focus:outline-none focus:border-cyan-400 tabular-nums"
+                />
+              </div>
+            </div>
+          </div>
+
           <div class="space-y-1">
             <label for="fuel-obs" class="block text-xs font-semibold text-slate-300">
               Observações
@@ -1561,7 +1695,7 @@ async function handleDelete() {
               id="fuel-obs"
               v-model="observacoes"
               type="text"
-              placeholder="Ex.: Pneus 33/39 psi"
+              placeholder="Ex.: Viagem, pós-revisão, chuva..."
               class="w-full min-h-12 px-3.5 rounded-xl bg-slate-900 border border-slate-700 text-base text-slate-50 placeholder:text-slate-500 focus:outline-none focus:border-cyan-400"
             />
           </div>

@@ -117,7 +117,7 @@ export function useFuelStats() {
         const { data, error: queryError } = await supabase
           .from('abastecimentos')
           .select(
-            'id, veiculo_id, data_hora, odo_km, litros, preco_litro, valor_pago, tanque_cheio, tipo_combustivel, falta_painel, posto_nome, observacoes, foto_bomba_url, foto_painel_url, sync_status, created_at',
+            'id, veiculo_id, data_hora, odo_km, litros, preco_litro, valor_pago, tanque_cheio, tipo_combustivel, falta_painel, posto_nome, observacoes, pressao_dianteiro_psi, pressao_traseiro_psi, bateria_volts, avg_painel, foto_bomba_url, foto_painel_url, sync_status, created_at',
           )
           .eq('user_id', uid)
           .eq('veiculo_id', vehicleId)
@@ -188,6 +188,10 @@ export function useFuelStats() {
           falta_painel: pending.payload.falta_painel ?? false,
           posto_nome: pending.payload.posto_nome ?? null,
           observacoes: pending.payload.observacoes ?? null,
+          pressao_dianteiro_psi: pending.payload.pressao_dianteiro_psi ?? null,
+          pressao_traseiro_psi: pending.payload.pressao_traseiro_psi ?? null,
+          bateria_volts: pending.payload.bateria_volts ?? null,
+          avg_painel: pending.payload.avg_painel ?? null,
           foto_bomba_url: pending.payload.foto_bomba_url ?? null,
           foto_painel_url: pending.payload.foto_painel_url ?? null,
           sync_status: 'pending',

@@ -28,6 +28,8 @@ export interface OcrFuelResult {
   odo_km: number | null
   pressao_dianteiro: number | null
   pressao_traseiro: number | null
+  bateria_volts: number | null
+  avg_painel: string | null
   tipo_combustivel: FuelType | null
   posto_nome: string | null
   image_roles: OcrImageRole[]
@@ -111,6 +113,24 @@ function sanitizeOptionalStationName(value: unknown): string | null {
     return null
   }
   return cleaned.length > 80 ? cleaned.slice(0, 80).trim() : cleaned
+}
+
+function sanitizeOptionalBatteryVolts(value: unknown): number | null {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0 || value > 30) {
+    return null
+  }
+  return Number(value.toFixed(1))
+}
+
+function sanitizeOptionalAvgPainel(value: unknown): string | null {
+  if (typeof value !== 'string') {
+    return null
+  }
+  const cleaned = value.replace(/\s+/g, ' ').trim()
+  if (!cleaned || cleaned.toLowerCase() === 'null') {
+    return null
+  }
+  return cleaned.length > 30 ? cleaned.slice(0, 30).trim() : cleaned
 }
 
 export default defineEventHandler(async (event): Promise<OcrFuelResult> => {
@@ -200,6 +220,8 @@ export default defineEventHandler(async (event): Promise<OcrFuelResult> => {
         '- Se o nome ou bandeira do posto estiver claramente visível (ex.: na bomba ou cupom), extraia posto_nome; caso contrário retorne null.',
         '- Na foto do painel: extraia o odômetro total em odo_km (apenas número inteiro em km; ignore Trip A, Trip B ou parciais).',
         '- Se o painel exibir TPMS (pressão dos pneus em psi), extraia pressao_dianteiro e pressao_traseiro; caso contrário retorne null.',
+        '- Se o painel exibir tensão da bateria em volts (ex.: "Voltage 13.7V", "12.8V"), extraia o número em bateria_volts (ex.: 13.7); caso contrário retorne null.',
+        '- Se o painel exibir consumo médio próprio (ex.: "AVG: 5.9L/100km" ou "AVG 18.4 km/L"), extraia o valor com unidade em avg_painel (ex.: "5.9 L/100km"); caso contrário retorne null.',
       ].join('\n'),
     },
   ]
@@ -225,6 +247,8 @@ export default defineEventHandler(async (event): Promise<OcrFuelResult> => {
       odo_km: { type: Type.INTEGER, nullable: true },
       pressao_dianteiro: { type: Type.NUMBER, nullable: true },
       pressao_traseiro: { type: Type.NUMBER, nullable: true },
+      bateria_volts: { type: Type.NUMBER, nullable: true },
+      avg_painel: { type: Type.STRING, nullable: true },
       tipo_combustivel: {
         type: Type.STRING,
         nullable: true,
@@ -246,6 +270,8 @@ export default defineEventHandler(async (event): Promise<OcrFuelResult> => {
       'odo_km',
       'pressao_dianteiro',
       'pressao_traseiro',
+      'bateria_volts',
+      'avg_painel',
       'tipo_combustivel',
       'posto_nome',
       'image_roles',
@@ -280,6 +306,8 @@ export default defineEventHandler(async (event): Promise<OcrFuelResult> => {
         odo_km: sanitizeOptionalNumber(parsed.odo_km, true),
         pressao_dianteiro: sanitizeOptionalNumber(parsed.pressao_dianteiro),
         pressao_traseiro: sanitizeOptionalNumber(parsed.pressao_traseiro),
+        bateria_volts: sanitizeOptionalBatteryVolts(parsed.bateria_volts),
+        avg_painel: sanitizeOptionalAvgPainel(parsed.avg_painel),
         tipo_combustivel: sanitizeOptionalFuelType(parsed.tipo_combustivel),
         posto_nome: sanitizeOptionalStationName(parsed.posto_nome),
         image_roles: sanitizeOcrImageRoles(parsed.image_roles, normalizedImages.length),

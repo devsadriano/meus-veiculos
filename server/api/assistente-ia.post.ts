@@ -240,7 +240,7 @@ export default defineEventHandler(async (event) => {
     supabase
       .from('abastecimentos')
       .select(
-        'id, veiculo_id, data_hora, odo_km, litros, preco_litro, valor_pago, tanque_cheio, tipo_combustivel, falta_painel, posto_nome, observacoes, foto_bomba_url, foto_painel_url, sync_status, created_at',
+        'id, veiculo_id, data_hora, odo_km, litros, preco_litro, valor_pago, tanque_cheio, tipo_combustivel, falta_painel, posto_nome, observacoes, pressao_dianteiro_psi, pressao_traseiro_psi, bateria_volts, avg_painel, foto_bomba_url, foto_painel_url, sync_status, created_at',
       )
       .eq('user_id', uid)
       .order('data_hora', { ascending: true })

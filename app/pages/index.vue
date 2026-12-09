@@ -18,6 +18,11 @@ import {
   Warehouse,
 } from 'lucide-vue-next'
 import { getFuelTypeLabel, type FuelEntryRecord } from '~/utils/fuelCalculations'
+import {
+  formatAvgPainel,
+  formatBatteryVoltage,
+  formatTirePressure,
+} from '~/utils/fuelTelemetry'
 
 const { activeVehicle, initialized: vehiclesInitialized } = useActiveVehicle()
 const { isOnline, pendingSyncCount } = useNetworkStatus()
@@ -485,8 +490,9 @@ async function handleSyncNow() {
           <li
             v-for="item in displayedHistory"
             :key="item.entry.id"
-            class="rounded-2xl bg-slate-900 border border-slate-800 p-3.5 space-y-2"
+            class="rounded-2xl bg-slate-900 border border-slate-800 p-3.5 space-y-2.5"
           >
+            <!-- Linha 1: Cabeçalho padrão -->
             <div class="flex items-start justify-between gap-2">
               <div class="min-w-0">
                 <p class="text-xs text-slate-400 tabular-nums">
@@ -501,49 +507,114 @@ async function handleSyncNow() {
                   {{ currencyFormatter.format(Number(item.entry.valor_pago)) }}
                 </span>
                 <span
-                  v-if="item.kmPorLitro !== null"
-                  class="block text-xs font-extrabold text-emerald-300 tabular-nums"
+                  v-if="!item.isMarcoInicial"
+                  class="block text-xs font-extrabold tabular-nums"
+                  :class="item.kmPorLitro !== null ? 'text-emerald-300' : 'text-slate-500'"
                 >
-                  {{ formatDecimal(item.kmPorLitro, 2) }} km/L
+                  {{ item.kmPorLitro !== null ? `${formatDecimal(item.kmPorLitro, 2)} km/L` : '—' }}
                 </span>
               </div>
             </div>
 
-            <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-300 tabular-nums">
-              <span>
-                Odo:
-                <strong class="text-slate-100">
-                  {{ item.entry.odo_km !== null ? `${item.entry.odo_km.toLocaleString('pt-BR')} km` : '—' }}
-                </strong>
-                <span v-if="item.distanciaKm !== null" class="text-slate-400">
-                  (+{{ item.distanciaKm.toLocaleString('pt-BR') }} km)
-                </span>
-              </span>
-              <span>
-                Volume:
-                <strong class="text-slate-100">{{ formatLiters(item.entry.litros) }}</strong>
-              </span>
-              <span>
-                Preço:
-                <strong class="text-slate-100">{{ formatPricePerLiter(item.entry.preco_litro) }}</strong>
-              </span>
-              <span v-if="item.custoPorKm !== null">
-                Custo:
-                <strong class="text-amber-300">R$ {{ formatDecimal(item.custoPorKm, 2) }}/km</strong>
-              </span>
-            </div>
+            <!-- Marco Inicial (0 km): layout próprio enxuto -->
+            <template v-if="item.isMarcoInicial">
+              <div class="grid grid-cols-2 gap-2 rounded-xl bg-slate-950/70 border border-slate-800/80 px-3 py-2 text-xs tabular-nums">
+                <div>
+                  <span class="block text-[10px] uppercase tracking-wider text-slate-500">Odômetro</span>
+                  <strong class="text-slate-100">
+                    {{ item.entry.odo_km !== null ? `${item.entry.odo_km.toLocaleString('pt-BR')} km` : '0 km' }}
+                  </strong>
+                </div>
+                <div>
+                  <span class="block text-[10px] uppercase tracking-wider text-slate-500">Registro</span>
+                  <strong class="text-cyan-300">Entrega / 0 km</strong>
+                </div>
+              </div>
+            </template>
 
+            <!-- Abastecimentos: Grade fixa 2x2 + Faixa fixa de Painel (sempre na mesma ordem) -->
+            <template v-else>
+              <!-- Linha 2: Grade fixa 2x2 -->
+              <div class="grid grid-cols-2 gap-x-3 gap-y-2 rounded-xl bg-slate-950/60 border border-slate-800/80 px-3 py-2 text-xs tabular-nums">
+                <div class="min-w-0">
+                  <span class="block text-[10px] uppercase tracking-wider text-slate-500">Odômetro</span>
+                  <span class="font-bold text-slate-100">
+                    {{ item.entry.odo_km !== null ? `${item.entry.odo_km.toLocaleString('pt-BR')} km` : '—' }}
+                  </span>
+                  <span v-if="item.distanciaKm !== null" class="text-[11px] text-slate-400">
+                    (+{{ item.distanciaKm.toLocaleString('pt-BR') }} km)
+                  </span>
+                </div>
+                <div class="min-w-0">
+                  <span class="block text-[10px] uppercase tracking-wider text-slate-500">Volume</span>
+                  <strong class="text-slate-100">{{ formatLiters(item.entry.litros) }}</strong>
+                </div>
+                <div class="min-w-0">
+                  <span class="block text-[10px] uppercase tracking-wider text-slate-500">Preço/L</span>
+                  <strong class="text-slate-100">{{ formatPricePerLiter(item.entry.preco_litro) }}</strong>
+                </div>
+                <div class="min-w-0">
+                  <span class="block text-[10px] uppercase tracking-wider text-slate-500">Custo/km</span>
+                  <strong :class="item.custoPorKm !== null ? 'text-amber-300' : 'text-slate-500'">
+                    {{ item.custoPorKm !== null ? `R$ ${formatDecimal(item.custoPorKm, 2)}/km` : '—' }}
+                  </strong>
+                </div>
+              </div>
+
+              <!-- Linha 3: Faixa fixa de Telemetria do Painel (sempre exibida com — quando vazio) -->
+              <div class="grid grid-cols-3 gap-2 rounded-xl bg-slate-950/40 border border-slate-800/70 px-3 py-1.5 text-xs tabular-nums">
+                <div class="min-w-0">
+                  <span class="block text-[10px] uppercase tracking-wider text-slate-500">Pneus</span>
+                  <span
+                    class="block truncate font-semibold"
+                    :class="
+                      item.entry.pressao_dianteiro_psi || item.entry.pressao_traseiro_psi
+                        ? 'text-slate-200'
+                        : 'text-slate-500'
+                    "
+                  >
+                    {{ formatTirePressure(item.entry.pressao_dianteiro_psi, item.entry.pressao_traseiro_psi) }}
+                  </span>
+                </div>
+                <div class="min-w-0">
+                  <span class="block text-[10px] uppercase tracking-wider text-slate-500">Bateria</span>
+                  <span
+                    class="block truncate font-semibold"
+                    :class="item.entry.bateria_volts ? 'text-slate-200' : 'text-slate-500'"
+                  >
+                    {{ formatBatteryVoltage(item.entry.bateria_volts) }}
+                  </span>
+                </div>
+                <div class="min-w-0">
+                  <span class="block text-[10px] uppercase tracking-wider text-slate-500">AVG Painel</span>
+                  <span
+                    class="block truncate font-semibold"
+                    :class="item.entry.avg_painel ? 'text-slate-200' : 'text-slate-500'"
+                  >
+                    {{ formatAvgPainel(item.entry.avg_painel) }}
+                  </span>
+                </div>
+              </div>
+            </template>
+
+            <!-- Linha 4: Observação livre (apenas quando houver nota) -->
             <p v-if="item.entry.observacoes" class="text-xs text-slate-400 leading-relaxed">
               {{ item.entry.observacoes }}
             </p>
 
-            <div class="flex flex-wrap items-center justify-between gap-2">
+            <!-- Linha 5: Rodapé padronizado -->
+            <div class="flex flex-wrap items-center justify-between gap-2 pt-0.5">
               <div class="flex flex-wrap items-center gap-1.5">
                 <span
-                  v-if="getFuelTypeLabel(item.entry.tipo_combustivel)"
-                  class="inline-flex items-center px-2 py-0.5 rounded-md bg-slate-800 border border-slate-700 text-cyan-200 text-[11px] font-semibold"
+                  v-if="!item.isMarcoInicial"
+                  class="inline-flex items-center px-2 py-0.5 rounded-md border text-[11px] font-semibold"
+                  :class="
+                    getFuelTypeLabel(item.entry.tipo_combustivel)
+                      ? 'bg-slate-800 border-slate-700 text-cyan-200'
+                      : 'bg-slate-950 border-slate-800 text-slate-500'
+                  "
                 >
-                  {{ getFuelTypeLabel(item.entry.tipo_combustivel) }}
+                  {{ getFuelTypeLabel(item.entry.tipo_combustivel) || 'Combustível: —' }}
                 </span>
                 <span
                   v-if="!item.isMarcoInicial && item.entry.tanque_cheio"
@@ -559,7 +630,7 @@ async function handleSyncNow() {
                   Falta Painel
                 </span>
                 <span
-                  v-if="!item.entry.tanque_cheio"
+                  v-if="!item.isMarcoInicial && !item.entry.tanque_cheio"
                   class="inline-flex items-center px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/40 text-amber-200 text-[11px] font-semibold"
                 >
                   Parcial
