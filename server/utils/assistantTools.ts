@@ -1,0 +1,579 @@
+import { Type, type FunctionDeclaration } from '@google/genai'
+import type { Tables } from '~/types/database.types'
+import { computeVehicleAnalytics, type AnalyticsPeriod } from '~/utils/fuelAnalytics'
+import {
+  calculateFuelHistory,
+  getFuelTypeLabel,
+  type CalculatedFuelItem,
+  type FuelEntryRecord,
+} from '~/utils/fuelCalculations'
+
+export type AssistantVehicleRow = Tables<'veiculos'>
+
+export interface AssistantDataContext {
+  vehicles: AssistantVehicleRow[]
+  entries: FuelEntryRecord[]
+  activeVehicleId: string | null
+}
+
+function roundTo(value: number | null | undefined, decimals: number): number | null {
+  if (value === null || value === undefined || !Number.isFinite(value)) {
+    return null
+  }
+  const factor = 10 ** decimals
+  return Math.round(value * factor) / factor
+}
+
+function resolveTargetVehicle(
+  ctx: AssistantDataContext,
+  veiculoApelido?: string | null,
+): { vehicle: AssistantVehicleRow | null; error?: string } {
+  if (ctx.vehicles.length === 0) {
+    return { vehicle: null, error: 'Nenhum veículo cadastrado na Garagem.' }
+  }
+
+  const query = typeof veiculoApelido === 'string' ? veiculoApelido.trim().toLowerCase() : ''
+  if (query) {
+    const exact = ctx.vehicles.find((v) => v.apelido.trim().toLowerCase() === query)
+    if (exact) {
+      return { vehicle: exact }
+    }
+    const partial = ctx.vehicles.find((v) => {
+      const full = `${v.apelido} ${v.marca} ${v.modelo}`.toLowerCase()
+      return v.apelido.toLowerCase().includes(query) || full.includes(query)
+    })
+    if (partial) {
+      return { vehicle: partial }
+    }
+    return {
+      vehicle: null,
+      error: `Veículo "${veiculoApelido}" não encontrado. Veículos disponíveis: ${ctx.vehicles.map((v) => v.apelido).join(', ')}.`,
+    }
+  }
+
+  if (ctx.activeVehicleId) {
+    const active = ctx.vehicles.find((v) => v.id === ctx.activeVehicleId)
+    if (active) {
+      return { vehicle: active }
+    }
+  }
+
+  return {
+    vehicle: ctx.vehicles.find((v) => v.is_default) ?? ctx.vehicles[0] ?? null,
+  }
+}
+
+function serializeCalculatedItem(item: CalculatedFuelItem) {
+  const litros = item.entry.litros !== null ? Number(item.entry.litros) : null
+  const preco = item.entry.preco_litro !== null ? Number(item.entry.preco_litro) : null
+  const valor = Number(item.entry.valor_pago) || 0
+
+  return {
+    data_hora: item.entry.data_hora,
+    posto: item.entry.posto_nome || 'Não informado',
+    combustivel: getFuelTypeLabel(item.entry.tipo_combustivel) || 'Não informado',
+    odo_km: item.entry.odo_km,
+    litros: roundTo(litros, 3),
+    preco_litro: roundTo(preco, 3),
+    valor_pago: roundTo(valor, 2),
+    tanque_cheio: item.entry.tanque_cheio,
+    falta_painel: item.entry.falta_painel || item.entry.odo_km === null,
+    distancia_km: item.distanciaKm,
+    km_por_litro: roundTo(item.kmPorLitro, 2),
+    custo_por_km: roundTo(item.custoPorKm, 2),
+    consolidou_parciais: item.consolidouRegistros,
+  }
+}
+
+function summarizeCalculatedSlice(items: CalculatedFuelItem[]) {
+  let totalGasto = 0
+  let totalLitros = 0
+  let distanciaMedidaKm = 0
+  let litrosConsolidadosValidos = 0
+  let valorConsolidadoValido = 0
+  let trechosComConsumo = 0
+  let pendentesFaltaPainel = 0
+  let parciaisNoRecorte = 0
+
+  let melhorConsumo: { km_por_litro: number; data_hora: string; posto: string } | null = null
+  let piorConsumo: { km_por_litro: number; data_hora: string; posto: string } | null = null
+
+  for (const item of items) {
+    const valor = Number(item.entry.valor_pago) || 0
+    const litros = item.entry.litros !== null ? Number(item.entry.litros) : 0
+    totalGasto += valor
+    if (litros > 0) {
+      totalLitros += litros
+    }
+    if (item.entry.falta_painel || item.entry.odo_km === null) {
+      pendentesFaltaPainel += 1
+    }
+    if (!item.entry.tanque_cheio) {
+      parciaisNoRecorte += 1
+    }
+
+    if (
+      item.kmPorLitro !== null &&
+      item.distanciaKm !== null &&
+      item.litrosConsolidados !== null &&
+      item.litrosConsolidados > 0
+    ) {
+      trechosComConsumo += 1
+      distanciaMedidaKm += item.distanciaKm
+      litrosConsolidadosValidos += item.litrosConsolidados
+      valorConsolidadoValido += item.valorConsolidado ?? valor
+
+      const entrySnapshot = {
+        km_por_litro: roundTo(item.kmPorLitro, 2) ?? 0,
+        data_hora: item.entry.data_hora,
+        posto: item.entry.posto_nome || 'Não informado',
+      }
+      if (!melhorConsumo || item.kmPorLitro > melhorConsumo.km_por_litro) {
+        melhorConsumo = entrySnapshot
+      }
+      if (!piorConsumo || item.kmPorLitro < piorConsumo.km_por_litro) {
+        piorConsumo = entrySnapshot
+      }
+    }
+  }
+
+  const mediaRealKmPorL =
+    distanciaMedidaKm > 0 && litrosConsolidadosValidos > 0
+      ? distanciaMedidaKm / litrosConsolidadosValidos
+      : null
+  const custoMedioPorKm =
+    distanciaMedidaKm > 0 && valorConsolidadoValido > 0
+      ? valorConsolidadoValido / distanciaMedidaKm
+      : null
+  const precoMedioLitro = totalLitros > 0 ? totalGasto / totalLitros : null
+
+  return {
+    quantidade_abastecimentos: items.length,
+    trechos_com_consumo_calculado: trechosComConsumo,
+    distancia_medida_km: distanciaMedidaKm,
+    total_litros: roundTo(totalLitros, 3),
+    total_gasto: roundTo(totalGasto, 2),
+    preco_medio_litro: roundTo(precoMedioLitro, 3),
+    media_real_km_por_l: roundTo(mediaRealKmPorL, 2),
+    custo_medio_por_km: roundTo(custoMedioPorKm, 2),
+    pendentes_falta_painel: pendentesFaltaPainel,
+    abastecimentos_parciais: parciaisNoRecorte,
+    melhor_consumo: melhorConsumo,
+    pior_consumo: piorConsumo,
+  }
+}
+
+export function toolListarVeiculosGaragem(ctx: AssistantDataContext): Record<string, unknown> {
+  return {
+    total_veiculos: ctx.vehicles.length,
+    veiculo_ativo_id: ctx.activeVehicleId,
+    veiculos: ctx.vehicles.map((v) => {
+      const { summary } = calculateFuelHistory(ctx.entries, v.id)
+      return {
+        id: v.id,
+        apelido: v.apelido,
+        tipo: v.tipo,
+        marca: v.marca,
+        modelo: v.modelo,
+        ano: v.ano,
+        placa: v.placa,
+        capacidade_tanque_litros: Number(v.capacidade_tanque_litros),
+        reserva_litros: v.reserva_litros !== null ? Number(v.reserva_litros) : null,
+        modo_uso_severo: v.modo_uso_severo,
+        is_default: v.is_default,
+        is_ativo: v.id === ctx.activeVehicleId,
+        ultimo_odo_km: summary.ultimoOdoKm,
+        media_geral_km_por_l: roundTo(summary.mediaGeralKmPorL, 2),
+        total_abastecimentos: summary.totalRegistros,
+      }
+    }),
+  }
+}
+
+export function toolAnalisarUltimosAbastecimentos(
+  ctx: AssistantDataContext,
+  args: { veiculo_apelido?: string | null; quantidade?: number | null },
+): Record<string, unknown> {
+  const { vehicle, error } = resolveTargetVehicle(ctx, args.veiculo_apelido)
+  if (!vehicle) {
+    return { erro: error ?? 'Veículo não encontrado.' }
+  }
+
+  const rawQty = typeof args.quantidade === 'number' && Number.isFinite(args.quantidade)
+    ? Math.trunc(args.quantidade)
+    : 3
+  const quantidade = Math.min(50, Math.max(1, rawQty))
+
+  const { items, summary } = calculateFuelHistory(ctx.entries, vehicle.id)
+  const refuels = items.filter((item) => !item.isMarcoInicial)
+
+  if (refuels.length === 0) {
+    return {
+      veiculo: vehicle.apelido,
+      total_abastecimentos_veiculo: 0,
+      mensagem: `Ainda não há abastecimentos registrados para ${vehicle.apelido}.`,
+    }
+  }
+
+  const slice = refuels.slice(-quantidade)
+  const recorte = summarizeCalculatedSlice(slice)
+
+  const mediaGeral = roundTo(summary.mediaGeralKmPorL, 2)
+  const diffVsGeral =
+    recorte.media_real_km_por_l !== null && mediaGeral !== null
+      ? roundTo(recorte.media_real_km_por_l - mediaGeral, 2)
+      : null
+
+  return {
+    veiculo: {
+      apelido: vehicle.apelido,
+      marca: vehicle.marca,
+      modelo: vehicle.modelo,
+      capacidade_tanque_litros: Number(vehicle.capacidade_tanque_litros),
+    },
+    quantidade_solicitada: quantidade,
+    quantidade_encontrada: slice.length,
+    total_abastecimentos_veiculo: refuels.length,
+    resumo_recorte: recorte,
+    comparacao_com_historico_geral: {
+      media_geral_km_por_l: mediaGeral,
+      diferenca_km_por_l: diffVsGeral,
+      custo_medio_geral_por_km: roundTo(summary.custoMedioPorKm, 2),
+      ultimo_odo_km: summary.ultimoOdoKm,
+    },
+    abastecimentos: slice.map(serializeCalculatedItem),
+  }
+}
+
+const VALID_PERIODS: ReadonlySet<AnalyticsPeriod> = new Set([
+  'all',
+  '30d',
+  '90d',
+  '6m',
+  '12m',
+  'ytd',
+])
+
+function normalizeFuelFilter(raw?: string | null): string | null {
+  if (!raw || !raw.trim()) {
+    return null
+  }
+  const normalized = raw.trim().toLowerCase()
+  if (normalized.includes('aditiv')) return 'gasolina_aditivada'
+  if (normalized.includes('premium') || normalized.includes('podium')) return 'gasolina_premium'
+  if (normalized.includes('etanol') || normalized.includes('alcool') || normalized.includes('álcool')) {
+    return 'etanol'
+  }
+  if (normalized.includes('comum') || normalized === 'gasolina') return 'gasolina_comum'
+  return normalized
+}
+
+export function toolAnalisarPeriodoOuResumo(
+  ctx: AssistantDataContext,
+  args: {
+    veiculo_apelido?: string | null
+    periodo?: string | null
+    data_inicio?: string | null
+    data_fim?: string | null
+    tipo_combustivel?: string | null
+  },
+): Record<string, unknown> {
+  const { vehicle, error } = resolveTargetVehicle(ctx, args.veiculo_apelido)
+  if (!vehicle) {
+    return { erro: error ?? 'Veículo não encontrado.' }
+  }
+
+  const { items } = calculateFuelHistory(ctx.entries, vehicle.id)
+  const fuelFilter = normalizeFuelFilter(args.tipo_combustivel)
+
+  const hasCustomDates = Boolean(args.data_inicio || args.data_fim)
+  if (hasCustomDates) {
+    const startMs = args.data_inicio ? new Date(`${args.data_inicio}T00:00:00`).getTime() : null
+    const endMs = args.data_fim ? new Date(`${args.data_fim}T23:59:59.999`).getTime() : null
+
+    const filtered = items.filter((item) => {
+      if (item.isMarcoInicial) {
+        return false
+      }
+      if (fuelFilter && item.entry.tipo_combustivel !== fuelFilter) {
+        return false
+      }
+      const ms = new Date(item.entry.data_hora).getTime()
+      if (!Number.isFinite(ms)) {
+        return false
+      }
+      if (startMs !== null && Number.isFinite(startMs) && ms < startMs) {
+        return false
+      }
+      if (endMs !== null && Number.isFinite(endMs) && ms > endMs) {
+        return false
+      }
+      return true
+    })
+
+    return {
+      veiculo: vehicle.apelido,
+      filtro: {
+        data_inicio: args.data_inicio ?? null,
+        data_fim: args.data_fim ?? null,
+        tipo_combustivel: fuelFilter,
+      },
+      resumo: summarizeCalculatedSlice(filtered),
+      abastecimentos: filtered.slice(-15).map(serializeCalculatedItem),
+    }
+  }
+
+  const periodo: AnalyticsPeriod =
+    args.periodo && VALID_PERIODS.has(args.periodo as AnalyticsPeriod)
+      ? (args.periodo as AnalyticsPeriod)
+      : 'all'
+
+  const analytics = computeVehicleAnalytics(
+    items,
+    {
+      id: vehicle.id,
+      apelido: vehicle.apelido,
+      capacidade_tanque_litros: Number(vehicle.capacidade_tanque_litros),
+      reserva_litros: vehicle.reserva_litros !== null ? Number(vehicle.reserva_litros) : null,
+    },
+    { period: periodo, fuelType: fuelFilter },
+  )
+
+  return {
+    veiculo: vehicle.apelido,
+    periodo: analytics.period,
+    tipo_combustivel: fuelFilter,
+    total_abastecimentos: analytics.totalAbastecimentos,
+    distancia_medida_km: analytics.distanciaMedidaKm,
+    total_litros: roundTo(analytics.totalLitros, 3),
+    total_gasto: roundTo(analytics.totalGasto, 2),
+    media_km_por_l: roundTo(analytics.mediaKmPorL, 2),
+    media_l_por_100km: roundTo(analytics.mediaLPor100Km, 2),
+    tendencia_recente_km_por_l: roundTo(analytics.tendenciaKmPorL, 2),
+    custo_medio_por_km: roundTo(analytics.custoMedioPorKm, 2),
+    ultimo_custo_por_km: roundTo(analytics.ultimoCustoPorKm, 2),
+    preco_medio_litro: roundTo(analytics.avgPricePerLiter, 3),
+    variacao_preco_pct: roundTo(analytics.priceVariationPct, 1),
+    autonomia_total_km: roundTo(analytics.autonomiaTotalKm, 0),
+    autonomia_ate_reserva_km: roundTo(analytics.autonomiaAteReservaKm, 0),
+    gasto_medio_mensal: roundTo(analytics.gastoMedioMensal, 2),
+    gasto_medio_por_abastecimento: roundTo(analytics.gastoMedioPorAbastecimento, 2),
+    km_por_dia: roundTo(analytics.kmPorDia, 1),
+    intervalo_medio_dias: roundTo(analytics.intervaloMedioDias, 1),
+    recordes: analytics.records,
+    resumo_mensal: analytics.monthlySeries.slice(-6).map((m) => ({
+      mes: m.fullLabel,
+      abastecimentos: m.count,
+      total_gasto: roundTo(m.totalGasto, 2),
+      total_litros: roundTo(m.totalLitros, 2),
+      distancia_km: m.totalDistanciaKm,
+    })),
+  }
+}
+
+export function toolCompararPostosECombustiveis(
+  ctx: AssistantDataContext,
+  args: { veiculo_apelido?: string | null; periodo?: string | null },
+): Record<string, unknown> {
+  const { vehicle, error } = resolveTargetVehicle(ctx, args.veiculo_apelido)
+  if (!vehicle) {
+    return { erro: error ?? 'Veículo não encontrado.' }
+  }
+
+  const periodo: AnalyticsPeriod =
+    args.periodo && VALID_PERIODS.has(args.periodo as AnalyticsPeriod)
+      ? (args.periodo as AnalyticsPeriod)
+      : 'all'
+
+  const { items } = calculateFuelHistory(ctx.entries, vehicle.id)
+  const analytics = computeVehicleAnalytics(
+    items,
+    {
+      id: vehicle.id,
+      apelido: vehicle.apelido,
+      capacidade_tanque_litros: Number(vehicle.capacidade_tanque_litros),
+      reserva_litros: vehicle.reserva_litros !== null ? Number(vehicle.reserva_litros) : null,
+    },
+    { period: periodo },
+  )
+
+  return {
+    veiculo: vehicle.apelido,
+    periodo: analytics.period,
+    ranking_postos: analytics.stationRanking.map((s) => ({
+      posto: s.name,
+      visitas: s.visits,
+      preco_medio_litro: roundTo(s.avgPricePerLiter, 3),
+      media_km_por_l: roundTo(s.avgKmPorL, 2),
+      total_gasto: roundTo(s.totalGasto, 2),
+      total_litros: roundTo(s.totalLitros, 2),
+    })),
+    comparativo_combustiveis: analytics.fuelBreakdown.map((f) => ({
+      combustivel: f.label,
+      abastecimentos: f.count,
+      total_litros: roundTo(f.totalLitros, 2),
+      total_gasto: roundTo(f.totalGasto, 2),
+      media_km_por_l: roundTo(f.mediaKmPorL, 2),
+      custo_por_km: roundTo(f.custoPorKm, 2),
+      participacao_litros_pct: roundTo(f.shareLitrosPct, 1),
+      mais_economico: f.isMostEconomical,
+    })),
+  }
+}
+
+export function toolCompararVeiculos(ctx: AssistantDataContext): Record<string, unknown> {
+  if (ctx.vehicles.length === 0) {
+    return { total_veiculos: 0, mensagem: 'Nenhum veículo cadastrado na Garagem.' }
+  }
+
+  return {
+    total_veiculos: ctx.vehicles.length,
+    veiculos: ctx.vehicles.map((v) => {
+      const { items, summary } = calculateFuelHistory(ctx.entries, v.id)
+      const analytics = computeVehicleAnalytics(items, {
+        id: v.id,
+        apelido: v.apelido,
+        capacidade_tanque_litros: Number(v.capacidade_tanque_litros),
+        reserva_litros: v.reserva_litros !== null ? Number(v.reserva_litros) : null,
+      })
+
+      return {
+        apelido: v.apelido,
+        tipo: v.tipo,
+        modelo: `${v.marca} ${v.modelo}`,
+        ultimo_odo_km: summary.ultimoOdoKm,
+        distancia_total_km: summary.distanciaTotalKm,
+        total_abastecimentos: analytics.totalAbastecimentos,
+        total_litros: roundTo(summary.totalLitros, 2),
+        total_gasto: roundTo(summary.totalGasto, 2),
+        media_km_por_l: roundTo(summary.mediaGeralKmPorL, 2),
+        ultimo_consumo_km_por_l: roundTo(summary.ultimoConsumoKmPorL, 2),
+        custo_medio_por_km: roundTo(summary.custoMedioPorKm, 2),
+        autonomia_total_km: roundTo(analytics.autonomiaTotalKm, 0),
+      }
+    }),
+  }
+}
+
+export const ASSISTANT_TOOL_DECLARATIONS: FunctionDeclaration[] = [
+  {
+    name: 'listar_veiculos_garagem',
+    description:
+      'Lista todos os veículos cadastrados na Garagem do usuário com último odômetro, média geral e qual está ativo.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {},
+    },
+  },
+  {
+    name: 'analisar_ultimos_abastecimentos',
+    description:
+      'Calcula de forma exata a média ponderada real (km/L), custo/km, litros, gasto total e detalhes dos últimos N abastecimentos de um veículo, já tratando tanques parciais e falta de painel.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        veiculo_apelido: {
+          type: Type.STRING,
+          description: 'Apelido ou modelo do veículo. Omita para usar o veículo ativo no app.',
+        },
+        quantidade: {
+          type: Type.INTEGER,
+          description: 'Quantidade de últimos abastecimentos a analisar (ex.: 3, 5, 10). Padrão: 3.',
+        },
+      },
+    },
+  },
+  {
+    name: 'analisar_periodo_ou_resumo',
+    description:
+      'Gera métricas completas, recordes, autonomia e evolução mensal de um veículo por período (all, 30d, 90d, 6m, 12m, ytd) ou por intervalo de datas específico (YYYY-MM-DD).',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        veiculo_apelido: {
+          type: Type.STRING,
+          description: 'Apelido ou modelo do veículo. Omita para usar o veículo ativo.',
+        },
+        periodo: {
+          type: Type.STRING,
+          description: 'Um dos valores: all, 30d, 90d, 6m, 12m, ytd.',
+        },
+        data_inicio: {
+          type: Type.STRING,
+          description: 'Data inicial opcional no formato YYYY-MM-DD.',
+        },
+        data_fim: {
+          type: Type.STRING,
+          description: 'Data final opcional no formato YYYY-MM-DD.',
+        },
+        tipo_combustivel: {
+          type: Type.STRING,
+          description: 'Filtro opcional de combustível (ex.: gasolina_comum, gasolina_aditivada, gasolina_premium, etanol).',
+        },
+      },
+    },
+  },
+  {
+    name: 'comparar_postos_e_combustiveis',
+    description:
+      'Compara postos abastecidos (preço médio/L, consumo médio e gasto) e tipos de combustível (Gasolina Comum, Aditivada, Premium, Etanol) de um veículo.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        veiculo_apelido: {
+          type: Type.STRING,
+          description: 'Apelido ou modelo do veículo. Omita para usar o veículo ativo.',
+        },
+        periodo: {
+          type: Type.STRING,
+          description: 'Período opcional: all, 30d, 90d, 6m, 12m, ytd.',
+        },
+      },
+    },
+  },
+  {
+    name: 'comparar_veiculos',
+    description:
+      'Compara consumo médio, custo por km, autonomia, distância e gasto total entre todos os veículos cadastrados na Garagem.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {},
+    },
+  },
+]
+
+export function executeAssistantTool(
+  name: string,
+  args: Record<string, unknown>,
+  ctx: AssistantDataContext,
+): Record<string, unknown> {
+  if (name === 'listar_veiculos_garagem') {
+    return toolListarVeiculosGaragem(ctx)
+  }
+  if (name === 'analisar_ultimos_abastecimentos') {
+    return toolAnalisarUltimosAbastecimentos(ctx, {
+      veiculo_apelido: typeof args.veiculo_apelido === 'string' ? args.veiculo_apelido : null,
+      quantidade: typeof args.quantidade === 'number' ? args.quantidade : null,
+    })
+  }
+  if (name === 'analisar_periodo_ou_resumo') {
+    return toolAnalisarPeriodoOuResumo(ctx, {
+      veiculo_apelido: typeof args.veiculo_apelido === 'string' ? args.veiculo_apelido : null,
+      periodo: typeof args.periodo === 'string' ? args.periodo : null,
+      data_inicio: typeof args.data_inicio === 'string' ? args.data_inicio : null,
+      data_fim: typeof args.data_fim === 'string' ? args.data_fim : null,
+      tipo_combustivel: typeof args.tipo_combustivel === 'string' ? args.tipo_combustivel : null,
+    })
+  }
+  if (name === 'comparar_postos_e_combustiveis') {
+    return toolCompararPostosECombustiveis(ctx, {
+      veiculo_apelido: typeof args.veiculo_apelido === 'string' ? args.veiculo_apelido : null,
+      periodo: typeof args.periodo === 'string' ? args.periodo : null,
+    })
+  }
+  if (name === 'comparar_veiculos') {
+    return toolCompararVeiculos(ctx)
+  }
+  return { erro: `Ferramenta desconhecida: ${name}` }
+}
+

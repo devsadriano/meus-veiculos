@@ -170,6 +170,11 @@ export function useUserProfile() {
     useState<boolean>('active-vehicle:initialized').value = false
     useState<unknown[]>('fuel-stats:remote').value = []
     useState<string | null>('fuel-stats:loaded-vehicle-id').value = null
+    useState<unknown[]>('assistant-chat:conversations').value = []
+    useState<string | null>('assistant-chat:active-id').value = null
+    useState<unknown[]>('assistant-chat:messages').value = []
+    useState<string | null>('assistant-chat:error').value = null
+    useState<boolean>('assistant-chat:schema-missing').value = false
 
     if (import.meta.client) {
       try {

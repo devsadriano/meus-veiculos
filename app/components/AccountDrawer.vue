@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { BarChart3, ChevronRight, Fuel, LogOut, User, UserCog, Warehouse, X } from 'lucide-vue-next'
+import { BarChart3, ChevronRight, Fuel, LogOut, Sparkles, User, UserCog, Warehouse, X } from 'lucide-vue-next'
 
 const isOpen = defineModel<boolean>({ required: true })
 
@@ -25,6 +25,12 @@ async function handleSignOut() {
 }
 
 const navItems = [
+  {
+    label: 'Assistente IA',
+    subtitle: 'Pergunte e gere relatórios dos seus dados',
+    to: '/assistente',
+    icon: Sparkles,
+  },
   {
     label: 'Relatórios & Gráficos',
     subtitle: 'Consumo, custos, autonomia e postos',
