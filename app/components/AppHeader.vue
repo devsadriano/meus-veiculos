@@ -5,7 +5,7 @@ const emit = defineEmits<{
   openMenu: []
 }>()
 
-const { vehicles, activeVehicle, loading, selectVehicle } = useActiveVehicle()
+const { vehicles, activeVehicle, loading, initialized, selectVehicle } = useActiveVehicle()
 const { isOnline, pendingSyncCount } = useNetworkStatus()
 
 const isDropdownOpen = ref(false)
@@ -14,7 +14,7 @@ const vehicleLabel = computed(() => {
   if (activeVehicle.value) {
     return activeVehicle.value.apelido
   }
-  if (loading.value) {
+  if (!initialized.value || loading.value) {
     return 'Carregando...'
   }
   return 'Sem veículo'

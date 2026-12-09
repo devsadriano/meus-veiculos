@@ -5,6 +5,36 @@ export type VehicleInsert = TablesInsert<'veiculos'>
 export type VehicleUpdate = TablesUpdate<'veiculos'>
 
 const STORAGE_KEY = 'meus_veiculos:active_vehicle_id'
+const VEHICLES_CACHE_PREFIX = 'meus_veiculos:cache:vehicles:'
+
+let inFlightVehiclesFetch: { uid: string; promise: Promise<Vehicle[]> } | null = null
+
+function readVehiclesCache(uid: string): Vehicle[] | null {
+  if (!import.meta.client || !uid) {
+    return null
+  }
+  try {
+    const raw = localStorage.getItem(`${VEHICLES_CACHE_PREFIX}${uid}`)
+    if (!raw) {
+      return null
+    }
+    const parsed: unknown = JSON.parse(raw)
+    return Array.isArray(parsed) ? (parsed as Vehicle[]) : null
+  } catch {
+    return null
+  }
+}
+
+function writeVehiclesCache(uid: string, list: Vehicle[]) {
+  if (!import.meta.client || !uid) {
+    return
+  }
+  try {
+    localStorage.setItem(`${VEHICLES_CACHE_PREFIX}${uid}`, JSON.stringify(list))
+  } catch {
+    // Ignora falha de quota/armazenamento privado no localStorage
+  }
+}
 
 export function useActiveVehicle() {
   const supabase = useSupabaseClient<Database>()
@@ -88,6 +118,25 @@ export function useActiveVehicle() {
     }
   }
 
+  function getPreferredVehicleId(): string | null {
+    return activeVehicle.value?.id ?? readPersistedActiveId()
+  }
+
+  function hydrateVehiclesFromCache(uidOverride?: string | null): Vehicle | null {
+    const uid = uidOverride ?? userId.value
+    if (!uid) {
+      return null
+    }
+    const cached = readVehiclesCache(uid)
+    if (!cached) {
+      return null
+    }
+    vehicles.value = cached
+    resolveActiveVehicle(cached)
+    initialized.value = true
+    return activeVehicle.value
+  }
+
   async function fetchVehicles(force = false): Promise<Vehicle[]> {
     const uid = userId.value
     if (!uid) {
@@ -102,33 +151,56 @@ export function useActiveVehicle() {
       return vehicles.value
     }
 
+    if (inFlightVehiclesFetch && inFlightVehiclesFetch.uid === uid) {
+      return inFlightVehiclesFetch.promise
+    }
+
+    if (!initialized.value) {
+      hydrateVehiclesFromCache(uid)
+    }
+
     loading.value = true
     error.value = null
 
-    try {
-      const { data, error: queryError } = await supabase
-        .from('veiculos')
-        .select('*')
-        .eq('user_id', uid)
-        .order('is_default', { ascending: false })
-        .order('created_at', { ascending: true })
+    const requestPromise = (async () => {
+      try {
+        const { data, error: queryError } = await supabase
+          .from('veiculos')
+          .select('*')
+          .eq('user_id', uid)
+          .order('is_default', { ascending: false })
+          .order('created_at', { ascending: true })
 
-      if (queryError) {
-        throw queryError
+        if (queryError) {
+          throw queryError
+        }
+
+        const list = data ?? []
+        vehicles.value = list
+        resolveActiveVehicle(list)
+        writeVehiclesCache(uid, list)
+        return list
+      } catch (err) {
+        const hasOfflineCache = vehicles.value.length > 0 || initialized.value
+        const isOffline = import.meta.client && !navigator.onLine
+        if (hasOfflineCache && isOffline) {
+          error.value = null
+        } else {
+          const message = err instanceof Error ? err.message : 'Erro ao carregar veículos.'
+          error.value = message
+        }
+        return vehicles.value
+      } finally {
+        loading.value = false
+        initialized.value = true
+        if (inFlightVehiclesFetch?.uid === uid) {
+          inFlightVehiclesFetch = null
+        }
       }
+    })()
 
-      const list = data ?? []
-      vehicles.value = list
-      resolveActiveVehicle(list)
-      initialized.value = true
-      return list
-    } catch (err) {
-      const message = err instanceof Error ? err.message : 'Erro ao carregar veículos.'
-      error.value = message
-      return vehicles.value
-    } finally {
-      loading.value = false
-    }
+    inFlightVehiclesFetch = { uid, promise: requestPromise }
+    return requestPromise
   }
 
   async function createVehicle(payload: Omit<VehicleInsert, 'user_id'>): Promise<Vehicle> {
@@ -291,6 +363,8 @@ export function useActiveVehicle() {
     initialized: readonly(initialized),
     error: readonly(error),
     fetchVehicles,
+    hydrateVehiclesFromCache,
+    getPreferredVehicleId,
     selectVehicle,
     createVehicle,
     updateVehicle,

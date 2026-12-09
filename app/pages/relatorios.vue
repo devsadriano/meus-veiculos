@@ -6,8 +6,14 @@ import {
   type AnalyticsPeriod,
 } from '~/utils/fuelAnalytics'
 
-const { activeVehicle, loading: vehiclesLoading, initialized: vehiclesInitialized } = useActiveVehicle()
-const { calculatedItems, loading: loadingEntries, error: entriesError, fetchEntries } = useFuelStats()
+const { activeVehicle, initialized: vehiclesInitialized } = useActiveVehicle()
+const {
+  calculatedItems,
+  hasLoadedActiveVehicle,
+  error: entriesError,
+  hydrateEntriesFromCache,
+  fetchEntries,
+} = useFuelStats()
 
 const selectedPeriod = ref<AnalyticsPeriod>('all')
 const selectedFuelType = ref<string | null>(null)
@@ -17,6 +23,7 @@ watch(
   (vehicleId) => {
     selectedFuelType.value = null
     if (vehicleId) {
+      hydrateEntriesFromCache(vehicleId)
       void fetchEntries(vehicleId)
     }
   },
@@ -89,7 +96,10 @@ const priceBadgeText = computed(() => {
     </div>
 
     <!-- Skeleton inicial -->
-    <div v-if="(vehiclesLoading && !vehiclesInitialized) || loadingEntries" class="space-y-3">
+    <div
+      v-if="!vehiclesInitialized || (Boolean(activeVehicle) && !hasLoadedActiveVehicle && !entriesError)"
+      class="space-y-3"
+    >
       <div class="h-40 rounded-2xl bg-slate-900 border border-slate-800 animate-pulse" />
       <div class="h-32 rounded-2xl bg-slate-900 border border-slate-800 animate-pulse" />
       <div class="h-56 rounded-2xl bg-slate-900 border border-slate-800 animate-pulse" />

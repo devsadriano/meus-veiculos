@@ -170,6 +170,27 @@ export function useUserProfile() {
     useState<boolean>('active-vehicle:initialized').value = false
     useState<unknown[]>('fuel-stats:remote').value = []
     useState<string | null>('fuel-stats:loaded-vehicle-id').value = null
+
+    if (import.meta.client) {
+      try {
+        const keysToRemove: string[] = []
+        for (let i = 0; i < localStorage.length; i++) {
+          const key = localStorage.key(i)
+          if (
+            key &&
+            (key.startsWith('meus_veiculos:cache:vehicles:') ||
+              key.startsWith('meus_veiculos:cache:entries:'))
+          ) {
+            keysToRemove.push(key)
+          }
+        }
+        for (const key of keysToRemove) {
+          localStorage.removeItem(key)
+        }
+      } catch {
+        // Ignora erro de acesso ao localStorage
+      }
+    }
   }
 
   async function signOutAccount(redirectPath = '/login'): Promise<void> {

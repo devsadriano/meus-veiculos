@@ -20,6 +20,7 @@ const {
   vehicles,
   activeVehicle,
   loading,
+  initialized,
   error: vehicleError,
   selectVehicle,
   createVehicle,
@@ -53,9 +54,9 @@ const isDefault = ref(false)
 const isEditing = computed(() => editingVehicleId.value !== null)
 
 watch(
-  () => vehicles.value.length,
-  (len) => {
-    if (len === 0 && !isEditing.value) {
+  [() => initialized.value, () => vehicles.value.length],
+  ([isInit, len]) => {
+    if (isInit && len === 0 && !isEditing.value) {
       showForm.value = true
       isDefault.value = true
     }
@@ -493,7 +494,7 @@ async function handleDeleteVehicle(vehicle: Vehicle) {
         Meus Veículos ({{ vehicles.length }})
       </h2>
 
-      <div v-if="loading && vehicles.length === 0" class="space-y-2">
+      <div v-if="!initialized || (loading && vehicles.length === 0)" class="space-y-2">
         <div class="h-24 rounded-2xl bg-slate-900 border border-slate-800 animate-pulse" />
       </div>
 

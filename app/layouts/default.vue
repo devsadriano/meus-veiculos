@@ -2,24 +2,54 @@
 import { Ban, LogOut } from 'lucide-vue-next'
 
 const user = useSupabaseUser()
-const { activeVehicle, fetchVehicles } = useActiveVehicle()
+const {
+  activeVehicle,
+  fetchVehicles,
+  hydrateVehiclesFromCache,
+  getPreferredVehicleId,
+} = useActiveVehicle()
 const { isOnline, pendingSyncCount } = useNetworkStatus()
 const { refreshQueue, syncPendingEntries } = useFuelQueue()
-const { fetchEntries } = useFuelStats()
+const { hydrateEntriesFromCache, fetchEntries } = useFuelStats()
 const { profile, isDeactivated, fetchProfile, signOutAccount } = useUserProfile()
 
 const isMenuOpen = ref(false)
+const lastBootUid = ref<string | null>(null)
 
 async function initUserSessionData(uid: string | null) {
   if (!uid) {
+    lastBootUid.value = null
     return
   }
-  await fetchProfile()
+  if (lastBootUid.value === uid) {
+    return
+  }
+  lastBootUid.value = uid
+
+  // Hidrata imediatamente (0ms) a partir do cache local para evitar flash/skeleton
+  hydrateVehiclesFromCache(uid)
+  const prefVehicleId = getPreferredVehicleId()
+  if (prefVehicleId) {
+    hydrateEntriesFromCache(prefVehicleId, uid)
+  }
+
+  // Dispara todas as buscas iniciais em paralelo em 1 única rodada de rede
+  await Promise.all([
+    fetchProfile(),
+    fetchVehicles(true),
+    refreshQueue(),
+    prefVehicleId ? fetchEntries(prefVehicleId) : Promise.resolve([]),
+  ])
+
   if (isDeactivated.value) {
     return
   }
-  await fetchVehicles()
-  await refreshQueue()
+
+  // Se o veículo ativo resolvido pelo banco diferir do preferido inicial, carrega seus dados
+  if (activeVehicle.value && activeVehicle.value.id !== prefVehicleId) {
+    await fetchEntries(activeVehicle.value.id)
+  }
+
   if (isOnline.value && pendingSyncCount.value > 0) {
     await syncPendingEntries()
     if (activeVehicle.value) {

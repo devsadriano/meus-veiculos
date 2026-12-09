@@ -6,6 +6,37 @@ import {
   type VehicleFuelSummary,
 } from '~/utils/fuelCalculations'
 
+const ENTRIES_CACHE_PREFIX = 'meus_veiculos:cache:entries:'
+
+const inFlightEntriesFetch = new Map<string, Promise<FuelEntryRecord[]>>()
+
+function readEntriesCache(uid: string, vehicleId: string): FuelEntryRecord[] | null {
+  if (!import.meta.client || !uid || !vehicleId) {
+    return null
+  }
+  try {
+    const raw = localStorage.getItem(`${ENTRIES_CACHE_PREFIX}${uid}:${vehicleId}`)
+    if (!raw) {
+      return null
+    }
+    const parsed: unknown = JSON.parse(raw)
+    return Array.isArray(parsed) ? (parsed as FuelEntryRecord[]) : null
+  } catch {
+    return null
+  }
+}
+
+function writeEntriesCache(uid: string, vehicleId: string, list: FuelEntryRecord[]) {
+  if (!import.meta.client || !uid || !vehicleId) {
+    return
+  }
+  try {
+    localStorage.setItem(`${ENTRIES_CACHE_PREFIX}${uid}:${vehicleId}`, JSON.stringify(list))
+  } catch {
+    // Ignora falha de quota/armazenamento privado no localStorage
+  }
+}
+
 const EMPTY_SUMMARY: VehicleFuelSummary = {
   totalRegistros: 0,
   ultimoOdoKm: null,
@@ -33,6 +64,26 @@ export function useFuelStats() {
 
   const userId = computed(() => user.value?.sub ?? null)
 
+  const hasLoadedActiveVehicle = computed(() => {
+    return Boolean(activeVehicle.value && loadedVehicleId.value === activeVehicle.value.id)
+  })
+
+  function hydrateEntriesFromCache(
+    vehicleId = activeVehicle.value?.id,
+    uidOverride = userId.value,
+  ): boolean {
+    if (!uidOverride || !vehicleId) {
+      return false
+    }
+    const cached = readEntriesCache(uidOverride, vehicleId)
+    if (!cached) {
+      return false
+    }
+    remoteEntries.value = cached
+    loadedVehicleId.value = vehicleId
+    return true
+  }
+
   async function fetchEntries(vehicleId = activeVehicle.value?.id): Promise<FuelEntryRecord[]> {
     const uid = userId.value
     if (!uid || !vehicleId) {
@@ -41,33 +92,61 @@ export function useFuelStats() {
       return []
     }
 
+    const requestKey = `${uid}:${vehicleId}`
+    const existing = inFlightEntriesFetch.get(requestKey)
+    if (existing) {
+      return existing
+    }
+
+    if (loadedVehicleId.value !== vehicleId) {
+      hydrateEntriesFromCache(vehicleId, uid)
+    }
+
     loading.value = true
     error.value = null
 
-    try {
-      const { data, error: queryError } = await supabase
-        .from('abastecimentos')
-        .select(
-          'id, veiculo_id, data_hora, odo_km, litros, preco_litro, valor_pago, tanque_cheio, tipo_combustivel, falta_painel, posto_nome, observacoes, foto_bomba_url, foto_painel_url, sync_status, created_at',
-        )
-        .eq('user_id', uid)
-        .eq('veiculo_id', vehicleId)
-        .order('data_hora', { ascending: true })
-        .order('odo_km', { ascending: true, nullsFirst: false })
+    const requestPromise = (async () => {
+      try {
+        const { data, error: queryError } = await supabase
+          .from('abastecimentos')
+          .select(
+            'id, veiculo_id, data_hora, odo_km, litros, preco_litro, valor_pago, tanque_cheio, tipo_combustivel, falta_painel, posto_nome, observacoes, foto_bomba_url, foto_painel_url, sync_status, created_at',
+          )
+          .eq('user_id', uid)
+          .eq('veiculo_id', vehicleId)
+          .order('data_hora', { ascending: true })
+          .order('odo_km', { ascending: true, nullsFirst: false })
 
-      if (queryError) {
-        throw queryError
+        if (queryError) {
+          throw queryError
+        }
+
+        const rows = data ?? []
+        writeEntriesCache(uid, vehicleId, rows)
+
+        const currentActiveId = activeVehicle.value?.id
+        if (!currentActiveId || currentActiveId === vehicleId) {
+          remoteEntries.value = rows
+          loadedVehicleId.value = vehicleId
+        }
+        return rows
+      } catch (err) {
+        const hasLoadedCache = loadedVehicleId.value === vehicleId
+        const isOffline = import.meta.client && !navigator.onLine
+        if (hasLoadedCache && isOffline) {
+          error.value = null
+        } else {
+          error.value = err instanceof Error ? err.message : 'Erro ao buscar abastecimentos.'
+        }
+        return remoteEntries.value
+      } finally {
+        loading.value = false
+        inFlightEntriesFetch.delete(requestKey)
       }
+    })()
 
-      remoteEntries.value = data ?? []
-      loadedVehicleId.value = vehicleId
-      return remoteEntries.value
-    } catch (err) {
-      error.value = err instanceof Error ? err.message : 'Erro ao buscar abastecimentos.'
-      return remoteEntries.value
-    } finally {
-      loading.value = false
-    }
+    inFlightEntriesFetch.set(requestKey, requestPromise)
+    return requestPromise
   }
 
   const combinedEntries = computed<FuelEntryRecord[]>(() => {
@@ -233,12 +312,14 @@ export function useFuelStats() {
   return {
     remoteEntries: readonly(remoteEntries),
     loadedVehicleId: readonly(loadedVehicleId),
+    hasLoadedActiveVehicle,
     loading: readonly(loading),
     error: readonly(error),
     combinedEntries,
     calculatedItems,
     historyDescending,
     summary,
+    hydrateEntriesFromCache,
     fetchEntries,
     updateMissingOdo,
     deleteFuelEntry,

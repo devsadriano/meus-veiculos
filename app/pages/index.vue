@@ -18,17 +18,26 @@ import {
 } from 'lucide-vue-next'
 import { getFuelTypeLabel, type FuelEntryRecord } from '~/utils/fuelCalculations'
 
-const { activeVehicle, loading: vehiclesLoading, initialized: vehiclesInitialized } = useActiveVehicle()
+const { activeVehicle, initialized: vehiclesInitialized } = useActiveVehicle()
 const { isOnline, pendingSyncCount } = useNetworkStatus()
 const { syncing, lastSyncError, syncPendingEntries } = useFuelQueue()
 const {
   calculatedItems,
   historyDescending,
   summary,
+  hasLoadedActiveVehicle,
   loading: loadingEntries,
   error: entriesError,
+  hydrateEntriesFromCache,
   fetchEntries,
 } = useFuelStats()
+
+const isInitialPageLoading = computed(() => {
+  return (
+    !vehiclesInitialized.value ||
+    (Boolean(activeVehicle.value) && !hasLoadedActiveVehicle.value && !entriesError.value)
+  )
+})
 
 const sparklinePath = computed(() => {
   const valid = calculatedItems.value
@@ -65,6 +74,9 @@ const feedbackBanner = ref<{ kind: 'success' | 'offline'; text: string } | null>
 watch(
   () => activeVehicle.value?.id,
   (vehicleId) => {
+    if (vehicleId) {
+      hydrateEntriesFromCache(vehicleId)
+    }
     void fetchEntries(vehicleId)
   },
   { immediate: true },
@@ -161,10 +173,17 @@ async function handleSyncNow() {
 
 <template>
   <div class="space-y-4">
-    <!-- Skeleton inicial -->
-    <div v-if="vehiclesLoading && !vehiclesInitialized" class="space-y-3">
+    <!-- Skeleton inicial unificado (evita mostrar KPIs zerados antes da lista carregar) -->
+    <div v-if="isInitialPageLoading" class="space-y-3">
       <div class="h-36 rounded-2xl bg-slate-900 border border-slate-800 animate-pulse" />
-      <div class="h-14 rounded-xl bg-slate-900 border border-slate-800 animate-pulse" />
+      <div class="grid grid-cols-2 gap-2.5">
+        <div class="h-22 rounded-2xl bg-slate-900 border border-slate-800 animate-pulse" />
+        <div class="h-22 rounded-2xl bg-slate-900 border border-slate-800 animate-pulse" />
+        <div class="h-22 rounded-2xl bg-slate-900 border border-slate-800 animate-pulse" />
+        <div class="h-22 rounded-2xl bg-slate-900 border border-slate-800 animate-pulse" />
+      </div>
+      <div class="h-14 rounded-2xl bg-slate-900 border border-slate-800 animate-pulse" />
+      <div class="h-24 rounded-2xl bg-slate-900 border border-slate-800 animate-pulse" />
       <div class="h-24 rounded-2xl bg-slate-900 border border-slate-800 animate-pulse" />
     </div>
 
@@ -421,7 +440,7 @@ async function handleSyncNow() {
           </span>
         </div>
 
-        <div v-if="loadingEntries" class="space-y-2">
+        <div v-if="loadingEntries && !hasLoadedActiveVehicle" class="space-y-2">
           <div class="h-20 rounded-xl bg-slate-900 border border-slate-800 animate-pulse" />
           <div class="h-20 rounded-xl bg-slate-900 border border-slate-800 animate-pulse" />
         </div>
