@@ -4,6 +4,14 @@ const nodeEnv = (globalThis as { process?: { env?: Record<string, string | undef
 
 export default defineNuxtConfig({
   compatibilityDate: '2025-07-15',
+  ssr: false,
+  spaLoadingTemplate: false,
+  nitro: {
+    prerender: {
+      routes: ['/'],
+      crawlLinks: false,
+    },
+  },
   devtools: { enabled: true },
   typescript: {
     strict: true,
@@ -22,6 +30,9 @@ export default defineNuxtConfig({
       htmlAttrs: {
         lang: 'pt-BR',
         class: 'dark',
+      },
+      bodyAttrs: {
+        class: 'bg-slate-950 text-slate-50',
       },
       title: 'Meus Veículos — Diário de Bordo',
       meta: [
@@ -54,7 +65,10 @@ export default defineNuxtConfig({
   },
   supabase: {
     types: '~/types/database.types.ts',
-    redirect: true,
+    redirect: false,
+    cookieOptions: {
+      maxAge: 60 * 60 * 24 * 30,
+    },
     redirectOptions: {
       login: '/login',
       callback: '/confirm',
@@ -96,37 +110,9 @@ export default defineNuxtConfig({
     },
     generateSW: {
       globPatterns: ['**/*.{js,css,html,png,svg,ico,woff2}'],
-      navigateFallback: null,
+      navigateFallback: '/',
+      navigateFallbackDenylist: [/^\/api\//, /^\/confirm/],
       cleanupOutdatedCaches: true,
-      runtimeCaching: [
-        {
-          urlPattern: ({ request, url }) =>
-            request.mode === 'navigate' &&
-            !url.pathname.startsWith('/api/') &&
-            !url.pathname.startsWith('/confirm') &&
-            !url.pathname.startsWith('/login'),
-          handler: 'NetworkFirst',
-          options: {
-            cacheName: 'pages-cache',
-            networkTimeoutSeconds: 4,
-            cacheableResponse: {
-              statuses: [200],
-            },
-            expiration: {
-              maxEntries: 20,
-              maxAgeSeconds: 60 * 60 * 24 * 30,
-            },
-            plugins: [
-              {
-                handlerDidError: async () => {
-                  const cachedShell = await caches.match('/')
-                  return cachedShell || Response.error()
-                },
-              },
-            ],
-          },
-        },
-      ],
     },
     client: {
       installPrompt: true,
