@@ -99,6 +99,13 @@ export type Database = {
             referencedRelation: "veiculos"
             referencedColumns: ["id"]
           },
+          {
+            foreignKeyName: "abastecimentos_viagem_id_fkey"
+            columns: ["viagem_id"]
+            isOneToOne: false
+            referencedRelation: "viagens"
+            referencedColumns: ["id"]
+          },
         ]
       }
       chat_conversas: {
@@ -172,6 +179,131 @@ export type Database = {
             columns: ["conversa_id"]
             isOneToOne: false
             referencedRelation: "chat_conversas"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      checklists: {
+        Row: {
+          categoria: string
+          concluido: boolean
+          created_at: string
+          id: string
+          ordem: number
+          titulo: string
+          updated_at: string
+          user_id: string
+          veiculo_id: string
+          viagem_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          categoria?: string
+          concluido?: boolean
+          created_at?: string
+          id?: string
+          ordem?: number
+          titulo: string
+          updated_at?: string
+          user_id: string
+          veiculo_id: string
+          viagem_id: string
+        }
+        Update: {
+          categoria?: string
+          concluido?: boolean
+          created_at?: string
+          id?: string
+          ordem?: number
+          titulo?: string
+          updated_at?: string
+          user_id?: string
+          veiculo_id?: string
+          viagem_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "checklists_veiculo_id_fkey"
+            columns: ["veiculo_id"]
+            isOneToOne: false
+            referencedRelation: "veiculos"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "checklists_viagem_id_fkey"
+            columns: ["viagem_id"]
+            isOneToOne: false
+            referencedRelation: "viagens"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      paradas_viagem: {
+        Row: {
+          checkin_em: string | null
+          checkin_odo_km: number | null
+          created_at: string
+          id: string
+          km_previsto: number | null
+          latitude: number | null
+          longitude: number | null
+          observacoes: string | null
+          ordem: number
+          tipo: string
+          titulo: string
+          updated_at: string
+          user_id: string
+          veiculo_id: string
+          viagem_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          checkin_em?: string | null
+          checkin_odo_km?: number | null
+          created_at?: string
+          id?: string
+          km_previsto?: number | null
+          latitude?: number | null
+          longitude?: number | null
+          observacoes?: string | null
+          ordem?: number
+          tipo?: string
+          titulo: string
+          updated_at?: string
+          user_id: string
+          veiculo_id: string
+          viagem_id: string
+        }
+        Update: {
+          checkin_em?: string | null
+          checkin_odo_km?: number | null
+          created_at?: string
+          id?: string
+          km_previsto?: number | null
+          latitude?: number | null
+          longitude?: number | null
+          observacoes?: string | null
+          ordem?: number
+          tipo?: string
+          titulo?: string
+          updated_at?: string
+          user_id?: string
+          veiculo_id?: string
+          viagem_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "paradas_viagem_veiculo_id_fkey"
+            columns: ["veiculo_id"]
+            isOneToOne: false
+            referencedRelation: "veiculos"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "paradas_viagem_viagem_id_fkey"
+            columns: ["viagem_id"]
+            isOneToOne: false
+            referencedRelation: "viagens"
             referencedColumns: ["id"]
           },
         ]
@@ -298,6 +430,69 @@ export type Database = {
           user_id?: string
         }
         Relationships: []
+      }
+      viagens: {
+        Row: {
+          created_at: string
+          data_fim: string | null
+          data_inicio: string | null
+          destino: string | null
+          id: string
+          km_estimado: number | null
+          observacoes: string | null
+          odo_fim: number | null
+          odo_inicio: number | null
+          origem: string | null
+          status: string
+          titulo: string
+          updated_at: string
+          user_id: string
+          veiculo_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          data_fim?: string | null
+          data_inicio?: string | null
+          destino?: string | null
+          id?: string
+          km_estimado?: number | null
+          observacoes?: string | null
+          odo_fim?: number | null
+          odo_inicio?: number | null
+          origem?: string | null
+          status?: string
+          titulo: string
+          updated_at?: string
+          user_id: string
+          veiculo_id: string
+        }
+        Update: {
+          created_at?: string
+          data_fim?: string | null
+          data_inicio?: string | null
+          destino?: string | null
+          id?: string
+          km_estimado?: number | null
+          observacoes?: string | null
+          odo_fim?: number | null
+          odo_inicio?: number | null
+          origem?: string | null
+          status?: string
+          titulo?: string
+          updated_at?: string
+          user_id?: string
+          veiculo_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "viagens_veiculo_id_fkey"
+            columns: ["veiculo_id"]
+            isOneToOne: false
+            referencedRelation: "veiculos"
+            referencedColumns: ["id"]
+          },
+        ]
       }
     }
     Views: {

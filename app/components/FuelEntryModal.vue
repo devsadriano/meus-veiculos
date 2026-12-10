@@ -65,6 +65,7 @@ const MAX_PHOTOS = 2
 
 const props = defineProps<{
   editingEntry?: FuelEntryRecord | null
+  defaultTripId?: string | null
 }>()
 
 const isOpen = defineModel<boolean>({ required: true })
@@ -79,6 +80,7 @@ const { isOnline } = useNetworkStatus()
 const { processImageFile, revokePhotoPreview } = useImageExif()
 const { saveFuelEntry, updateFuelEntry } = useFuelQueue()
 const { combinedEntries, deleteFuelEntry } = useFuelStats()
+const { trips, activeTrip, fetchTrips } = useTrips()
 
 const cameraInputRef = ref<HTMLInputElement | null>(null)
 const galleryInputRef = ref<HTMLInputElement | null>(null)
@@ -128,6 +130,7 @@ const dateInputRef = ref<HTMLInputElement | null>(null)
 const dateEditedManually = ref(false)
 const postoNome = ref('')
 const observacoes = ref('')
+const selectedViagemId = ref('')
 const pressaoDianteiroStr = ref('')
 const pressaoTraseiroStr = ref('')
 const bateriaVoltsStr = ref('')
@@ -231,6 +234,7 @@ function initializeForm() {
     dateEditedManually.value = true
     postoNome.value = editing.posto_nome ?? ''
     observacoes.value = editing.observacoes ?? ''
+    selectedViagemId.value = editing.viagem_id ?? ''
     pressaoDianteiroStr.value =
       editing.pressao_dianteiro_psi !== null && editing.pressao_dianteiro_psi !== undefined
         ? formatNumberPtBr(Number(editing.pressao_dianteiro_psi), 1).replace(',0', '')
@@ -267,6 +271,10 @@ function initializeForm() {
     dateEditedManually.value = false
     postoNome.value = ''
     observacoes.value = ''
+    const preferredTrip =
+      props.defaultTripId ||
+      (activeTrip.value?.veiculo_id === initialVehicleId ? activeTrip.value.id : '')
+    selectedViagemId.value = preferredTrip
     pressaoDianteiroStr.value = ''
     pressaoTraseiroStr.value = ''
     bateriaVoltsStr.value = ''
@@ -292,6 +300,9 @@ function initializeForm() {
 watch(isOpen, (open) => {
   if (open) {
     initializeForm()
+    if (selectedVehicleId.value) {
+      void fetchTrips(selectedVehicleId.value)
+    }
   } else {
     clearPhotos()
   }
@@ -302,6 +313,16 @@ watch(selectedVehicleId, (vid) => {
   if (!vid) {
     return
   }
+  const belongsToTarget = trips.value.some(
+    (t) => t.id === selectedViagemId.value && t.veiculo_id === vid,
+  )
+  if (!belongsToTarget && !isEditing.value) {
+    const activeForVid = trips.value.find(
+      (t) => t.veiculo_id === vid && t.status === 'em_andamento',
+    )
+    selectedViagemId.value = activeForVid?.id ?? ''
+  }
+  void fetchTrips(vid)
   const targetVehicle = vehicles.value.find((v) => v.id === vid) ?? null
   if (ocrIncompatibleFuel.value && isFuelAcceptedByVehicle(ocrIncompatibleFuel.value, targetVehicle)) {
     tipoCombustivel.value = ocrIncompatibleFuel.value
@@ -322,6 +343,13 @@ watch(faltaPainel, (missing) => {
     showTripHelper.value = false
     tripKmStr.value = ''
   }
+})
+
+const vehicleTrips = computed(() => {
+  if (!selectedVehicleId.value) {
+    return []
+  }
+  return trips.value.filter((t) => t.veiculo_id === selectedVehicleId.value)
 })
 
 const selectedVehicle = computed(() => {
@@ -778,6 +806,7 @@ async function handleSave() {
 
     const commonFields = {
       veiculo_id: vehicle.id,
+      viagem_id: selectedViagemId.value || null,
       data_hora: targetDateIso.value,
       odo_km: faltaPainel.value ? null : parsedOdoKm.value,
       litros: isEditingMarcoInicial.value && !litrosStr.value.trim() ? null : parsedLitros.value,
@@ -1685,6 +1714,22 @@ async function handleDelete() {
                 />
               </div>
             </div>
+          </div>
+
+          <div v-if="!isEditingMarcoInicial && (vehicleTrips.length > 0 || selectedViagemId)" class="space-y-1">
+            <label for="fuel-viagem" class="block text-xs font-semibold text-slate-300">
+              Viagem vinculada (opcional)
+            </label>
+            <select
+              id="fuel-viagem"
+              v-model="selectedViagemId"
+              class="w-full min-h-12 px-3.5 rounded-xl bg-slate-900 border border-slate-700 text-sm text-slate-50 focus:outline-none focus:border-cyan-400"
+            >
+              <option value="">Nenhuma viagem (uso urbano/rotina)</option>
+              <option v-for="t in vehicleTrips" :key="t.id" :value="t.id">
+                {{ t.titulo }}{{ t.status === 'em_andamento' ? ' (Em andamento)' : t.status === 'planejada' ? ' (Planejada)' : '' }}
+              </option>
+            </select>
           </div>
 
           <div class="space-y-1">

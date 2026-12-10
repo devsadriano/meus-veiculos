@@ -18,6 +18,7 @@ const {
 const { isOnline, pendingSyncCount } = useNetworkStatus()
 const { refreshQueue, syncPendingEntries } = useFuelQueue()
 const { hydrateEntriesFromCache, fetchEntries } = useFuelStats()
+const { fetchTrips } = useTrips()
 const { profile, isDeactivated, fetchProfile, signOutAccount } = useUserProfile()
 
 const isMenuOpen = ref(false)
@@ -58,6 +59,7 @@ async function initUserSessionData(uid: string | null) {
     fetchVehicles(true),
     refreshQueue(),
     prefVehicleId ? fetchEntries(prefVehicleId) : Promise.resolve([]),
+    prefVehicleId ? fetchTrips(prefVehicleId, true) : Promise.resolve([]),
   ])
 
   if (isDeactivated.value) {
@@ -66,7 +68,10 @@ async function initUserSessionData(uid: string | null) {
 
   // Se o veículo ativo resolvido pelo banco diferir do preferido inicial, carrega seus dados
   if (activeVehicle.value && activeVehicle.value.id !== prefVehicleId) {
-    await fetchEntries(activeVehicle.value.id)
+    await Promise.all([
+      fetchEntries(activeVehicle.value.id),
+      fetchTrips(activeVehicle.value.id, true),
+    ])
   }
 
   if (isOnline.value && pendingSyncCount.value > 0) {
@@ -123,7 +128,10 @@ watch(isOnline, async (online) => {
     await syncPendingEntries()
   }
   if (activeVehicle.value) {
-    await fetchEntries(activeVehicle.value.id)
+    await Promise.all([
+      fetchEntries(activeVehicle.value.id),
+      fetchTrips(activeVehicle.value.id, true),
+    ])
   }
 })
 

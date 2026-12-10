@@ -5,7 +5,7 @@ const route = useRoute()
 
 const tabs = [
   { label: 'Abastecer', to: '/', icon: Fuel, soon: false },
-  { label: 'Viagem', to: '/viagem', icon: Map, soon: true },
+  { label: 'Viagem', to: '/viagem', icon: Map, soon: false },
   { label: 'Garagem', to: '/garagem', icon: Warehouse, soon: false },
 ] as const
 

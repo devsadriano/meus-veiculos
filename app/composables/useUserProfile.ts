@@ -230,6 +230,10 @@ export function useUserProfile() {
     useState<unknown[]>('assistant-chat:messages').value = []
     useState<string | null>('assistant-chat:error').value = null
     useState<boolean>('assistant-chat:schema-missing').value = false
+    useState<unknown[]>('trips:list').value = []
+    useState<string | null>('trips:loaded-vehicle-id').value = null
+    useState<Record<string, unknown[]>>('trips:stops-by-trip').value = {}
+    useState<Record<string, unknown[]>>('trips:checklists-by-trip').value = {}
 
     if (import.meta.client) {
       if ('caches' in window) {
@@ -244,7 +248,8 @@ export function useUserProfile() {
             (key === 'meus_veiculos:active_vehicle_id' ||
               key.startsWith('meus_veiculos:last_fuel_type:') ||
               key.startsWith('meus_veiculos:cache:vehicles:') ||
-              key.startsWith('meus_veiculos:cache:entries:'))
+              key.startsWith('meus_veiculos:cache:entries:') ||
+              key.startsWith('meus_veiculos:cache:trips:'))
           ) {
             keysToRemove.push(key)
           }

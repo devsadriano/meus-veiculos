@@ -22,7 +22,7 @@ export type FuelEntryRecord = Pick<
   Partial<
     Pick<
       Tables<'abastecimentos'>,
-      'pressao_dianteiro_psi' | 'pressao_traseiro_psi' | 'bateria_volts' | 'avg_painel'
+      'pressao_dianteiro_psi' | 'pressao_traseiro_psi' | 'bateria_volts' | 'avg_painel' | 'viagem_id'
     >
   >
 

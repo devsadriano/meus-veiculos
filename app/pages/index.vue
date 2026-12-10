@@ -8,6 +8,7 @@ import {
   Car,
   CheckCircle2,
   ChevronRight,
+  Compass,
   Droplets,
   Fuel,
   Gauge,
@@ -27,6 +28,14 @@ import {
 
 const { activeVehicle, initialized: vehiclesInitialized } = useActiveVehicle()
 const { isAdmin } = useUserProfile()
+const { trips, activeTrip, fetchTrips } = useTrips()
+
+function getTripTitleById(tripId: string | null | undefined): string | null {
+  if (!tripId) {
+    return null
+  }
+  return trips.value.find((t) => t.id === tripId)?.titulo ?? null
+}
 const { isOnline, pendingSyncCount } = useNetworkStatus()
 const { syncing, lastSyncError, syncPendingEntries } = useFuelQueue()
 const {
@@ -91,6 +100,7 @@ watch(
       hydrateEntriesFromCache(vehicleId)
     }
     void fetchEntries(vehicleId)
+    void fetchTrips(vehicleId)
   },
   { immediate: true },
 )
@@ -309,6 +319,28 @@ async function handleSyncNow() {
         </div>
       </section>
 
+      <!-- Banner de viagem ativa (Fase 2) -->
+      <NuxtLink
+        v-if="activeTrip"
+        :to="`/viagem?id=${activeTrip.id}`"
+        class="rounded-2xl bg-cyan-500/10 border border-cyan-400/50 hover:border-cyan-300 p-3.5 flex items-center justify-between gap-3 transition"
+      >
+        <div class="flex items-center gap-3 min-w-0">
+          <div class="w-10 h-10 rounded-xl bg-cyan-500/20 border border-cyan-400/40 flex items-center justify-center shrink-0">
+            <Compass class="w-5 h-5 text-cyan-300" />
+          </div>
+          <div class="min-w-0">
+            <span class="block text-[10px] font-extrabold uppercase tracking-wider text-cyan-300">
+              Viagem em andamento · vínculo automático ativo
+            </span>
+            <span class="block text-sm font-extrabold text-slate-50 truncate">
+              {{ activeTrip.titulo }}
+            </span>
+          </div>
+        </div>
+        <ChevronRight class="w-4 h-4 text-cyan-300 shrink-0" />
+      </NuxtLink>
+
       <!-- KPIs calculados deterministicamente por veiculo_id -->
       <section class="grid grid-cols-2 gap-2.5">
         <div class="rounded-2xl bg-slate-900 border border-slate-800 p-3.5">
@@ -359,6 +391,28 @@ async function handleSyncNow() {
           </p>
         </div>
       </section>
+
+      <!-- Banner de viagem ativa (Fase 2) -->
+      <NuxtLink
+        v-if="activeTrip"
+        :to="`/viagem?id=${activeTrip.id}`"
+        class="rounded-2xl bg-cyan-500/10 border border-cyan-400/50 hover:border-cyan-300 p-3.5 flex items-center justify-between gap-3 transition"
+      >
+        <div class="flex items-center gap-3 min-w-0">
+          <div class="w-10 h-10 rounded-xl bg-cyan-500/20 border border-cyan-400/40 flex items-center justify-center shrink-0">
+            <Compass class="w-5 h-5 text-cyan-300" />
+          </div>
+          <div class="min-w-0">
+            <span class="block text-[10px] font-extrabold uppercase tracking-wider text-cyan-300">
+              Viagem em andamento · vínculo automático ativo
+            </span>
+            <span class="block text-sm font-extrabold text-slate-50 truncate">
+              {{ activeTrip.titulo }}
+            </span>
+          </div>
+        </div>
+        <ChevronRight class="w-4 h-4 text-cyan-300 shrink-0" />
+      </NuxtLink>
 
       <!-- Card-atalho para Gráficos & Relatórios completos -->
       <NuxtLink
@@ -683,6 +737,13 @@ async function handleSyncNow() {
                   class="inline-flex items-center px-2 py-0.5 rounded-md bg-slate-800 border border-slate-700 text-cyan-300 text-[11px] font-semibold"
                 >
                   Troca de combustível
+                </span>
+                <span
+                  v-if="getTripTitleById(item.entry.viagem_id)"
+                  class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-cyan-500/15 border border-cyan-500/35 text-cyan-200 text-[11px] font-semibold"
+                >
+                  <Compass class="w-3 h-3" />
+                  {{ getTripTitleById(item.entry.viagem_id) }}
                 </span>
                 <span
                   v-if="item.entry.sync_status === 'pending'"
