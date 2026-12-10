@@ -28,6 +28,10 @@ import {
   WifiOff,
   X,
 } from 'lucide-vue-next'
+import TripAiPlannerModal from '~/components/trips/TripAiPlannerModal.vue'
+import TripAlbumTab from '~/components/trips/TripAlbumTab.vue'
+import TripExpensesTab from '~/components/trips/TripExpensesTab.vue'
+import TripShareCardModal from '~/components/trips/TripShareCardModal.vue'
 import type { ProcessedFuelPhoto } from '~/composables/useImageExif'
 import type { InitialTripStopInput } from '~/composables/useTrips'
 import { parsePtBrNumber, type FuelEntryRecord } from '~/utils/fuelCalculations'
