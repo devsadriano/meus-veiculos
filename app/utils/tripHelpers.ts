@@ -50,6 +50,12 @@ export interface RoadbookAutonomyAlert {
   safeAutonomyKm: number
 }
 
+export interface WazeTripNavigationTarget {
+  url: string
+  targetLabel: string
+  isIntermediateStop: boolean
+}
+
 export interface TripSummaryMetrics {
   totalAbastecimentos: number
   totalLitros: number
@@ -240,6 +246,57 @@ export function buildStopNavigationLinks(
   return {
     googleMapsUrl: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`,
     wazeUrl: `https://waze.com/ul?q=${encodeURIComponent(query)}&navigate=yes`,
+  }
+}
+
+export function buildWazeTripNavigation(
+  trip: Pick<TripRecord, 'origem' | 'destino'>,
+  stops: readonly TripStopRecord[],
+): WazeTripNavigationTarget | null {
+  const ordered = groupStopsByDay(stops).flatMap((g) => g.stops)
+  const pendingNonStart = ordered.filter((s) => !s.checkin_em && s.tipo !== 'saida')
+  const nextStop = pendingNonStart[0] ?? null
+
+  if (nextStop) {
+    const hasCoords =
+      typeof nextStop.latitude === 'number' &&
+      Number.isFinite(nextStop.latitude) &&
+      typeof nextStop.longitude === 'number' &&
+      Number.isFinite(nextStop.longitude)
+    const hasText = Boolean(nextStop.local_busca?.trim() || nextStop.titulo.trim())
+
+    if (hasCoords || hasText) {
+      const { wazeUrl } = buildStopNavigationLinks(nextStop)
+      const destinoNorm = (trip.destino?.trim() ?? '').toLowerCase()
+      const stopTitleNorm = nextStop.titulo.trim().toLowerCase()
+      const stopQueryNorm = (nextStop.local_busca?.trim() || nextStop.titulo.trim()).toLowerCase()
+      const matchesDestino =
+        destinoNorm.length > 0 && (stopTitleNorm === destinoNorm || stopQueryNorm === destinoNorm)
+      const isFinalDestination =
+        nextStop.tipo === 'chegada' || (matchesDestino && pendingNonStart.length === 1)
+
+      return {
+        url: wazeUrl,
+        targetLabel: nextStop.titulo.trim() || trip.destino?.trim() || 'Próxima parada',
+        isIntermediateStop: !isFinalDestination,
+      }
+    }
+  }
+
+  const lastStopText = ordered
+    .map((s) => s.local_busca?.trim() || s.titulo.trim())
+    .filter((text) => text.length > 0)
+    .pop()
+
+  const fallbackDest = trip.destino?.trim() || lastStopText || ''
+  if (!fallbackDest) {
+    return null
+  }
+
+  return {
+    url: `https://waze.com/ul?q=${encodeURIComponent(fallbackDest)}&navigate=yes`,
+    targetLabel: trip.destino?.trim() || fallbackDest,
+    isIntermediateStop: false,
   }
 }
 

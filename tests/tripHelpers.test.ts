@@ -5,6 +5,7 @@ import {
   buildGoogleMapsRouteUrl,
   buildStopNavigationLinks,
   buildTripShareText,
+  buildWazeTripNavigation,
   calculateTripMetrics,
   getChecklistCategoryLabel,
   getDefaultChecklistPreset,
@@ -112,6 +113,53 @@ describe('groupStopsByDay, Google Maps e Autonomia', () => {
     )
     expect(nav.googleMapsUrl).toContain('-24.1234')
     expect(nav.wazeUrl).toContain('waze.com/ul')
+  })
+
+  it('gera link do Waze apontando para a próxima parada pendente e avança até o destino final', () => {
+    const step1 = buildWazeTripNavigation({ origem: 'Campo Grande', destino: 'Curitiba' }, stops)
+    expect(step1).not.toBeNull()
+    expect(step1!.targetLabel).toBe('Maringá')
+    expect(step1!.isIntermediateStop).toBe(true)
+    expect(step1!.url).toContain('waze.com/ul')
+    expect(step1!.url).toContain('Maring')
+
+    const afterMaringa = stops.map((s) =>
+      s.id === 's2' ? { ...s, checkin_em: '2026-12-10T18:00:00Z' } : s,
+    )
+    const step2 = buildWazeTripNavigation(
+      { origem: 'Campo Grande', destino: 'Curitiba' },
+      afterMaringa,
+    )
+    expect(step2!.targetLabel).toBe('Rota da Serpente')
+    expect(step2!.isIntermediateStop).toBe(true)
+
+    const onlyFinalPending = afterMaringa.map((s) =>
+      s.id === 's3' ? { ...s, checkin_em: '2026-12-11T11:00:00Z' } : s,
+    )
+    const step3 = buildWazeTripNavigation(
+      { origem: 'Campo Grande', destino: 'Curitiba' },
+      onlyFinalPending,
+    )
+    expect(step3!.targetLabel).toBe('Curitiba')
+    expect(step3!.isIntermediateStop).toBe(false)
+  })
+
+  it('usa fallback para destino e coordenadas no Waze quando aplicável', () => {
+    const noStops = buildWazeTripNavigation({ origem: 'Campo Grande', destino: 'Curitiba' }, [])
+    expect(noStops).toEqual({
+      url: 'https://waze.com/ul?q=Curitiba&navigate=yes',
+      targetLabel: 'Curitiba',
+      isIntermediateStop: false,
+    })
+
+    expect(buildWazeTripNavigation({ origem: null, destino: null }, [])).toBeNull()
+
+    const coordsStop = buildWazeTripNavigation(
+      { origem: 'Campo Grande', destino: 'Curitiba' },
+      [makeStop({ id: 's9', titulo: 'Mirante', latitude: -24.1234, longitude: -49.5678 })],
+    )
+    expect(coordsStop!.url).toContain('ll=-24.1234%2C-49.5678')
+    expect(coordsStop!.isIntermediateStop).toBe(true)
   })
 
   it('alerta trechos acima da autonomia segura sem parada de abastecimento', () => {

@@ -20,6 +20,8 @@ export interface InitialTripStopInput {
   tipo: TripStopType
   diaNumero: number
   kmPrevisto?: number | null
+  localBusca?: string | null
+  observacoes?: string | null
 }
 
 function readTripsCache(uid: string, vehicleId: string): TripRecord[] | null {
@@ -263,6 +265,8 @@ export function useTrips() {
     observacoes?: string | null
     includeDefaultChecklist?: boolean
     initialStops?: InitialTripStopInput[]
+    replaceAutoEndpoints?: boolean
+    customChecklist?: Array<{ categoria: TripChecklistCategory; titulo: string }>
   }): Promise<TripRecord> {
     const uid = userId.value
     if (!uid) {
@@ -298,9 +302,28 @@ export function useTrips() {
       titulo: string
       tipo: TripStopType
       km_previsto: number | null
+      local_busca: string | null
+      observacoes: string | null
     }> = []
 
-    if (created.origem || extraStops.length > 0 || created.destino) {
+    if (params.replaceAutoEndpoints && extraStops.length > 0) {
+      let orderIdx = 1
+      for (const item of extraStops) {
+        const day = item.diaNumero >= 1 ? item.diaNumero : 1
+        stopsToInsert.push({
+          user_id: uid,
+          veiculo_id: params.veiculoId,
+          viagem_id: created.id,
+          ordem: orderIdx++,
+          dia_numero: day,
+          titulo: item.titulo.trim(),
+          tipo: item.tipo,
+          km_previsto: item.kmPrevisto ?? null,
+          local_busca: item.localBusca?.trim() || null,
+          observacoes: item.observacoes?.trim() || null,
+        })
+      }
+    } else if (created.origem || extraStops.length > 0 || created.destino) {
       let orderIdx = 1
       if (created.origem) {
         stopsToInsert.push({
@@ -312,6 +335,8 @@ export function useTrips() {
           titulo: created.origem,
           tipo: 'saida',
           km_previsto: 0,
+          local_busca: null,
+          observacoes: null,
         })
       }
 
@@ -328,6 +353,8 @@ export function useTrips() {
           titulo: item.titulo.trim(),
           tipo: item.tipo,
           km_previsto: item.kmPrevisto ?? null,
+          local_busca: item.localBusca?.trim() || null,
+          observacoes: item.observacoes?.trim() || null,
         })
       }
 
@@ -341,6 +368,8 @@ export function useTrips() {
           titulo: created.destino,
           tipo: 'chegada',
           km_previsto: created.km_estimado ?? null,
+          local_busca: null,
+          observacoes: null,
         })
       }
     }
@@ -350,7 +379,25 @@ export function useTrips() {
       parallelOps.push(supabase.from('paradas_viagem').insert(stopsToInsert))
     }
 
-    if (params.includeDefaultChecklist) {
+    const validCustomChecklist = (params.customChecklist ?? []).filter(
+      (item) => item.titulo.trim().length > 0,
+    )
+
+    if (validCustomChecklist.length > 0) {
+      parallelOps.push(
+        supabase.from('checklists').insert(
+          validCustomChecklist.map((item, idx) => ({
+            user_id: uid,
+            veiculo_id: params.veiculoId,
+            viagem_id: created.id,
+            categoria: item.categoria,
+            titulo: item.titulo.trim(),
+            ordem: idx + 1,
+            concluido: false,
+          })),
+        ),
+      )
+    } else if (params.includeDefaultChecklist) {
       const preset = getDefaultChecklistPreset(params.vehicleType)
       parallelOps.push(
         supabase.from('checklists').insert(

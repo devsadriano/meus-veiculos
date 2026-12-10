@@ -22,6 +22,7 @@ import {
   Plus,
   Route as RouteIcon,
   Share2,
+  Sparkles,
   Trash2,
   Warehouse,
   WifiOff,
@@ -36,6 +37,7 @@ import {
   analyzeRoadbookAutonomy,
   buildGoogleMapsRouteUrl,
   buildStopNavigationLinks,
+  buildWazeTripNavigation,
   calculateTripMetrics,
   getChecklistCategoryLabel,
   getStopTypeLabel,
@@ -110,6 +112,9 @@ const changingStatus = ref(false)
 const confirmDeleteTrip = ref(false)
 const deletingTrip = ref(false)
 const showShareModal = ref(false)
+const showAiPlannerModal = ref(false)
+const listDeleteTripId = ref<string | null>(null)
+const deletingListTripId = ref<string | null>(null)
 
 // Formulário de parada (Adicionar ou Editar)
 const showStopForm = ref(false)
@@ -296,6 +301,13 @@ const googleMapsRouteUrl = computed(() => {
   return buildGoogleMapsRouteUrl(selectedTrip.value, selectedTripStops.value)
 })
 
+const wazeTripNavigation = computed(() => {
+  if (!selectedTrip.value) {
+    return null
+  }
+  return buildWazeTripNavigation(selectedTrip.value, selectedTripStops.value)
+})
+
 const dateFormatter = new Intl.DateTimeFormat('pt-BR', {
   dateStyle: 'short',
   timeStyle: 'short',
@@ -346,6 +358,33 @@ function openNewTripForm() {
   newIntermediateStops.value = []
   actionError.value = null
   showNewTripModal.value = true
+}
+
+function openAiPlannerFromNewModal() {
+  showNewTripModal.value = false
+  showAiPlannerModal.value = true
+}
+
+function handleAiTripCreated(created: TripRecord) {
+  feedbackMsg.value = `Viagem "${created.titulo}" montada com IA!`
+  openTripDetail(created.id)
+}
+
+async function handleDeleteTripFromList(trip: TripRecord) {
+  if (deletingListTripId.value) {
+    return
+  }
+  deletingListTripId.value = trip.id
+  actionError.value = null
+  try {
+    await deleteTrip(trip)
+    listDeleteTripId.value = null
+    feedbackMsg.value = `Viagem "${trip.titulo}" excluída.`
+  } catch (err) {
+    actionError.value = err instanceof Error ? err.message : 'Erro ao excluir viagem.'
+  } finally {
+    deletingListTripId.value = null
+  }
 }
 
 function addIntermediateStopDraft() {
@@ -783,17 +822,46 @@ useHead({
             </p>
           </div>
 
-          <a
-            v-if="googleMapsRouteUrl"
-            :href="googleMapsRouteUrl"
-            target="_blank"
-            rel="noopener noreferrer"
-            class="w-full min-h-11 px-3.5 rounded-xl bg-slate-950 border border-slate-700 hover:border-cyan-400/60 text-cyan-300 text-xs font-bold flex items-center justify-center gap-2 transition"
-          >
-            <Navigation class="w-4 h-4" />
-            Abrir rota completa no Google Maps
-            <ExternalLink class="w-3.5 h-3.5" />
-          </a>
+          <div v-if="googleMapsRouteUrl || wazeTripNavigation" class="space-y-1.5">
+            <div
+              class="grid gap-2"
+              :class="googleMapsRouteUrl && wazeTripNavigation ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'"
+            >
+              <a
+                v-if="googleMapsRouteUrl"
+                :href="googleMapsRouteUrl"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="min-h-11 px-3.5 rounded-xl bg-slate-950 border border-slate-700 hover:border-cyan-400/60 text-cyan-300 text-xs font-bold flex items-center justify-center gap-2 transition"
+              >
+                <Navigation class="w-4 h-4 shrink-0" />
+                <span class="truncate">Abrir rota completa no Google Maps</span>
+                <ExternalLink class="w-3.5 h-3.5 shrink-0" />
+              </a>
+
+              <a
+                v-if="wazeTripNavigation"
+                :href="wazeTripNavigation.url"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="min-h-11 px-3.5 rounded-xl bg-slate-950 border border-slate-700 hover:border-sky-400/60 text-sky-300 text-xs font-bold flex items-center justify-center gap-2 transition"
+              >
+                <Compass class="w-4 h-4 shrink-0" />
+                <span class="truncate">
+                  {{
+                    wazeTripNavigation.isIntermediateStop
+                      ? `Abrir no Waze · Próx.: ${wazeTripNavigation.targetLabel}`
+                      : `Abrir no Waze · ${wazeTripNavigation.targetLabel}`
+                  }}
+                </span>
+                <ExternalLink class="w-3.5 h-3.5 shrink-0" />
+              </a>
+            </div>
+
+            <p v-if="wazeTripNavigation?.isIntermediateStop" class="text-[11px] text-slate-400">
+              O Waze navega para 1 destino por vez — apontando para a próxima parada pendente.
+            </p>
+          </div>
 
           <!-- Ações de ciclo de vida -->
           <div
@@ -866,11 +934,12 @@ useHead({
             <button
               v-if="!confirmDeleteTrip"
               type="button"
-              class="min-h-12 min-w-12 px-3 rounded-xl bg-slate-950 border border-slate-800 hover:border-red-500/50 text-slate-400 hover:text-red-300 flex items-center justify-center transition"
+              class="min-h-12 px-3.5 rounded-xl bg-red-500/10 border border-red-500/35 hover:bg-red-500/20 text-red-300 font-bold text-xs flex items-center justify-center gap-1.5 transition"
               aria-label="Excluir viagem"
               @click="confirmDeleteTrip = true"
             >
               <Trash2 class="w-4 h-4" />
+              Excluir
             </button>
           </div>
 
@@ -1486,7 +1555,7 @@ useHead({
 
       <!-- MODO LISTA DE VIAGENS -->
       <template v-else>
-        <div class="flex items-center justify-between gap-3">
+        <div class="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 class="text-xl font-extrabold text-slate-50">
               Diário de Viagem
@@ -1495,15 +1564,26 @@ useHead({
               Roteiros, paradas, fotos e gastos de {{ activeVehicle.apelido }}
             </p>
           </div>
-          <button
-            type="button"
-            :disabled="!isOnline"
-            class="min-h-12 px-4 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-extrabold text-xs sm:text-sm inline-flex items-center gap-1.5 transition disabled:opacity-45"
-            @click="openNewTripForm"
-          >
-            <Plus class="w-4 h-4" />
-            Nova Viagem
-          </button>
+          <div class="flex items-center gap-2">
+            <button
+              type="button"
+              :disabled="!isOnline"
+              class="min-h-12 px-3.5 rounded-xl bg-amber-400/15 border border-amber-400/50 hover:bg-amber-400/25 text-amber-200 font-extrabold text-xs sm:text-sm inline-flex items-center gap-1.5 transition disabled:opacity-45"
+              @click="showAiPlannerModal = true"
+            >
+              <Sparkles class="w-4 h-4 text-amber-300" />
+              Criar com IA
+            </button>
+            <button
+              type="button"
+              :disabled="!isOnline"
+              class="min-h-12 px-3.5 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-extrabold text-xs sm:text-sm inline-flex items-center gap-1.5 transition disabled:opacity-45"
+              @click="openNewTripForm"
+            >
+              <Plus class="w-4 h-4" />
+              Nova Viagem
+            </button>
+          </div>
         </div>
 
         <!-- Viagem em andamento -->
@@ -1535,14 +1615,51 @@ useHead({
             </span>
           </div>
 
-          <button
-            type="button"
-            class="w-full min-h-12 px-4 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-extrabold text-sm flex items-center justify-center gap-2 transition"
-            @click="openTripDetail(activeTrip.id)"
+          <div class="flex items-center gap-2">
+            <button
+              type="button"
+              class="flex-1 min-h-12 px-4 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-extrabold text-sm flex items-center justify-center gap-2 transition"
+              @click="openTripDetail(activeTrip.id)"
+            >
+              Abrir Roadbook
+              <ChevronRight class="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              class="min-h-12 px-3 rounded-xl bg-red-500/10 border border-red-500/35 hover:bg-red-500/20 text-red-300 text-xs font-bold inline-flex items-center gap-1.5 transition"
+              aria-label="Excluir viagem em andamento"
+              @click="listDeleteTripId = listDeleteTripId === activeTrip.id ? null : activeTrip.id"
+            >
+              <Trash2 class="w-4 h-4" />
+              Excluir
+            </button>
+          </div>
+
+          <div
+            v-if="listDeleteTripId === activeTrip.id"
+            class="rounded-xl bg-red-500/15 border border-red-500/40 p-3 space-y-2"
           >
-            Abrir Roadbook
-            <ChevronRight class="w-4 h-4" />
-          </button>
+            <p class="text-xs text-red-200 font-semibold">
+              Excluir "{{ activeTrip.titulo }}", paradas, fotos, gastos e checklist? Os abastecimentos continuam no histórico.
+            </p>
+            <div class="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                class="min-h-10 rounded-lg bg-slate-900 border border-slate-700 text-xs font-bold text-slate-200"
+                @click="listDeleteTripId = null"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                :disabled="deletingListTripId === activeTrip.id"
+                class="min-h-10 rounded-lg bg-red-500 hover:bg-red-400 text-slate-950 text-xs font-extrabold"
+                @click="handleDeleteTripFromList(activeTrip)"
+              >
+                {{ deletingListTripId === activeTrip.id ? 'Excluindo...' : 'Confirmar exclusão' }}
+              </button>
+            </div>
+          </div>
         </section>
 
         <div v-if="loading && trips.length === 0" class="py-12 flex justify-center">
@@ -1562,15 +1679,26 @@ useHead({
               Planeje paradas por dia (ex.: CG → Maringá → Rota da Serpente → Curitiba), tire fotos nos check-ins e acompanhe todos os gastos.
             </p>
           </div>
-          <button
-            type="button"
-            :disabled="!isOnline"
-            class="w-full min-h-12 px-4 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-extrabold text-sm flex items-center justify-center gap-2 transition disabled:opacity-45"
-            @click="openNewTripForm"
-          >
-            <Plus class="w-4 h-4" />
-            Planejar primeira viagem
-          </button>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+            <button
+              type="button"
+              :disabled="!isOnline"
+              class="w-full min-h-12 px-4 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold text-sm flex items-center justify-center gap-2 transition disabled:opacity-45"
+              @click="showAiPlannerModal = true"
+            >
+              <Sparkles class="w-4 h-4" />
+              Criar rota com IA
+            </button>
+            <button
+              type="button"
+              :disabled="!isOnline"
+              class="w-full min-h-12 px-4 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-extrabold text-sm flex items-center justify-center gap-2 transition disabled:opacity-45"
+              @click="openNewTripForm"
+            >
+              <Plus class="w-4 h-4" />
+              Criar manualmente
+            </button>
+          </div>
         </section>
 
         <!-- Planejadas -->
@@ -1578,25 +1706,66 @@ useHead({
           <h2 class="text-xs font-bold uppercase tracking-wider text-slate-400">
             Planejadas ({{ plannedTrips.length }})
           </h2>
-          <button
+          <div
             v-for="trip in plannedTrips"
             :key="trip.id"
-            type="button"
-            class="w-full text-left rounded-2xl bg-slate-900 border border-slate-800 hover:border-cyan-400/50 p-4 flex items-center justify-between gap-3 transition"
-            @click="openTripDetail(trip.id)"
+            class="rounded-2xl bg-slate-900 border border-slate-800 hover:border-cyan-400/40 p-4 space-y-2.5 transition"
           >
-            <div class="min-w-0 space-y-1">
-              <span class="inline-block px-2 py-0.5 rounded-md border text-[10px] font-extrabold uppercase bg-amber-500/15 border-amber-400/40 text-amber-300">
-                Planejada
-              </span>
-              <p class="text-sm font-extrabold text-slate-50 truncate">{{ trip.titulo }}</p>
-              <p class="text-xs text-slate-400 truncate">
-                {{ trip.origem || 'Origem' }} → {{ trip.destino || 'Destino' }}
-                <span v-if="trip.km_estimado"> · ~{{ trip.km_estimado.toLocaleString('pt-BR') }} km</span>
-              </p>
+            <div class="flex items-center justify-between gap-2">
+              <button
+                type="button"
+                class="flex-1 min-w-0 text-left flex items-center justify-between gap-3"
+                @click="openTripDetail(trip.id)"
+              >
+                <div class="min-w-0 space-y-1">
+                  <span class="inline-block px-2 py-0.5 rounded-md border text-[10px] font-extrabold uppercase bg-amber-500/15 border-amber-400/40 text-amber-300">
+                    Planejada
+                  </span>
+                  <p class="text-sm font-extrabold text-slate-50 truncate">{{ trip.titulo }}</p>
+                  <p class="text-xs text-slate-400 truncate">
+                    {{ trip.origem || 'Origem' }} → {{ trip.destino || 'Destino' }}
+                    <span v-if="trip.km_estimado"> · ~{{ trip.km_estimado.toLocaleString('pt-BR') }} km</span>
+                  </p>
+                </div>
+                <ChevronRight class="w-4 h-4 text-slate-500 shrink-0" />
+              </button>
+
+              <button
+                type="button"
+                class="min-h-10 min-w-10 px-2.5 rounded-xl bg-red-500/10 border border-red-500/30 hover:bg-red-500/20 text-red-300 flex items-center justify-center shrink-0 transition"
+                :aria-label="`Excluir viagem ${trip.titulo}`"
+                @click="listDeleteTripId = listDeleteTripId === trip.id ? null : trip.id"
+              >
+                <Trash2 class="w-4 h-4" />
+              </button>
             </div>
-            <ChevronRight class="w-4 h-4 text-slate-500 shrink-0" />
-          </button>
+
+            <div
+              v-if="listDeleteTripId === trip.id"
+              class="rounded-xl bg-red-500/15 border border-red-500/40 p-3 space-y-2"
+            >
+              <p class="text-xs text-red-200 font-semibold">
+                Excluir "{{ trip.titulo }}", paradas, fotos, gastos e checklist?
+              </p>
+              <div class="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  class="min-h-10 rounded-lg bg-slate-900 border border-slate-700 text-xs font-bold text-slate-200"
+                  @click="listDeleteTripId = null"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  :disabled="deletingListTripId === trip.id"
+                  class="min-h-10 rounded-lg bg-red-500 hover:bg-red-400 text-slate-950 text-xs font-extrabold"
+                  @click="handleDeleteTripFromList(trip)"
+                >
+                  {{ deletingListTripId === trip.id ? 'Excluindo...' : 'Confirmar exclusão' }}
+                </button>
+              </div>
+            </div>
+          </div>
         </section>
 
         <!-- Concluídas -->
@@ -1604,25 +1773,66 @@ useHead({
           <h2 class="text-xs font-bold uppercase tracking-wider text-slate-400">
             Concluídas ({{ completedTrips.length }})
           </h2>
-          <button
+          <div
             v-for="trip in completedTrips"
             :key="trip.id"
-            type="button"
-            class="w-full text-left rounded-2xl bg-slate-900 border border-slate-800 hover:border-slate-600 p-4 flex items-center justify-between gap-3 transition"
-            @click="openTripDetail(trip.id)"
+            class="rounded-2xl bg-slate-900 border border-slate-800 hover:border-slate-600 p-4 space-y-2.5 transition"
           >
-            <div class="min-w-0 space-y-1">
-              <span class="inline-block px-2 py-0.5 rounded-md border text-[10px] font-extrabold uppercase bg-emerald-500/15 border-emerald-400/40 text-emerald-300">
-                Concluída
-              </span>
-              <p class="text-sm font-extrabold text-slate-50 truncate">{{ trip.titulo }}</p>
-              <p class="text-xs text-slate-400 truncate tabular-nums">
-                {{ trip.origem || 'Origem' }} → {{ trip.destino || 'Destino' }}
-                · {{ entriesForTrip(trip.id).length }} abast.
-              </p>
+            <div class="flex items-center justify-between gap-2">
+              <button
+                type="button"
+                class="flex-1 min-w-0 text-left flex items-center justify-between gap-3"
+                @click="openTripDetail(trip.id)"
+              >
+                <div class="min-w-0 space-y-1">
+                  <span class="inline-block px-2 py-0.5 rounded-md border text-[10px] font-extrabold uppercase bg-emerald-500/15 border-emerald-400/40 text-emerald-300">
+                    Concluída
+                  </span>
+                  <p class="text-sm font-extrabold text-slate-50 truncate">{{ trip.titulo }}</p>
+                  <p class="text-xs text-slate-400 truncate tabular-nums">
+                    {{ trip.origem || 'Origem' }} → {{ trip.destino || 'Destino' }}
+                    · {{ entriesForTrip(trip.id).length }} abast.
+                  </p>
+                </div>
+                <ChevronRight class="w-4 h-4 text-slate-500 shrink-0" />
+              </button>
+
+              <button
+                type="button"
+                class="min-h-10 min-w-10 px-2.5 rounded-xl bg-red-500/10 border border-red-500/30 hover:bg-red-500/20 text-red-300 flex items-center justify-center shrink-0 transition"
+                :aria-label="`Excluir viagem ${trip.titulo}`"
+                @click="listDeleteTripId = listDeleteTripId === trip.id ? null : trip.id"
+              >
+                <Trash2 class="w-4 h-4" />
+              </button>
             </div>
-            <ChevronRight class="w-4 h-4 text-slate-500 shrink-0" />
-          </button>
+
+            <div
+              v-if="listDeleteTripId === trip.id"
+              class="rounded-xl bg-red-500/15 border border-red-500/40 p-3 space-y-2"
+            >
+              <p class="text-xs text-red-200 font-semibold">
+                Excluir "{{ trip.titulo }}" e seus registros? Os abastecimentos vinculados permanecem no histórico.
+              </p>
+              <div class="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  class="min-h-10 rounded-lg bg-slate-900 border border-slate-700 text-xs font-bold text-slate-200"
+                  @click="listDeleteTripId = null"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  :disabled="deletingListTripId === trip.id"
+                  class="min-h-10 rounded-lg bg-red-500 hover:bg-red-400 text-slate-950 text-xs font-extrabold"
+                  @click="handleDeleteTripFromList(trip)"
+                >
+                  {{ deletingListTripId === trip.id ? 'Excluindo...' : 'Confirmar exclusão' }}
+                </button>
+              </div>
+            </div>
+          </div>
         </section>
       </template>
     </template>
@@ -1650,6 +1860,15 @@ useHead({
               <X class="w-4 h-4" />
             </button>
           </div>
+
+          <button
+            type="button"
+            class="w-full min-h-10 px-3 rounded-xl bg-amber-400/10 border border-amber-400/40 hover:bg-amber-400/20 text-amber-200 text-xs font-bold flex items-center justify-center gap-1.5 transition"
+            @click="openAiPlannerFromNewModal"
+          >
+            <Sparkles class="w-3.5 h-3.5 text-amber-300" />
+            Prefere montar tudo automaticamente com IA?
+          </button>
 
           <div class="space-y-3">
             <div class="space-y-1">
@@ -1802,6 +2021,16 @@ useHead({
         </form>
       </div>
     </Teleport>
+
+    <TripAiPlannerModal
+      v-if="activeVehicle"
+      v-model="showAiPlannerModal"
+      :vehicle="activeVehicle"
+      :media-km-por-l="summary.mediaGeralKmPorL"
+      :safe-autonomy-km="safeAutonomyKm"
+      :is-online="isOnline"
+      @created="handleAiTripCreated"
+    />
 
     <FuelEntryModal
       v-model="isFuelModalOpen"

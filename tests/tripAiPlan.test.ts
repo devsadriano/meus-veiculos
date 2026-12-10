@@ -1,0 +1,111 @@
+import { describe, expect, it } from 'vitest'
+import { sanitizeAiTripPlan } from '../app/utils/tripAiPlan'
+
+describe('sanitizeAiTripPlan', () => {
+  it('sanitiza resposta válida completa e ordena paradas por dia', () => {
+    const result = sanitizeAiTripPlan({
+      titulo: '  Curitiba via Rota da Serpente  ',
+      origem: 'Campo Grande, MS',
+      destino: 'Curitiba, PR',
+      km_estimado: 1124.6,
+      observacoes: 'Abastecer antes da serra.',
+      paradas: [
+        {
+          dia_numero: 2,
+          titulo: 'Rota da Serpente',
+          tipo: 'ponto_turistico',
+          km_previsto: 840,
+          local_busca: 'Rota da Serpente, Capão Bonito, SP',
+          observacoes: 'Trecho sinuoso.',
+        },
+        {
+          dia_numero: 1,
+          titulo: 'Saída de Campo Grande',
+          tipo: 'saida',
+          km_previsto: 0,
+          local_busca: 'Campo Grande, MS',
+          observacoes: null,
+        },
+        {
+          dia_numero: 1,
+          titulo: 'Posto Presidente Prudente',
+          tipo: 'abastecimento',
+          km_previsto: 450,
+          local_busca: 'Presidente Prudente, SP',
+          observacoes: 'Gasolina aditivada',
+        },
+      ],
+      checklist: [
+        { categoria: 'moto_veiculo', titulo: 'Calibrar pneus a frio' },
+        { categoria: 'documentos', titulo: 'CNH e CRLV digital' },
+      ],
+    })
+
+    expect(result.titulo).toBe('Curitiba via Rota da Serpente')
+    expect(result.origem).toBe('Campo Grande, MS')
+    expect(result.destino).toBe('Curitiba, PR')
+    expect(result.km_estimado).toBe(1125)
+    expect(result.paradas.map((p) => p.titulo)).toEqual([
+      'Saída de Campo Grande',
+      'Posto Presidente Prudente',
+      'Rota da Serpente',
+    ])
+    expect(result.paradas[1]!.dia_numero).toBe(1)
+    expect(result.paradas[2]!.dia_numero).toBe(2)
+    expect(result.checklist).toHaveLength(2)
+  })
+
+  it('aplica fallbacks em enums inválidos, números negativos e payload malformado', () => {
+    const empty = sanitizeAiTripPlan(null)
+    expect(empty.titulo).toBe('Viagem Planejada')
+    expect(empty.paradas).toEqual([])
+    expect(empty.checklist).toEqual([])
+
+    const invalidEnums = sanitizeAiTripPlan({
+      titulo: '',
+      km_estimado: -100,
+      paradas: [
+        { dia_numero: 0, titulo: 'Parada sem tipo certo', tipo: 'cachoeira', km_previsto: -5 },
+        { dia_numero: 99, titulo: '   ', tipo: 'parada' },
+      ],
+      checklist: [
+        { categoria: 'comida', titulo: 'Levar água' },
+        { categoria: 'geral', titulo: '' },
+      ],
+    })
+
+    expect(invalidEnums.titulo).toBe('Viagem Planejada')
+    expect(invalidEnums.km_estimado).toBeNull()
+    expect(invalidEnums.paradas).toHaveLength(1)
+    expect(invalidEnums.paradas[0]).toMatchObject({
+      dia_numero: 1,
+      titulo: 'Parada sem tipo certo',
+      tipo: 'parada',
+      km_previsto: null,
+    })
+    expect(invalidEnums.checklist).toEqual([{ categoria: 'geral', titulo: 'Levar água' }])
+  })
+
+  it('limita o máximo de 40 paradas e 20 itens no checklist', () => {
+    const manyStops = Array.from({ length: 55 }, (_, i) => ({
+      dia_numero: (i % 5) + 1,
+      titulo: `Parada ${i + 1}`,
+      tipo: 'parada',
+      km_previsto: i * 50,
+    }))
+    const manyChecks = Array.from({ length: 30 }, (_, i) => ({
+      categoria: 'geral',
+      titulo: `Item ${i + 1}`,
+    }))
+
+    const result = sanitizeAiTripPlan({
+      titulo: 'Expedição Sul',
+      paradas: manyStops,
+      checklist: manyChecks,
+    })
+
+    expect(result.paradas).toHaveLength(40)
+    expect(result.checklist).toHaveLength(20)
+  })
+})
+
