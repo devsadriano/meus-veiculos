@@ -14,6 +14,14 @@ import {
   type TripRecord,
   type TripStopRecord,
 } from '~/utils/tripHelpers'
+import {
+  computeCurrentVehicleOdometer,
+  evaluateAllMaintenancePlans,
+  getMaintenanceTypeLabel,
+  summarizeMaintenance,
+  type MaintenancePlanRecord,
+  type MaintenanceRecord,
+} from '~/utils/maintenanceCalculations'
 
 export type AssistantVehicleRow = Tables<'veiculos'>
 
@@ -23,6 +31,8 @@ export interface AssistantDataContext {
   trips?: TripRecord[]
   tripStops?: TripStopRecord[]
   tripExpenses?: TripExpenseRecord[]
+  maintenancePlans?: MaintenancePlanRecord[]
+  maintenances?: MaintenanceRecord[]
   activeVehicleId: string | null
   timeZone?: string
 }
@@ -592,6 +602,20 @@ export const ASSISTANT_TOOL_DECLARATIONS: FunctionDeclaration[] = [
       },
     },
   },
+  {
+    name: 'obter_status_manutencao',
+    description:
+      'Retorna odômetro atual unificado (abastecimentos + manutenções), status dos marcos de garantia e itens de desgaste (considerando modo de uso severo), próximos alertas, total investido e histórico recente de revisões/manutenções.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        veiculo_apelido: {
+          type: Type.STRING,
+          description: 'Apelido ou modelo do veículo. Omita para usar o veículo ativo.',
+        },
+      },
+    },
+  },
 ]
 
 function toolObterResumoViagens(
@@ -646,6 +670,64 @@ function toolObterResumoViagens(
   }
 }
 
+export function toolObterStatusManutencao(
+  ctx: AssistantDataContext,
+  args: { veiculo_apelido?: string | null },
+): Record<string, unknown> {
+  const { vehicle, error } = resolveTargetVehicle(ctx, args.veiculo_apelido)
+  if (!vehicle) {
+    return { erro: error }
+  }
+
+  const vehiclePlans = (ctx.maintenancePlans ?? []).filter((p) => p.veiculo_id === vehicle.id)
+  const vehicleMaint = (ctx.maintenances ?? [])
+    .filter((m) => m.veiculo_id === vehicle.id)
+    .slice()
+    .sort((a, b) => b.data_realizacao.localeCompare(a.data_realizacao) || b.odo_km - a.odo_km)
+
+  const fuelOdos = ctx.entries.filter((e) => e.veiculo_id === vehicle.id).map((e) => e.odo_km)
+  const maintOdos = vehicleMaint.map((m) => m.odo_km)
+  const odoAtual = computeCurrentVehicleOdometer(fuelOdos, maintOdos)
+
+  const evaluated = evaluateAllMaintenancePlans(vehiclePlans, vehicle, vehicleMaint, odoAtual)
+  const summary = summarizeMaintenance(evaluated, vehicleMaint, odoAtual)
+
+  return {
+    veiculo: vehicle.apelido,
+    odometro_atual_km: odoAtual,
+    modo_uso_severo: vehicle.modo_uso_severo,
+    data_entrega: vehicle.data_entrega,
+    resumo: {
+      total_registros: summary.totalRegistros,
+      total_gasto: roundTo(summary.totalGasto, 2),
+      custo_por_km: roundTo(summary.custoPorKm, 3),
+      vencidos: summary.vencidos,
+      atencao: summary.atencao,
+      em_dia: summary.emDia,
+    },
+    alertas_plano: evaluated.map((item) => ({
+      nome: item.plan.nome,
+      tipo_regra: item.plan.tipo_regra,
+      status: item.statusLabel,
+      motivo: item.reason,
+      proximo_marco_km: item.nextMarcoKm,
+      km_restantes: item.kmRestantes,
+      proxima_data: item.proximaDataIso,
+      dias_restantes: item.diasRestantes,
+      reducao_severa_ativa: item.reducaoSeveraAtiva,
+    })),
+    ultimas_manutencoes: vehicleMaint.slice(0, 5).map((m) => ({
+      data: m.data_realizacao,
+      titulo: m.titulo,
+      tipo: getMaintenanceTypeLabel(m.tipo),
+      odo_km: m.odo_km,
+      valor_total: roundTo(Number(m.valor_total), 2),
+      oficina: m.oficina_nome,
+      garantia_carimbada: m.garantia_carimbada,
+    })),
+  }
+}
+
 export function executeAssistantTool(
   name: string,
   args: Record<string, unknown>,
@@ -682,6 +764,11 @@ export function executeAssistantTool(
     return toolObterResumoViagens(ctx, {
       veiculo_apelido: typeof args.veiculo_apelido === 'string' ? args.veiculo_apelido : null,
       titulo_viagem: typeof args.titulo_viagem === 'string' ? args.titulo_viagem : null,
+    })
+  }
+  if (name === 'obter_status_manutencao') {
+    return toolObterStatusManutencao(ctx, {
+      veiculo_apelido: typeof args.veiculo_apelido === 'string' ? args.veiculo_apelido : null,
     })
   }
   return { erro: `Ferramenta desconhecida: ${name}` }

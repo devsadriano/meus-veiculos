@@ -269,5 +269,69 @@ describe('assistantTools', () => {
     expect(ok.total_veiculos).toBe(2)
     expect(unknown.erro).toContain('Ferramenta desconhecida')
   })
+
+  it('retorna status de manutenção e odômetro unificado via obter_status_manutencao', () => {
+    const ctx: AssistantDataContext = {
+      ...buildSampleContext(),
+      maintenancePlans: [
+        {
+          id: 'p1',
+          user_id: 'u-1',
+          veiculo_id: 'v-ibex',
+          nome: 'Revisão Garantia',
+          categoria: 'revisao',
+          tipo_regra: 'marco_fixo',
+          primeiro_marco_km: 1000,
+          intervalo_km: 5000,
+          tolerancia_primeiro_km: 100,
+          tolerancia_km: 500,
+          primeiro_prazo_meses: 3,
+          tolerancia_primeiro_dias: 9,
+          intervalo_meses: 6,
+          tolerancia_dias: 18,
+          severo_reduz_metade: false,
+          especificacao: null,
+          ativo: true,
+          ordem: 1,
+          created_at: '2026-01-01T10:00:00Z',
+          updated_at: '2026-01-01T10:00:00Z',
+        },
+      ],
+      maintenances: [
+        {
+          id: 'm1',
+          user_id: 'u-1',
+          veiculo_id: 'v-ibex',
+          plano_id: 'p1',
+          titulo: 'Revisão 1.000 km',
+          tipo: 'revisao_garantia',
+          categoria: 'revisao',
+          marco_km: 1000,
+          data_realizacao: '2026-02-12',
+          odo_km: 1020,
+          valor_total: 400,
+          oficina_nome: 'CFMOTO',
+          garantia_carimbada: true,
+          observacoes: null,
+          comprovante_url: null,
+          created_at: '2026-02-12T10:00:00Z',
+          updated_at: '2026-02-12T10:00:00Z',
+        },
+      ],
+    }
+
+    const res = executeAssistantTool('obter_status_manutencao', {}, ctx) as {
+      veiculo: string
+      odometro_atual_km: number
+      resumo: { total_registros: number; total_gasto: number }
+      alertas_plano: Array<{ proximo_marco_km: number }>
+    }
+
+    expect(res.veiculo).toBe('IBEX 700')
+    expect(res.odometro_atual_km).toBe(1020)
+    expect(res.resumo.total_registros).toBe(1)
+    expect(res.resumo.total_gasto).toBe(400)
+    expect(res.alertas_plano[0]?.proximo_marco_km).toBe(5000)
+  })
 })
 

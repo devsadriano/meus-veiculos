@@ -14,6 +14,7 @@ import {
   Wrench,
   X,
 } from 'lucide-vue-next'
+import MaintenancePanel from '~/components/garage/MaintenancePanel.vue'
 import type { Vehicle } from '~/composables/useActiveVehicle'
 import {
   DEFAULT_GASOLINE_FUELS,
@@ -22,6 +23,11 @@ import {
   getAcceptedFuelTypes,
   type FuelType,
 } from '~/utils/fuelCalculations'
+import {
+  computeCurrentVehicleOdometer,
+  evaluateAllMaintenancePlans,
+  summarizeMaintenance,
+} from '~/utils/maintenanceCalculations'
 
 const {
   vehicles,
@@ -35,6 +41,66 @@ const {
   deleteVehicle,
   setDefaultVehicle,
 } = useActiveVehicle()
+
+const route = useRoute()
+const router = useRouter()
+const { isOnline } = useNetworkStatus()
+const { combinedEntries } = useFuelStats()
+const { plans: maintPlans, maintenances, fetchMaintenance } = useMaintenance()
+
+const activeGarageTab = ref<'veiculos' | 'manutencao'>(
+  route.query.tab === 'manutencao' ? 'manutencao' : 'veiculos',
+)
+
+watch(
+  () => route.query.tab,
+  (tab) => {
+    if (tab === 'manutencao') {
+      activeGarageTab.value = 'manutencao'
+    } else if (tab === 'veiculos') {
+      activeGarageTab.value = 'veiculos'
+    }
+  },
+)
+
+function setGarageTab(tab: 'veiculos' | 'manutencao') {
+  activeGarageTab.value = tab
+  const nextQuery = { ...route.query }
+  if (tab === 'manutencao') {
+    nextQuery.tab = 'manutencao'
+  } else {
+    delete nextQuery.tab
+  }
+  void router.replace({ query: nextQuery })
+}
+
+watch(
+  () => activeVehicle.value?.id,
+  (vid) => {
+    if (vid) {
+      void fetchMaintenance(vid)
+    }
+  },
+  { immediate: true },
+)
+
+const activeAlertCount = computed(() => {
+  const vehicle = activeVehicle.value
+  if (!vehicle) {
+    return 0
+  }
+  const odo = computeCurrentVehicleOdometer(
+    combinedEntries.value.filter((e) => e.veiculo_id === vehicle.id).map((e) => e.odo_km),
+    maintenances.value.map((m) => m.odo_km),
+  )
+  const evaluated = evaluateAllMaintenancePlans(
+    maintPlans.value,
+    vehicle,
+    maintenances.value,
+    odo,
+  )
+  return summarizeMaintenance(evaluated, maintenances.value, odo).totalAlertasAtivos
+})
 
 const showForm = ref(false)
 const editingVehicleId = ref<string | null>(null)
@@ -55,6 +121,8 @@ const capacidadeTanque = ref('')
 const reservaLitros = ref('')
 const pressaoDianteiro = ref('')
 const pressaoTraseiro = ref('')
+const dataEntrega = ref('')
+const dataEmissaoNf = ref('')
 const combustiveisAceitos = ref<FuelType[]>([...DEFAULT_GASOLINE_FUELS])
 const modoUsoSevero = ref(false)
 const isDefault = ref(false)
@@ -109,6 +177,8 @@ function resetForm() {
   reservaLitros.value = ''
   pressaoDianteiro.value = ''
   pressaoTraseiro.value = ''
+  dataEntrega.value = ''
+  dataEmissaoNf.value = ''
   combustiveisAceitos.value = [...DEFAULT_GASOLINE_FUELS]
   modoUsoSevero.value = false
   isDefault.value = false
@@ -162,6 +232,8 @@ function startEditVehicle(vehicle: GaragemVehicleItem) {
     vehicle.pressao_dianteiro_psi !== null ? formatPtBr(vehicle.pressao_dianteiro_psi, 1) : ''
   pressaoTraseiro.value =
     vehicle.pressao_traseiro_psi !== null ? formatPtBr(vehicle.pressao_traseiro_psi, 1) : ''
+  dataEntrega.value = vehicle.data_entrega ? vehicle.data_entrega.slice(0, 10) : ''
+  dataEmissaoNf.value = vehicle.data_emissao_nf ? vehicle.data_emissao_nf.slice(0, 10) : ''
   combustiveisAceitos.value = getAcceptedFuelTypes(vehicle)
   modoUsoSevero.value = vehicle.modo_uso_severo
   isDefault.value = vehicle.is_default
@@ -202,6 +274,8 @@ async function handleSubmitVehicle() {
     reserva_litros: parseDecimal(reservaLitros.value),
     pressao_dianteiro_psi: parseDecimal(pressaoDianteiro.value),
     pressao_traseiro_psi: parseDecimal(pressaoTraseiro.value),
+    data_entrega: dataEntrega.value.trim() || null,
+    data_emissao_nf: dataEmissaoNf.value.trim() || null,
     combustiveis_aceitos: combustiveisAceitos.value,
     modo_uso_severo: modoUsoSevero.value,
     is_default: isDefault.value,
@@ -237,6 +311,11 @@ async function handleSetDefault(id: string) {
   }
 }
 
+function openMaintenanceForVehicle(vehicleId: string) {
+  selectVehicle(vehicleId)
+  setGarageTab('manutencao')
+}
+
 async function handleDeleteVehicle(vehicle: GaragemVehicleItem) {
   deletingId.value = vehicle.id
   formError.value = null
@@ -269,6 +348,7 @@ async function handleDeleteVehicle(vehicle: GaragemVehicleItem) {
       </div>
 
       <button
+        v-if="activeGarageTab === 'veiculos'"
         type="button"
         class="min-h-12 px-3.5 rounded-xl bg-slate-900 border border-slate-700 hover:border-cyan-400/60 text-sm font-bold text-cyan-400 flex items-center gap-1.5 shrink-0"
         @click="openCreateForm"
@@ -278,6 +358,58 @@ async function handleDeleteVehicle(vehicle: GaragemVehicleItem) {
         <component :is="showForm && !isEditing ? ChevronUp : ChevronDown" class="w-4 h-4 text-slate-400" />
       </button>
     </div>
+
+    <!-- Abas principais da Garagem: Meus Veículos | Manutenção & Garantia -->
+    <div
+      v-if="activeVehicle"
+      class="grid grid-cols-2 gap-1 p-1 rounded-2xl bg-slate-900 border border-slate-800"
+    >
+      <button
+        type="button"
+        class="min-h-11 rounded-xl text-xs font-bold transition"
+        :class="
+          activeGarageTab === 'veiculos'
+            ? 'bg-cyan-400 text-slate-950 font-extrabold'
+            : 'text-slate-300'
+        "
+        @click="setGarageTab('veiculos')"
+      >
+        Meus Veículos ({{ vehicles.length }})
+      </button>
+      <button
+        type="button"
+        class="min-h-11 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition"
+        :class="
+          activeGarageTab === 'manutencao'
+            ? 'bg-cyan-400 text-slate-950 font-extrabold'
+            : 'text-slate-300'
+        "
+        @click="setGarageTab('manutencao')"
+      >
+        <Wrench class="w-3.5 h-3.5" />
+        <span>Manutenção</span>
+        <span
+          v-if="activeAlertCount > 0"
+          class="px-1.5 py-0.5 rounded-full text-[10px] font-extrabold leading-none"
+          :class="
+            activeGarageTab === 'manutencao'
+              ? 'bg-slate-950 text-amber-300'
+              : 'bg-amber-400 text-slate-950'
+          "
+        >
+          {{ activeAlertCount }}
+        </span>
+      </button>
+    </div>
+
+    <!-- Aba Manutenção & Garantia -->
+    <MaintenancePanel
+      v-if="activeVehicle && activeGarageTab === 'manutencao'"
+      :vehicle="activeVehicle"
+      :is-online="isOnline"
+    />
+
+    <template v-else>
 
     <div
       v-if="formSuccess"
@@ -473,55 +605,28 @@ async function handleDeleteVehicle(vehicle: GaragemVehicleItem) {
           </div>
         </div>
 
-        <div class="space-y-2">
-          <div class="flex items-center justify-between gap-2">
-            <span class="block text-xs font-semibold text-slate-300">
-              Combustíveis aceitos *
-            </span>
-            <div class="flex items-center gap-1.5">
-              <button
-                type="button"
-                class="min-h-8 px-2.5 rounded-lg border text-[11px] font-bold transition"
-                :class="
-                  !combustiveisAceitos.includes('etanol')
-                    ? 'bg-cyan-500/15 border-cyan-400 text-cyan-200'
-                    : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200'
-                "
-                @click="applyFuelPreset('gasolina')"
-              >
-                Só Gasolina
-              </button>
-              <button
-                type="button"
-                class="min-h-8 px-2.5 rounded-lg border text-[11px] font-bold transition"
-                :class="
-                  combustiveisAceitos.includes('etanol')
-                    ? 'bg-emerald-500/15 border-emerald-400 text-emerald-200'
-                    : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200'
-                "
-                @click="applyFuelPreset('flex')"
-              >
-                Flex
-              </button>
-            </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div class="space-y-1">
+            <label for="v-entrega" class="block text-xs font-semibold text-slate-300">
+              Data entrega (garantia)
+            </label>
+            <input
+              id="v-entrega"
+              v-model="dataEntrega"
+              type="date"
+              class="w-full min-h-12 px-3 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-50 focus:outline-none focus:border-cyan-400"
+            />
           </div>
-
-          <div class="grid grid-cols-2 gap-2">
-            <button
-              v-for="opt in FUEL_TYPE_OPTIONS"
-              :key="opt.value"
-              type="button"
-              class="min-h-11 px-3 rounded-xl border text-xs font-bold flex items-center justify-between gap-2 transition"
-              :class="
-                combustiveisAceitos.includes(opt.value)
-                  ? 'bg-cyan-500/15 border-cyan-400 text-cyan-200'
-                  : 'bg-slate-950 border-slate-800 text-slate-400'
-              "
-              @click="toggleFuelType(opt.value)"
-            >
-              <span class="truncate">{{ opt.label }}</span>
-              <Check v-if="combustiveisAceitos.includes(opt.value)" class="w-3.5 h-3.5 text-cyan-400 shrink-0" />
-            </button>
+          <div class="space-y-1">
+            <label for="v-nf" class="block text-xs font-semibold text-slate-300">
+              Data emissão NF
+            </label>
+            <input
+              id="v-nf"
+              v-model="dataEmissaoNf"
+              type="date"
+              class="w-full min-h-12 px-3 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-50 focus:outline-none focus:border-cyan-400"
+            />
           </div>
         </div>
 
@@ -813,28 +918,18 @@ async function handleDeleteVehicle(vehicle: GaragemVehicleItem) {
               }}
             </button>
           </div>
+
+          <button
+            type="button"
+            class="w-full min-h-11 px-3 rounded-xl bg-slate-950 border border-slate-700 hover:border-amber-400/50 text-amber-300 text-xs font-bold flex items-center justify-center gap-2 transition"
+            @click="openMaintenanceForVehicle(vehicle.id)"
+          >
+            <Wrench class="w-4 h-4" />
+            Manutenção &amp; Garantia
+          </button>
         </li>
       </ul>
     </section>
-
-    <!-- Fase 3 em breve -->
-    <section class="rounded-2xl bg-slate-900/70 border border-slate-800 p-4 flex items-start gap-3">
-      <div class="w-10 h-10 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-center shrink-0">
-        <Wrench class="w-5 h-5 text-amber-400" />
-      </div>
-      <div class="space-y-1">
-        <div class="flex items-center gap-2">
-          <h2 class="text-sm font-bold text-slate-100">
-            Manutenção & Garantia
-          </h2>
-          <span class="px-2 py-0.5 rounded bg-slate-800 text-amber-300 text-[10px] font-bold uppercase">
-            Em breve · Fase 3
-          </span>
-        </div>
-        <p class="text-xs text-slate-400 leading-relaxed">
-          Alertas por marco fixo de garantia, planos editáveis e controle de itens de desgaste por odômetro real serão liberados na Fase 3.
-        </p>
-      </div>
-    </section>
+    </template>
   </div>
 </template>

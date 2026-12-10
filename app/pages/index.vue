@@ -18,6 +18,7 @@ import {
   RefreshCw,
   ShieldCheck,
   Warehouse,
+  Wrench,
 } from 'lucide-vue-next'
 import { getFuelTypeLabel, type FuelEntryRecord } from '~/utils/fuelCalculations'
 import {
@@ -25,10 +26,16 @@ import {
   formatBatteryVoltage,
   formatTirePressure,
 } from '~/utils/fuelTelemetry'
+import {
+  computeCurrentVehicleOdometer,
+  evaluateAllMaintenancePlans,
+  summarizeMaintenance,
+} from '~/utils/maintenanceCalculations'
 
 const { activeVehicle, initialized: vehiclesInitialized } = useActiveVehicle()
 const { isAdmin } = useUserProfile()
 const { trips, activeTrip, fetchTrips } = useTrips()
+const { plans: maintPlans, maintenances, fetchMaintenance } = useMaintenance()
 
 function getTripTitleById(tripId: string | null | undefined): string | null {
   if (!tripId) {
@@ -39,6 +46,7 @@ function getTripTitleById(tripId: string | null | undefined): string | null {
 const { isOnline, pendingSyncCount } = useNetworkStatus()
 const { syncing, lastSyncError, syncPendingEntries } = useFuelQueue()
 const {
+  combinedEntries,
   calculatedItems,
   historyDescending,
   summary,
@@ -48,6 +56,25 @@ const {
   hydrateEntriesFromCache,
   fetchEntries,
 } = useFuelStats()
+
+const unifiedCurrentOdoKm = computed(() => {
+  const fuelOdos = combinedEntries.value.map((e) => e.odo_km)
+  const maintOdos = maintenances.value.map((m) => m.odo_km)
+  return computeCurrentVehicleOdometer(fuelOdos, maintOdos) ?? summary.value.ultimoOdoKm
+})
+
+const maintenanceAlertSummary = computed(() => {
+  if (!activeVehicle.value || maintPlans.value.length === 0) {
+    return null
+  }
+  const evaluated = evaluateAllMaintenancePlans(
+    maintPlans.value,
+    activeVehicle.value,
+    maintenances.value,
+    unifiedCurrentOdoKm.value,
+  )
+  return summarizeMaintenance(evaluated, maintenances.value, unifiedCurrentOdoKm.value)
+})
 
 const isInitialPageLoading = computed(() => {
   return (
@@ -101,6 +128,7 @@ watch(
     }
     void fetchEntries(vehicleId)
     void fetchTrips(vehicleId)
+    void fetchMaintenance(vehicleId)
   },
   { immediate: true },
 )
@@ -319,36 +347,59 @@ async function handleSyncNow() {
         </div>
       </section>
 
-      <!-- Banner de viagem ativa (Fase 2) -->
+      <!-- Banner de alerta de manutenção / garantia (Fase 3) -->
       <NuxtLink
-        v-if="activeTrip"
-        :to="`/viagem?id=${activeTrip.id}`"
-        class="rounded-2xl bg-cyan-500/10 border border-cyan-400/50 hover:border-cyan-300 p-3.5 flex items-center justify-between gap-3 transition"
+        v-if="maintenanceAlertSummary && maintenanceAlertSummary.totalAlertasAtivos > 0"
+        to="/garagem?tab=manutencao"
+        class="rounded-2xl p-3.5 flex items-center justify-between gap-3 border transition"
+        :class="
+          maintenanceAlertSummary.vencidos > 0
+            ? 'bg-red-500/15 border-red-500/50 hover:border-red-400'
+            : 'bg-amber-500/15 border-amber-500/45 hover:border-amber-400'
+        "
       >
         <div class="flex items-center gap-3 min-w-0">
-          <div class="w-10 h-10 rounded-xl bg-cyan-500/20 border border-cyan-400/40 flex items-center justify-center shrink-0">
-            <Compass class="w-5 h-5 text-cyan-300" />
+          <div
+            class="w-10 h-10 rounded-xl border flex items-center justify-center shrink-0"
+            :class="
+              maintenanceAlertSummary.vencidos > 0
+                ? 'bg-red-500/20 border-red-400/50'
+                : 'bg-amber-500/20 border-amber-400/50'
+            "
+          >
+            <Wrench
+              class="w-5 h-5"
+              :class="maintenanceAlertSummary.vencidos > 0 ? 'text-red-300' : 'text-amber-300'"
+            />
           </div>
           <div class="min-w-0">
-            <span class="block text-[10px] font-extrabold uppercase tracking-wider text-cyan-300">
-              Viagem em andamento · vínculo automático ativo
+            <span
+              class="block text-[10px] font-extrabold uppercase tracking-wider"
+              :class="maintenanceAlertSummary.vencidos > 0 ? 'text-red-300' : 'text-amber-300'"
+            >
+              {{
+                maintenanceAlertSummary.vencidos > 0
+                  ? `${maintenanceAlertSummary.vencidos} manutenção(ões) vencida(s)`
+                  : `${maintenanceAlertSummary.atencao} alerta(s) de manutenção`
+              }}
             </span>
             <span class="block text-sm font-extrabold text-slate-50 truncate">
-              {{ activeTrip.titulo }}
+              {{ maintenanceAlertSummary.proximoAlerta?.plan.nome }}
             </span>
           </div>
         </div>
-        <ChevronRight class="w-4 h-4 text-cyan-300 shrink-0" />
+        <ChevronRight
+          class="w-4 h-4 shrink-0"
+          :class="maintenanceAlertSummary.vencidos > 0 ? 'text-red-300' : 'text-amber-300'"
+        />
       </NuxtLink>
-
-      <!-- KPIs calculados deterministicamente por veiculo_id -->
       <section class="grid grid-cols-2 gap-2.5">
         <div class="rounded-2xl bg-slate-900 border border-slate-800 p-3.5">
           <p class="text-[11px] font-bold uppercase tracking-wide text-slate-400">
             Último Odômetro
           </p>
           <p class="mt-1 text-lg font-extrabold text-slate-50 tabular-nums">
-            {{ summary.ultimoOdoKm !== null ? `${summary.ultimoOdoKm.toLocaleString('pt-BR')} km` : '—' }}
+            {{ unifiedCurrentOdoKm !== null ? `${unifiedCurrentOdoKm.toLocaleString('pt-BR')} km` : '—' }}
           </p>
           <p class="text-[11px] text-slate-400 tabular-nums">
             Medido: {{ summary.distanciaTotalKm.toLocaleString('pt-BR') }} km

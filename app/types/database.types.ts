@@ -350,6 +350,82 @@ export type Database = {
           },
         ]
       }
+      manutencoes: {
+        Row: {
+          categoria: string
+          comprovante_url: string | null
+          created_at: string
+          data_realizacao: string
+          garantia_carimbada: boolean
+          id: string
+          marco_km: number | null
+          observacoes: string | null
+          odo_km: number
+          oficina_nome: string | null
+          plano_id: string | null
+          tipo: string
+          titulo: string
+          updated_at: string
+          user_id: string
+          valor_total: number
+          veiculo_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          categoria?: string
+          comprovante_url?: string | null
+          created_at?: string
+          data_realizacao: string
+          garantia_carimbada?: boolean
+          id?: string
+          marco_km?: number | null
+          observacoes?: string | null
+          odo_km: number
+          oficina_nome?: string | null
+          plano_id?: string | null
+          tipo?: string
+          titulo: string
+          updated_at?: string
+          user_id: string
+          valor_total?: number
+          veiculo_id: string
+        }
+        Update: {
+          categoria?: string
+          comprovante_url?: string | null
+          created_at?: string
+          data_realizacao?: string
+          garantia_carimbada?: boolean
+          id?: string
+          marco_km?: number | null
+          observacoes?: string | null
+          odo_km?: number
+          oficina_nome?: string | null
+          plano_id?: string | null
+          tipo?: string
+          titulo?: string
+          updated_at?: string
+          user_id?: string
+          valor_total?: number
+          veiculo_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "manutencoes_plano_id_fkey"
+            columns: ["plano_id"]
+            isOneToOne: false
+            referencedRelation: "planos_manutencao"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "manutencoes_veiculo_id_fkey"
+            columns: ["veiculo_id"]
+            isOneToOne: false
+            referencedRelation: "veiculos"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       paradas_viagem: {
         Row: {
           checkin_em: string | null
@@ -459,6 +535,84 @@ export type Database = {
           updated_at?: string
         }
         Relationships: []
+      }
+      planos_manutencao: {
+        Row: {
+          ativo: boolean
+          categoria: string
+          created_at: string
+          especificacao: string | null
+          id: string
+          intervalo_km: number | null
+          intervalo_meses: number | null
+          nome: string
+          ordem: number
+          primeiro_marco_km: number | null
+          primeiro_prazo_meses: number | null
+          severo_reduz_metade: boolean
+          tipo_regra: string
+          tolerancia_dias: number
+          tolerancia_km: number
+          tolerancia_primeiro_dias: number
+          tolerancia_primeiro_km: number
+          updated_at: string
+          user_id: string
+          veiculo_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          ativo?: boolean
+          categoria?: string
+          created_at?: string
+          especificacao?: string | null
+          id?: string
+          intervalo_km?: number | null
+          intervalo_meses?: number | null
+          nome: string
+          ordem?: number
+          primeiro_marco_km?: number | null
+          primeiro_prazo_meses?: number | null
+          severo_reduz_metade?: boolean
+          tipo_regra: string
+          tolerancia_dias?: number
+          tolerancia_km?: number
+          tolerancia_primeiro_dias?: number
+          tolerancia_primeiro_km?: number
+          updated_at?: string
+          user_id: string
+          veiculo_id: string
+        }
+        Update: {
+          ativo?: boolean
+          categoria?: string
+          created_at?: string
+          especificacao?: string | null
+          id?: string
+          intervalo_km?: number | null
+          intervalo_meses?: number | null
+          nome?: string
+          ordem?: number
+          primeiro_marco_km?: number | null
+          primeiro_prazo_meses?: number | null
+          severo_reduz_metade?: boolean
+          tipo_regra?: string
+          tolerancia_dias?: number
+          tolerancia_km?: number
+          tolerancia_primeiro_dias?: number
+          tolerancia_primeiro_km?: number
+          updated_at?: string
+          user_id?: string
+          veiculo_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "planos_manutencao_veiculo_id_fkey"
+            columns: ["veiculo_id"]
+            isOneToOne: false
+            referencedRelation: "veiculos"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       uso_ia: {
         Row: {

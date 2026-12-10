@@ -230,38 +230,50 @@ export default defineEventHandler(async (event) => {
     })
   }
 
-  const [vehiclesRes, entriesRes, tripsRes, stopsRes, expensesRes] = await Promise.all([
-    supabase
-      .from('veiculos')
-      .select('*')
-      .eq('user_id', uid)
-      .order('is_default', { ascending: false })
-      .order('created_at', { ascending: true }),
-    supabase
-      .from('abastecimentos')
-      .select(
-        'id, veiculo_id, viagem_id, data_hora, odo_km, litros, preco_litro, valor_pago, tanque_cheio, tipo_combustivel, falta_painel, posto_nome, observacoes, pressao_dianteiro_psi, pressao_traseiro_psi, bateria_volts, avg_painel, foto_bomba_url, foto_painel_url, sync_status, created_at',
-      )
-      .eq('user_id', uid)
-      .order('data_hora', { ascending: true })
-      .order('odo_km', { ascending: true, nullsFirst: false }),
-    supabase
-      .from('viagens')
-      .select('*')
-      .eq('user_id', uid)
-      .order('created_at', { ascending: false }),
-    supabase
-      .from('paradas_viagem')
-      .select('*')
-      .eq('user_id', uid)
-      .order('dia_numero', { ascending: true })
-      .order('ordem', { ascending: true }),
-    supabase
-      .from('gastos_viagem')
-      .select('*')
-      .eq('user_id', uid)
-      .order('data_hora', { ascending: false }),
-  ])
+  const [vehiclesRes, entriesRes, tripsRes, stopsRes, expensesRes, maintPlansRes, maintRes] =
+    await Promise.all([
+      supabase
+        .from('veiculos')
+        .select('*')
+        .eq('user_id', uid)
+        .order('is_default', { ascending: false })
+        .order('created_at', { ascending: true }),
+      supabase
+        .from('abastecimentos')
+        .select(
+          'id, veiculo_id, viagem_id, data_hora, odo_km, litros, preco_litro, valor_pago, tanque_cheio, tipo_combustivel, falta_painel, posto_nome, observacoes, pressao_dianteiro_psi, pressao_traseiro_psi, bateria_volts, avg_painel, foto_bomba_url, foto_painel_url, sync_status, created_at',
+        )
+        .eq('user_id', uid)
+        .order('data_hora', { ascending: true })
+        .order('odo_km', { ascending: true, nullsFirst: false }),
+      supabase
+        .from('viagens')
+        .select('*')
+        .eq('user_id', uid)
+        .order('created_at', { ascending: false }),
+      supabase
+        .from('paradas_viagem')
+        .select('*')
+        .eq('user_id', uid)
+        .order('dia_numero', { ascending: true })
+        .order('ordem', { ascending: true }),
+      supabase
+        .from('gastos_viagem')
+        .select('*')
+        .eq('user_id', uid)
+        .order('data_hora', { ascending: false }),
+      supabase
+        .from('planos_manutencao')
+        .select('*')
+        .eq('user_id', uid)
+        .order('ordem', { ascending: true }),
+      supabase
+        .from('manutencoes')
+        .select('*')
+        .eq('user_id', uid)
+        .order('data_realizacao', { ascending: false })
+        .order('odo_km', { ascending: false }),
+    ])
 
   if (vehiclesRes.error) {
     throw vehiclesRes.error
@@ -276,6 +288,8 @@ export default defineEventHandler(async (event) => {
     trips: tripsRes.error ? [] : (tripsRes.data ?? []),
     tripStops: stopsRes.error ? [] : (stopsRes.data ?? []),
     tripExpenses: expensesRes.error ? [] : (expensesRes.data ?? []),
+    maintenancePlans: maintPlansRes.error ? [] : (maintPlansRes.data ?? []),
+    maintenances: maintRes.error ? [] : (maintRes.data ?? []),
     activeVehicleId: activeVehicleId ?? conversation.veiculo_id,
     timeZone: userTimeZone,
   }
