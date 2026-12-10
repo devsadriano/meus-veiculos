@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { sanitizeAiTripPlan } from '../app/utils/tripAiPlan'
+import { sanitizeAiHelpLevel, sanitizeAiTripPlan } from '../app/utils/tripAiPlan'
 
 describe('sanitizeAiTripPlan', () => {
   it('sanitiza resposta válida completa e ordena paradas por dia', () => {
@@ -86,14 +86,14 @@ describe('sanitizeAiTripPlan', () => {
     expect(invalidEnums.checklist).toEqual([{ categoria: 'geral', titulo: 'Levar água' }])
   })
 
-  it('limita o máximo de 40 paradas e 20 itens no checklist', () => {
-    const manyStops = Array.from({ length: 55 }, (_, i) => ({
+  it('limita o máximo de 60 paradas e 25 itens no checklist', () => {
+    const manyStops = Array.from({ length: 70 }, (_, i) => ({
       dia_numero: (i % 5) + 1,
       titulo: `Parada ${i + 1}`,
       tipo: 'parada',
       km_previsto: i * 50,
     }))
-    const manyChecks = Array.from({ length: 30 }, (_, i) => ({
+    const manyChecks = Array.from({ length: 35 }, (_, i) => ({
       categoria: 'geral',
       titulo: `Item ${i + 1}`,
     }))
@@ -104,8 +104,18 @@ describe('sanitizeAiTripPlan', () => {
       checklist: manyChecks,
     })
 
-    expect(result.paradas).toHaveLength(40)
-    expect(result.checklist).toHaveLength(20)
+    expect(result.paradas).toHaveLength(60)
+    expect(result.checklist).toHaveLength(25)
+  })
+})
+
+describe('sanitizeAiHelpLevel', () => {
+  it('normaliza níveis válidos e aplica fallback médio para valores inválidos', () => {
+    expect(sanitizeAiHelpLevel('basico')).toBe('basico')
+    expect(sanitizeAiHelpLevel('MEDIO')).toBe('medio')
+    expect(sanitizeAiHelpLevel(' avancado ')).toBe('avancado')
+    expect(sanitizeAiHelpLevel('extremo')).toBe('medio')
+    expect(sanitizeAiHelpLevel(null)).toBe('medio')
   })
 })
 

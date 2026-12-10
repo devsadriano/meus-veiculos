@@ -5,6 +5,46 @@ import {
   type TripStopType,
 } from './tripHelpers'
 
+export type AiTripHelpLevel = 'basico' | 'medio' | 'avancado'
+
+export interface AiTripHelpLevelOption {
+  value: AiTripHelpLevel
+  label: string
+  subtitle: string
+  description: string
+}
+
+export const AI_TRIP_HELP_LEVEL_OPTIONS: ReadonlyArray<AiTripHelpLevelOption> = [
+  {
+    value: 'basico',
+    label: 'Básico',
+    subtitle: 'Fiel ao plano',
+    description: 'Apenas estrutura fielmente o texto ou PDF sem inventar paradas extras.',
+  },
+  {
+    value: 'medio',
+    label: 'Médio',
+    subtitle: 'Completar',
+    description: 'Mantém 100% do seu plano e completa abastecimentos pela autonomia, GPS e checklist.',
+  },
+  {
+    value: 'avancado',
+    label: 'Avançado',
+    subtitle: 'Guia completo',
+    description: 'Segue suas regras e enriquece com mirantes, paradas de descanso, dicas de estrada e checklist detalhado.',
+  },
+]
+
+const VALID_HELP_LEVELS = new Set<string>(AI_TRIP_HELP_LEVEL_OPTIONS.map((o) => o.value))
+
+export function sanitizeAiHelpLevel(value: unknown): AiTripHelpLevel {
+  if (typeof value !== 'string') {
+    return 'medio'
+  }
+  const normalized = value.trim().toLowerCase()
+  return VALID_HELP_LEVELS.has(normalized) ? (normalized as AiTripHelpLevel) : 'medio'
+}
+
 export interface AiTripStopPlan {
   dia_numero: number
   titulo: string
@@ -34,8 +74,8 @@ const VALID_CHECKLIST_CATEGORIES = new Set<string>(
   TRIP_CHECKLIST_CATEGORY_OPTIONS.map((o) => o.value),
 )
 
-const MAX_STOPS = 40
-const MAX_CHECKLIST_ITEMS = 20
+const MAX_STOPS = 60
+const MAX_CHECKLIST_ITEMS = 25
 
 function cleanText(value: unknown, maxLength: number): string | null {
   if (typeof value !== 'string') {
@@ -82,7 +122,7 @@ export function sanitizeAiTripPlan(raw: unknown): AiTripPlanResult {
   const origem = cleanText(obj.origem, 120)
   const destino = cleanText(obj.destino, 120)
   const km_estimado = cleanNonNegativeInt(obj.km_estimado)
-  const observacoes = cleanText(obj.observacoes, 400)
+  const observacoes = cleanText(obj.observacoes, 800)
 
   const rawStops = Array.isArray(obj.paradas) ? obj.paradas : []
   const validStops: Array<{ index: number; stop: AiTripStopPlan }> = []
@@ -111,7 +151,7 @@ export function sanitizeAiTripPlan(raw: unknown): AiTripPlanResult {
         tipo,
         km_previsto: cleanNonNegativeInt(stopObj.km_previsto),
         local_busca: cleanText(stopObj.local_busca, 120),
-        observacoes: cleanText(stopObj.observacoes, 200),
+        observacoes: cleanText(stopObj.observacoes, 300),
       },
     })
   }

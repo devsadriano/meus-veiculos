@@ -1,6 +1,11 @@
 import { GoogleGenAI, Type } from '@google/genai'
 import { serverSupabaseUser } from '#supabase/server'
-import { sanitizeAiTripPlan, type AiTripPlanResult } from '~/utils/tripAiPlan'
+import {
+  sanitizeAiHelpLevel,
+  sanitizeAiTripPlan,
+  type AiTripHelpLevel,
+  type AiTripPlanResult,
+} from '~/utils/tripAiPlan'
 import {
   callGeminiWithRetry,
   enforceAiQuota,
@@ -24,6 +29,9 @@ interface PlanTripRequestBody {
   prompt?: string
   dias?: number | null
   estilo?: string | null
+  helpLevel?: string | null
+  pdfBase64?: string | null
+  pdfFileName?: string | null
   vehicleContext?: VehicleContextInput | null
 }
 
@@ -32,10 +40,19 @@ interface GeminiModelAttempt {
   thinkingConfig?: { thinkingBudget: number }
 }
 
+const MAX_PROMPT_LENGTH = 12_000
+const MAX_PDF_BASE64_LENGTH = 4_200_000
+
 const PLANNER_MODEL_ATTEMPTS: GeminiModelAttempt[] = [
   { model: 'gemini-3.5-flash-lite' },
   { model: 'gemini-3.5-flash', thinkingConfig: { thinkingBudget: 0 } },
 ]
+
+const TEMPERATURE_BY_LEVEL: Record<AiTripHelpLevel, number> = {
+  basico: 0.15,
+  medio: 0.3,
+  avancado: 0.45,
+}
 
 function extractReadableGeminiError(err: unknown): string {
   const raw = err instanceof Error ? err.message : 'Falha ao montar roteiro com Gemini Flash.'
@@ -72,6 +89,43 @@ function stripJsonCodeFences(raw: string): string {
     .trim()
 }
 
+function stripPdfDataUrlPrefix(raw: string): string {
+  const commaIdx = raw.indexOf(',')
+  if (raw.startsWith('data:') && commaIdx !== -1) {
+    return raw.slice(commaIdx + 1).trim()
+  }
+  return raw.trim()
+}
+
+function buildLevelInstructions(helpLevel: AiTripHelpLevel): string {
+  switch (helpLevel) {
+    case 'basico':
+      return [
+        'NÍVEL DE AJUDA ESCOLHIDO: BÁSICO (FIEL AO PLANO).',
+        '- Transcreva e estruture FIELMENTE o plano fornecido no texto e/ou PDF sem inventar nem adicionar paradas extras.',
+        '- Preserve os dias (dia_numero), a ordem exata, os títulos, as hospedagens, as quilometragens informadas e as observações originais do plano.',
+        '- Preencha apenas local_busca (cidade/ponto pesquisável no Google Maps e Waze) quando identificável pelo nome da parada.',
+        '- No checklist, inclua APENAS itens explicitamente mencionados no texto/PDF do usuário; se o plano não listar checklist, retorne checklist: [].',
+      ].join('\n')
+    case 'avancado':
+      return [
+        'NÍVEL DE AJUDA ESCOLHIDO: AVANÇADO (GUIA COMPLETO DE ESTRADA).',
+        '- Mantenha 100% das paradas, dias, cidades e regras obrigatórias definidas no texto/PDF, sem omitir nem contrariar nada do plano original.',
+        '- Enriquecer o roadbook como guia rodoviário experiente: sugira mirantes/pontos turísticos relevantes na rota ("ponto_turistico"), paradas de descanso/café ("descanso"), sugestões práticas de região/pernoite ("hospedagem" se não estiver definida), alertas de serra/pedágios/rodovias e paradas estratégicas de "abastecimento" compatíveis com a autonomia e combustível do veículo.',
+        '- Monte um checklist detalhado e completo de 8 a 12 itens sob medida para o veículo, duração e clima/região da viagem.',
+        '- Em observacoes gerais da viagem, dê dicas práticas de estrada, serra, pedágios e combustível, lembrando que estimativas extras devem ser conferidas no GPS.',
+      ].join('\n')
+    default:
+      return [
+        'NÍVEL DE AJUDA ESCOLHIDO: MÉDIO (COMPLETAR E PROTEGER AUTONOMIA).',
+        '- Mantenha 100% das paradas, dias, cidades, hospedagens e regras definidas no texto e/ou PDF do usuário.',
+        '- Complete apenas as lacunas: estime km_estimado/km_previsto quando faltarem, preencha local_busca pesquisável para Google Maps e Waze, e insira paradas de "abastecimento" apenas onde algum trecho ultrapassar a autonomia segura do veículo.',
+        '- Monte um checklist enxuto e prático de 5 a 8 itens adequado ao tipo do veículo e ao roteiro.',
+        '- Em observacoes gerais da viagem, inclua dicas breves de abastecimento/autonomia e indique que valores estimados devem ser conferidos no GPS.',
+      ].join('\n')
+  }
+}
+
 export default defineEventHandler(async (event): Promise<AiTripPlanResult> => {
   const user = await serverSupabaseUser(event)
   if (!user?.sub) {
@@ -94,24 +148,43 @@ export default defineEventHandler(async (event): Promise<AiTripPlanResult> => {
 
   const body = await readBody<PlanTripRequestBody>(event)
   const prompt = typeof body?.prompt === 'string' ? body.prompt.trim() : ''
+  const cleanedPdfBase64 =
+    typeof body?.pdfBase64 === 'string' && body.pdfBase64.trim()
+      ? stripPdfDataUrlPrefix(body.pdfBase64)
+      : ''
 
-  if (prompt.length < 8) {
+  if (cleanedPdfBase64.length > MAX_PDF_BASE64_LENGTH) {
     throw createError({
-      statusCode: 400,
-      statusMessage: 'INVALID_PROMPT',
-      message: 'Descreva a rota desejada com pelo menos 8 caracteres (origem, destino e preferências).',
+      statusCode: 413,
+      statusMessage: 'PDF_TOO_LARGE',
+      message: 'O arquivo PDF excede o limite de 3 MB.',
     })
   }
 
-  if (prompt.length > 1500) {
+  if (!cleanedPdfBase64 && prompt.length < 8) {
+    throw createError({
+      statusCode: 400,
+      statusMessage: 'INVALID_PROMPT',
+      message:
+        'Anexe um PDF de roteiro ou descreva a rota desejada com pelo menos 8 caracteres.',
+    })
+  }
+
+  if (prompt.length > MAX_PROMPT_LENGTH) {
     throw createError({
       statusCode: 400,
       statusMessage: 'PROMPT_TOO_LONG',
-      message: 'A descrição da rota excede o limite de 1.500 caracteres.',
+      message: 'A descrição da rota excede o limite de 12.000 caracteres.',
     })
   }
 
   await enforceAiQuota(event, 'assistente')
+
+  const helpLevel: AiTripHelpLevel = sanitizeAiHelpLevel(body?.helpLevel)
+  const pdfFileName =
+    typeof body?.pdfFileName === 'string' && body.pdfFileName.trim()
+      ? body.pdfFileName.trim().slice(0, 120)
+      : null
 
   const vc = body?.vehicleContext
   const diasSolicitados =
@@ -156,26 +229,41 @@ export default defineEventHandler(async (event): Promise<AiTripPlanResult> => {
   const systemInstruction = [
     'Você é um planejador especialista em roteiros rodoviários e mototurismo no Brasil para o app Meus Veículos.',
     'Responda SEMPRE em português do Brasil, em JSON estrito seguindo o schema.',
-    'Regras para montar a viagem:',
-    '- Crie um título curto e claro para a viagem, identifique origem e destino final, e estime km_estimado total realista.',
-    '- Distribua as paradas cronologicamente usando dia_numero (1, 2, 3...).',
-    '- Comece o Dia 1 com uma parada tipo "saida" e km_previsto = 0.',
-    '- Termine o último dia com uma parada tipo "chegada" e km_previsto próximo ao km_estimado total.',
-    '- Se o veículo tiver autonomia segura informada (ou tanque pequeno), insira paradas intermediárias do tipo "abastecimento" antes que qualquer trecho ultrapasse essa autonomia segura.',
+    'REGRA OBRIGATÓRIA DE FIDELIDADE (em todos os níveis):',
+    '- Siga RIGOROSAMENTE todas as cidades, datas/dias, paradas, hospedagens, horários, rodovias e instruções presentes no texto e/ou no PDF anexado.',
+    '- Nunca renomeie, pule, reordene ou contradiga trechos ou paradas que o usuário já definiu no plano.',
+    buildLevelInstructions(helpLevel),
+    'Regras estruturais de saída:',
+    '- Defina um título claro, origem e destino final, e km_estimado total (exato do plano se informado, ou estimado nos níveis médio/avançado).',
+    '- Distribua as paradas cronologicamente com dia_numero (1, 2, 3...), iniciando com "saida" e terminando com "chegada" quando aplicável.',
     '- Preencha local_busca com cidade/ponto pesquisável no Google Maps e Waze (ex.: "Maringá, PR", "Rota da Serpente, Capão Bonito, SP").',
-    '- Em cada parada, use observacoes curtas e úteis (rodovia, dica de posto, mirante, pernoite).',
-    '- Gere um checklist prático de 5 a 10 itens adequado ao tipo do veículo (moto ou carro) e às condições do roteiro.',
-    '- Em observacoes gerais da viagem, dê dicas breves de estrada/combustível e registre que quilometragens e postos são estimados e devem ser conferidos no GPS.',
-  ].join('\n')
+  ].join('\n\n')
 
   const userMessage = [
-    `Pedido do usuário:\n${prompt}`,
-    diasSolicitados ? `Quantidade de dias desejada: ${diasSolicitados} dia(s).` : 'Duração: defina automaticamente conforme a distância.',
-    estilo ? `Estilo do roteiro: ${estilo}.` : null,
+    prompt ? `Especificações / instruções do usuário:\n${prompt}` : 'Use integralmente o plano de viagem contido no arquivo PDF anexado.',
+    cleanedPdfBase64
+      ? `Documento PDF anexado${pdfFileName ? ` (${pdfFileName})` : ''}: leia todas as páginas e extraia fielmente o plano de viagem.`
+      : null,
+    diasSolicitados
+      ? `Quantidade de dias solicitada: ${diasSolicitados} dia(s) (respeite caso o plano já defina os dias).`
+      : 'Duração: respeite os dias do plano fornecido ou defina automaticamente conforme a distância.',
+    estilo ? `Preferência de estilo: ${estilo}.` : null,
     vehicleLines.length > 0 ? `Dados do veículo ativo:\n${vehicleLines.join('\n')}` : null,
   ]
     .filter(Boolean)
     .join('\n\n')
+
+  const parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [
+    { text: userMessage },
+  ]
+  if (cleanedPdfBase64) {
+    parts.push({
+      inlineData: {
+        mimeType: 'application/pdf',
+        data: cleanedPdfBase64,
+      },
+    })
+  }
 
   const responseSchema = {
     type: Type.OBJECT,
@@ -238,11 +326,11 @@ export default defineEventHandler(async (event): Promise<AiTripPlanResult> => {
       const response = await callGeminiWithRetry(() =>
         ai.models.generateContent({
           model: attempt.model,
-          contents: [{ role: 'user', parts: [{ text: userMessage }] }],
+          contents: [{ role: 'user', parts }],
           config: {
             systemInstruction,
-            temperature: 0.35,
-            maxOutputTokens: 2500,
+            temperature: TEMPERATURE_BY_LEVEL[helpLevel],
+            maxOutputTokens: 5000,
             ...(attempt.thinkingConfig ? { thinkingConfig: attempt.thinkingConfig } : {}),
             responseMimeType: 'application/json',
             responseSchema,
@@ -268,4 +356,3 @@ export default defineEventHandler(async (event): Promise<AiTripPlanResult> => {
     message: extractReadableGeminiError(lastError),
   })
 })
-

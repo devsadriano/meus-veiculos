@@ -3,15 +3,23 @@ import {
   AlertTriangle,
   ArrowLeft,
   Check,
+  FileText,
   LoaderCircle,
   MapPin,
   Plus,
   Sparkles,
   Trash2,
+  Upload,
   X,
 } from 'lucide-vue-next'
 import type { Tables } from '~/types/database.types'
-import type { AiTripChecklistPlan, AiTripPlanResult, AiTripStopPlan } from '~/utils/tripAiPlan'
+import {
+  AI_TRIP_HELP_LEVEL_OPTIONS,
+  type AiTripChecklistPlan,
+  type AiTripHelpLevel,
+  type AiTripPlanResult,
+  type AiTripStopPlan,
+} from '~/utils/tripAiPlan'
 import {
   TRIP_CHECKLIST_CATEGORY_OPTIONS,
   TRIP_STOP_TYPE_OPTIONS,
@@ -34,6 +42,9 @@ const emit = defineEmits<{
 
 const { createTrip } = useTrips()
 
+const MAX_PROMPT_LENGTH = 12_000
+const MAX_PDF_BYTES = 3 * 1024 * 1024
+
 const QUICK_CHIPS = [
   'Rotas cênicas / curvas',
   'Evitar rodar à noite',
@@ -52,6 +63,12 @@ const step = ref<'prompt' | 'review'>('prompt')
 const promptText = ref('')
 const diasSelect = ref<number | null>(null)
 const estiloSelect = ref<string>('Equilibrado')
+const helpLevel = ref<AiTripHelpLevel>('medio')
+const userPickedHelpLevel = ref(false)
+const pdfInputRef = ref<HTMLInputElement | null>(null)
+const pdfFileName = ref<string | null>(null)
+const pdfFileSizeBytes = ref<number>(0)
+const pdfBase64 = ref<string | null>(null)
 const generating = ref(false)
 const saving = ref(false)
 const errorMsg = ref<string | null>(null)
@@ -65,6 +82,32 @@ const draftObservacoes = ref('')
 const draftStops = ref<AiTripStopPlan[]>([])
 const draftChecklist = ref<AiTripChecklistPlan[]>([])
 const includeAiChecklist = ref(true)
+
+const activeHelpOption = computed(() => {
+  return (
+    AI_TRIP_HELP_LEVEL_OPTIONS.find((opt) => opt.value === helpLevel.value) ??
+    AI_TRIP_HELP_LEVEL_OPTIONS[1]!
+  )
+})
+
+const canGenerate = computed(() => {
+  return (
+    props.isOnline &&
+    !generating.value &&
+    (Boolean(pdfBase64.value) || promptText.value.trim().length >= 8)
+  )
+})
+
+const formattedPdfSize = computed(() => {
+  const bytes = pdfFileSizeBytes.value
+  if (bytes <= 0) {
+    return ''
+  }
+  if (bytes >= 1024 * 1024) {
+    return `${(bytes / (1024 * 1024)).toFixed(2).replace('.', ',')} MB`
+  }
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`
+})
 
 watch(
   () => props.modelValue,
@@ -85,12 +128,76 @@ function closeModal() {
   emit('update:modelValue', false)
 }
 
+function selectHelpLevel(level: AiTripHelpLevel) {
+  helpLevel.value = level
+  userPickedHelpLevel.value = true
+}
+
+function clearPdf() {
+  pdfFileName.value = null
+  pdfFileSizeBytes.value = 0
+  pdfBase64.value = null
+  if (pdfInputRef.value) {
+    pdfInputRef.value.value = ''
+  }
+}
+
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        resolve(reader.result)
+      } else {
+        reject(new Error('Não foi possível ler o arquivo PDF.'))
+      }
+    }
+    reader.onerror = () => reject(new Error('Falha ao ler o arquivo PDF selecionado.'))
+    reader.readAsDataURL(file)
+  })
+}
+
+async function handlePdfSelect(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) {
+    return
+  }
+
+  errorMsg.value = null
+  const isPdfMime = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')
+  if (!isPdfMime) {
+    errorMsg.value = 'Selecione um arquivo no formato PDF (.pdf).'
+    return
+  }
+
+  if (file.size > MAX_PDF_BYTES) {
+    errorMsg.value = 'O PDF excede o limite de 3 MB.'
+    return
+  }
+
+  try {
+    const dataUrl = await readFileAsDataUrl(file)
+    pdfBase64.value = dataUrl
+    pdfFileName.value = file.name
+    pdfFileSizeBytes.value = file.size
+
+    if (!userPickedHelpLevel.value) {
+      helpLevel.value = 'basico'
+    }
+  } catch (err) {
+    errorMsg.value = err instanceof Error ? err.message : 'Erro ao carregar o PDF.'
+  }
+}
+
 function appendChip(chip: string) {
   const current = promptText.value.trim()
   if (current.toLowerCase().includes(chip.toLowerCase())) {
     return
   }
-  promptText.value = current ? `${current}\n• ${chip}` : chip
+  const addition = current ? `${current}\n• ${chip}` : chip
+  promptText.value = addition.slice(0, MAX_PROMPT_LENGTH)
 }
 
 function extractFetchError(err: unknown, fallback: string): string {
@@ -115,8 +222,9 @@ async function handleGeneratePlan() {
     errorMsg.value = 'Conecte-se à internet para gerar o roteiro com IA.'
     return
   }
-  if (promptText.value.trim().length < 8) {
-    errorMsg.value = 'Descreva pelo menos origem, destino ou o estilo da viagem (mín. 8 caracteres).'
+  if (!pdfBase64.value && promptText.value.trim().length < 8) {
+    errorMsg.value =
+      'Anexe um PDF de roteiro ou descreva origem, destino e especificações (mín. 8 caracteres).'
     return
   }
 
@@ -130,6 +238,9 @@ async function handleGeneratePlan() {
         prompt: promptText.value.trim(),
         dias: diasSelect.value,
         estilo: estiloSelect.value,
+        helpLevel: helpLevel.value,
+        pdfBase64: pdfBase64.value,
+        pdfFileName: pdfFileName.value,
         vehicleContext: {
           apelido: props.vehicle.apelido,
           marca: props.vehicle.marca,
@@ -224,11 +335,17 @@ async function handleSaveGeneratedTrip() {
       destino: draftDestino.value.trim() || null,
       kmEstimado,
       observacoes: draftObservacoes.value.trim() || null,
-      includeDefaultChecklist: includeAiChecklist.value && (!customChecklist || customChecklist.length === 0),
+      includeDefaultChecklist:
+        includeAiChecklist.value && (!customChecklist || customChecklist.length === 0),
       initialStops: validStops,
       replaceAutoEndpoints: validStops.length > 0,
       customChecklist,
     })
+
+    promptText.value = ''
+    clearPdf()
+    helpLevel.value = 'medio'
+    userPickedHelpLevel.value = false
 
     emit('created', created)
     emit('update:modelValue', false)
@@ -260,7 +377,11 @@ async function handleSaveGeneratedTrip() {
                 {{ step === 'prompt' ? 'Criar rota com IA' : 'Revisar roteiro gerado' }}
               </h2>
               <p class="text-[11px] text-slate-400">
-                {{ step === 'prompt' ? 'Descreva a viagem e a IA monta o roadbook completo' : 'Ajuste o que quiser antes de salvar' }}
+                {{
+                  step === 'prompt'
+                    ? 'Cole seu roteiro ou anexe um PDF e escolha o nível da IA'
+                    : 'Ajuste o que quiser antes de salvar'
+                }}
               </p>
             </div>
           </div>
@@ -285,11 +406,19 @@ async function handleSaveGeneratedTrip() {
         </div>
 
         <!-- ETAPA 1: ESPECIFICAÇÕES DA ROTA -->
-        <div v-if="step === 'prompt'" class="space-y-3.5">
+        <div v-if="step === 'prompt'" class="space-y-3.5 max-h-[75vh] overflow-y-auto pr-0.5">
+          <input
+            ref="pdfInputRef"
+            type="file"
+            accept="application/pdf,.pdf"
+            class="hidden"
+            @change="handlePdfSelect"
+          />
+
           <div class="rounded-2xl bg-slate-950 border border-slate-800 p-3 text-xs text-slate-300 space-y-1">
             <p class="font-bold text-cyan-300 flex items-center gap-1.5">
               <MapPin class="w-3.5 h-3.5 shrink-0" />
-              Baseado no veículo: {{ vehicle.apelido }}
+              Veículo ativo: {{ vehicle.apelido }}
             </p>
             <p class="text-[11px] text-slate-400 leading-relaxed">
               Tanque {{ Number(vehicle.capacidade_tanque_litros).toLocaleString('pt-BR') }} L
@@ -297,25 +426,93 @@ async function handleSaveGeneratedTrip() {
                 (reserva {{ Number(vehicle.reserva_litros).toLocaleString('pt-BR') }} L)
               </span>
               <span v-if="safeAutonomyKm">
-                · Autonomia segura estimada ~{{ Math.round(safeAutonomyKm) }} km para sugerir paradas de combustível.
-              </span>
-              <span v-else>
-                · A IA usará a capacidade do tanque para estimar paradas.
+                · Autonomia segura ~{{ Math.round(safeAutonomyKm) }} km.
               </span>
             </p>
           </div>
 
+          <!-- Upload opcional de PDF -->
           <div class="space-y-1.5">
-            <label for="ai-trip-prompt" class="block text-xs font-semibold text-slate-300">
-              Especificações da viagem *
-            </label>
+            <span class="block text-xs font-semibold text-slate-300">
+              Importar plano em PDF (opcional)
+            </span>
+
+            <button
+              v-if="!pdfFileName"
+              type="button"
+              class="w-full min-h-11 px-3.5 rounded-xl bg-slate-950 border border-dashed border-slate-700 hover:border-cyan-400/60 text-xs font-semibold text-cyan-300 flex items-center justify-center gap-2 transition"
+              @click="pdfInputRef?.click()"
+            >
+              <Upload class="w-4 h-4 shrink-0" />
+              Anexar PDF com roteiro pronto (até 3 MB)
+            </button>
+
+            <div
+              v-else
+              class="rounded-xl bg-cyan-500/10 border border-cyan-400/45 px-3 py-2.5 flex items-center justify-between gap-2"
+            >
+              <div class="flex items-center gap-2 min-w-0">
+                <FileText class="w-4 h-4 text-cyan-300 shrink-0" />
+                <div class="min-w-0">
+                  <p class="text-xs font-bold text-slate-100 truncate">{{ pdfFileName }}</p>
+                  <p class="text-[10px] text-cyan-300">{{ formattedPdfSize }} · PDF pronto para leitura</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                class="min-h-8 min-w-8 rounded-lg bg-slate-900 text-slate-300 hover:text-red-300 flex items-center justify-center shrink-0"
+                aria-label="Remover PDF anexado"
+                @click="clearPdf"
+              >
+                <X class="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          <!-- Nível de ajuda da IA -->
+          <div class="space-y-1.5">
+            <span class="block text-xs font-semibold text-slate-300">
+              Nível de ajuda da IA
+            </span>
+            <div class="grid grid-cols-3 gap-2">
+              <button
+                v-for="opt in AI_TRIP_HELP_LEVEL_OPTIONS"
+                :key="opt.value"
+                type="button"
+                class="min-h-12 px-2 py-2 rounded-xl border text-center transition flex flex-col items-center justify-center"
+                :class="
+                  helpLevel === opt.value
+                    ? 'bg-amber-400/15 border-amber-400 text-amber-200 shadow-xs'
+                    : 'bg-slate-950 border-slate-800 hover:border-slate-600 text-slate-300'
+                "
+                @click="selectHelpLevel(opt.value)"
+              >
+                <span class="text-xs font-extrabold leading-tight">{{ opt.label }}</span>
+                <span class="text-[10px] opacity-80 leading-tight mt-0.5">{{ opt.subtitle }}</span>
+              </button>
+            </div>
+            <p class="text-[11px] text-slate-400 leading-snug">
+              {{ activeHelpOption.description }}
+            </p>
+          </div>
+
+          <!-- Campo ampliado de especificações -->
+          <div class="space-y-1.5">
+            <div class="flex items-center justify-between gap-2">
+              <label for="ai-trip-prompt" class="block text-xs font-semibold text-slate-300">
+                {{ pdfBase64 ? 'Instruções extras sobre o PDF (opcional)' : 'Especificações da viagem *' }}
+              </label>
+              <span class="text-[10px] text-slate-500 tabular-nums">
+                {{ promptText.length.toLocaleString('pt-BR') }} / 12.000
+              </span>
+            </div>
             <textarea
               id="ai-trip-prompt"
               v-model="promptText"
-              rows="4"
-              maxlength="1500"
-              placeholder="Ex.: Quero sair de Campo Grande até Curitiba em 2 dias, dormindo em Maringá e passando pela Rota da Serpente antes de chegar em Curitiba. Prefiro sair cedo e usar gasolina aditivada/premium."
-              class="w-full p-3 rounded-xl bg-slate-950 border border-slate-700 text-sm text-slate-50 placeholder:text-slate-500 focus:outline-none focus:border-amber-400 resize-y"
+              rows="6"
+              maxlength="12000"
+              placeholder="Cole seu roteiro detalhado ou descreva a viagem. Ex.: Sair de Campo Grande até Curitiba em 2 dias, dormindo em Maringá e passando pela Rota da Serpente. Seguir exatamente essas paradas e horários..."
+              class="w-full min-h-36 p-3 rounded-xl bg-slate-950 border border-slate-700 text-sm text-slate-50 placeholder:text-slate-500 focus:outline-none focus:border-amber-400 resize-y leading-relaxed"
             />
             <div class="flex flex-wrap gap-1.5 pt-0.5">
               <button
@@ -363,7 +560,7 @@ async function handleSaveGeneratedTrip() {
 
           <button
             type="button"
-            :disabled="generating || !isOnline || promptText.trim().length < 8"
+            :disabled="!canGenerate"
             class="w-full min-h-12 px-4 rounded-2xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold text-sm flex items-center justify-center gap-2 transition disabled:opacity-45"
             @click="handleGeneratePlan"
           >
@@ -583,4 +780,3 @@ async function handleSaveGeneratedTrip() {
     </div>
   </Teleport>
 </template>
-
