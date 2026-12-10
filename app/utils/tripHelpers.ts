@@ -203,13 +203,69 @@ export function buildGoogleMapsRouteUrl(
     return null
   }
 
-  const waypoints = stopNames
-    .filter(
-      (name) =>
-        name.toLowerCase() !== origin.toLowerCase() &&
-        name.toLowerCase() !== destination.toLowerCase(),
-    )
-    .slice(0, 9)
+  const seenWaypoints = new Set<string>([origin.toLowerCase(), destination.toLowerCase()])
+  const waypoints: string[] = []
+  for (const name of stopNames) {
+    const key = name.toLowerCase()
+    if (seenWaypoints.has(key)) {
+      continue
+    }
+    seenWaypoints.add(key)
+    waypoints.push(name)
+    if (waypoints.length >= 9) {
+      break
+    }
+  }
+
+  const params = new URLSearchParams({
+    api: '1',
+    origin,
+    destination,
+    travelmode: 'driving',
+  })
+
+  if (waypoints.length > 0) {
+    params.set('waypoints', waypoints.join('|'))
+  }
+
+  return `https://www.google.com/maps/dir/?${params.toString()}`
+}
+
+export function buildGoogleMapsDayRouteUrl(dayStops: readonly TripStopRecord[]): string | null {
+  const ordered = groupStopsByDay(dayStops).flatMap((g) => g.stops)
+  const rawNames = ordered
+    .map((s) => s.local_busca?.trim() || s.titulo.trim())
+    .filter((name) => name.length > 0)
+
+  const distinctSequential: string[] = []
+  for (const name of rawNames) {
+    const prev = distinctSequential[distinctSequential.length - 1]
+    if (prev && prev.toLowerCase() === name.toLowerCase()) {
+      continue
+    }
+    distinctSequential.push(name)
+  }
+
+  if (distinctSequential.length < 2) {
+    return null
+  }
+
+  const origin = distinctSequential[0]!
+  const destination = distinctSequential[distinctSequential.length - 1]!
+  const seenWaypoints = new Set<string>([origin.toLowerCase(), destination.toLowerCase()])
+  const waypoints: string[] = []
+
+  for (const name of distinctSequential.slice(1, -1)) {
+    const key = name.toLowerCase()
+    if (seenWaypoints.has(key)) {
+      continue
+    }
+    seenWaypoints.add(key)
+    waypoints.push(name)
+    if (waypoints.length >= 9) {
+      break
+    }
+  }
 
   const params = new URLSearchParams({
     api: '1',

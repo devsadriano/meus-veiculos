@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { FuelEntryRecord } from '../app/utils/fuelCalculations'
 import {
   analyzeRoadbookAutonomy,
+  buildGoogleMapsDayRouteUrl,
   buildGoogleMapsRouteUrl,
   buildStopNavigationLinks,
   buildTripShareText,
@@ -102,11 +103,28 @@ describe('groupStopsByDay, Google Maps e Autonomia', () => {
   it('gera URL de rota do Google Maps com waypoints intermediários e links Waze/Maps por parada', () => {
     const routeUrl = buildGoogleMapsRouteUrl(
       { origem: 'Campo Grande', destino: 'Curitiba' },
-      stops,
+      [
+        ...stops,
+        makeStop({ id: 's5', dia_numero: 2, ordem: 3, titulo: 'Maringá' }),
+      ],
     )
     expect(routeUrl).toContain('origin=Campo+Grande')
     expect(routeUrl).toContain('destination=Curitiba')
-    expect(routeUrl).toContain('waypoints=Maring')
+    expect(routeUrl).toContain('waypoints=Maring%C3%A1%7CRota+da+Serpente')
+
+    expect(buildGoogleMapsDayRouteUrl([])).toBeNull()
+    expect(buildGoogleMapsDayRouteUrl([makeStop({ id: 's-one', titulo: 'Maringá' })])).toBeNull()
+
+    const dayUrl = buildGoogleMapsDayRouteUrl([
+      makeStop({ id: 'd1', dia_numero: 3, ordem: 1, titulo: 'Saída Maringá', local_busca: 'Maringá, PR' }),
+      makeStop({ id: 'd2', dia_numero: 3, ordem: 2, titulo: 'MAPY', local_busca: 'Mauá da Serra, PR' }),
+      makeStop({ id: 'd3', dia_numero: 3, ordem: 3, titulo: 'Rota 218', local_busca: 'Carlópolis, PR' }),
+      makeStop({ id: 'd4', dia_numero: 3, ordem: 4, titulo: 'Ponta Grossa', local_busca: 'Ponta Grossa, PR' }),
+    ])
+    expect(dayUrl).toContain('origin=Maring')
+    expect(dayUrl).toContain('destination=Ponta+Grossa')
+    expect(dayUrl).toContain('waypoints=Mau')
+    expect(dayUrl).toContain('Carl')
 
     const nav = buildStopNavigationLinks(
       makeStop({ titulo: 'Rota Biker 1', latitude: -24.1234, longitude: -49.5678 }),

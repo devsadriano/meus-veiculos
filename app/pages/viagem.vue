@@ -39,6 +39,7 @@ import {
   TRIP_CHECKLIST_CATEGORY_OPTIONS,
   TRIP_STOP_TYPE_OPTIONS,
   analyzeRoadbookAutonomy,
+  buildGoogleMapsDayRouteUrl,
   buildGoogleMapsRouteUrl,
   buildStopNavigationLinks,
   buildWazeTripNavigation,
@@ -1179,13 +1180,25 @@ useHead({
 
           <div v-else class="space-y-4">
             <div v-for="group in groupedStopsByDay" :key="group.dayNumber" class="space-y-2.5">
-              <div class="flex items-center justify-between px-1">
+              <div class="flex items-center justify-between gap-2 px-1">
                 <span class="text-xs font-extrabold uppercase tracking-wider text-cyan-300">
                   Dia {{ group.dayNumber }}
                 </span>
-                <span class="text-[11px] text-slate-500">
-                  {{ group.stops.length }} parada(s)
-                </span>
+                <div class="flex items-center gap-2">
+                  <span class="text-[11px] text-slate-500">
+                    {{ group.stops.length }} parada(s)
+                  </span>
+                  <a
+                    v-if="buildGoogleMapsDayRouteUrl(group.stops)"
+                    :href="buildGoogleMapsDayRouteUrl(group.stops)!"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-700 hover:border-cyan-400/60 text-[11px] font-bold text-cyan-300 inline-flex items-center gap-1 transition"
+                  >
+                    Maps Dia {{ group.dayNumber }}
+                    <ExternalLink class="w-3 h-3" />
+                  </a>
+                </div>
               </div>
 
               <ul class="space-y-2.5">

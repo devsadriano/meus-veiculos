@@ -234,7 +234,11 @@ export default defineEventHandler(async (event): Promise<AiTripPlanResult> => {
     '- Nunca renomeie, pule, reordene ou contradiga trechos ou paradas que o usuário já definiu no plano.',
     buildLevelInstructions(helpLevel),
     'Regras estruturais de saída:',
-    '- Defina um título claro, origem e destino final, e km_estimado total (exato do plano se informado, ou estimado nos níveis médio/avançado).',
+    '- Defina um título claro, origem e destino final.',
+    '- km_estimado deve ser SEMPRE a distância total a rodar na viagem (soma dos trechos, ex.: 1570 km). NUNCA use leitura de odômetro final/ODO acumulado do veículo (ex.: 4391 km) em km_estimado.',
+    '- km_previsto de cada parada deve ser SEMPRE a distância acumulada crescente desde o km 0 da partida da viagem até aquela parada (incluindo os dias seguintes: Dia 2, Dia 3, Dia 4 continuam somando a partir do km final do dia anterior). NUNCA coloque o km isolado de um trecho nem volte a zerar km_previsto nos dias seguintes.',
+    '- Sempre que o texto ou PDF informar horários previstos (ex.: "05h39–06h15", "~12h51") ou horários de funcionamento/expediente (ex.: "Abre 06h–22h", "Aberto 24h", "Fecha na segunda", "Oficina 08h30–18h00"), inclua esses horários no início de observacoes da parada correspondente. Preserve também alertas críticos (ex.: tolerância de revisão, fuso horário, risco de pane seca) nas observacoes gerais da viagem.',
+    '- Quando uma parada no plano indicar abastecimento obrigatório ou estratégico (mesmo que também seja restaurante/café), defina tipo como "abastecimento" para que o alerta de autonomia do app contabilize o reabastecimento.',
     '- Distribua as paradas cronologicamente com dia_numero (1, 2, 3...), iniciando com "saida" e terminando com "chegada" quando aplicável.',
     '- Preencha local_busca com cidade/ponto pesquisável no Google Maps e Waze (ex.: "Maringá, PR", "Rota da Serpente, Capão Bonito, SP").',
   ].join('\n\n')
