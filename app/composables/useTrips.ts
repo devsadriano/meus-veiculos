@@ -1,14 +1,26 @@
 import type { Database } from '~/types/database.types'
 import {
   getDefaultChecklistPreset,
+  groupStopsByDay,
   type TripChecklistCategory,
   type TripChecklistRecord,
+  type TripExpenseCategory,
+  type TripExpenseRecord,
+  type TripPhotoRecord,
   type TripRecord,
   type TripStopRecord,
   type TripStopType,
 } from '~/utils/tripHelpers'
 
 const TRIPS_CACHE_PREFIX = 'meus_veiculos:cache:trips:'
+const STORAGE_BUCKET = 'viagens-fotos'
+
+export interface InitialTripStopInput {
+  titulo: string
+  tipo: TripStopType
+  diaNumero: number
+  kmPrevisto?: number | null
+}
 
 function readTripsCache(uid: string, vehicleId: string): TripRecord[] | null {
   if (!import.meta.client || !uid || !vehicleId) {
@@ -59,6 +71,8 @@ export function useTrips() {
   const supabase = useSupabaseClient<Database>()
   const { effectiveUserId: userId } = useOfflineUserId()
   const { activeVehicle } = useActiveVehicle()
+  const { isOnline } = useNetworkStatus()
+  const { uploadTripPhoto, enqueueStopCheckin, enqueueTripPhoto } = useTripQueue()
 
   const trips = useState<TripRecord[]>('trips:list', () => [])
   const loadedVehicleId = useState<string | null>('trips:loaded-vehicle-id', () => null)
@@ -67,6 +81,12 @@ export function useTrips() {
     'trips:checklists-by-trip',
     () => ({}),
   )
+  const photosByTrip = useState<Record<string, TripPhotoRecord[]>>('trips:photos-by-trip', () => ({}))
+  const expensesByTrip = useState<Record<string, TripExpenseRecord[]>>(
+    'trips:expenses-by-trip',
+    () => ({}),
+  )
+  const signedPhotoUrls = useState<Record<string, string>>('trips:signed-photo-urls', () => ({}))
   const loading = useState<boolean>('trips:loading', () => false)
   const loadingDetails = useState<boolean>('trips:loading-details', () => false)
   const error = useState<string | null>('trips:error', () => null)
@@ -131,6 +151,28 @@ export function useTrips() {
     }
   }
 
+  async function hydrateSignedUrls(photos: TripPhotoRecord[]) {
+    const paths = photos.map((p) => p.foto_url).filter((p) => p && !signedPhotoUrls.value[p])
+    if (paths.length === 0) {
+      return
+    }
+    try {
+      const { data } = await supabase.storage.from(STORAGE_BUCKET).createSignedUrls(paths, 1800)
+      if (!data) {
+        return
+      }
+      const next = { ...signedPhotoUrls.value }
+      for (const item of data) {
+        if (item.path && item.signedUrl) {
+          next[item.path] = item.signedUrl
+        }
+      }
+      signedPhotoUrls.value = next
+    } catch {
+      // Ignora erro pontual ao gerar URLs assinadas
+    }
+  }
+
   async function fetchTripDetails(tripId: string): Promise<void> {
     const uid = userId.value
     if (!uid || !tripId) {
@@ -143,12 +185,13 @@ export function useTrips() {
     loadingDetails.value = true
     error.value = null
     try {
-      const [stopsRes, checkRes] = await Promise.all([
+      const [stopsRes, checkRes, photosRes, expensesRes] = await Promise.all([
         supabase
           .from('paradas_viagem')
           .select('*')
           .eq('user_id', uid)
           .eq('viagem_id', tripId)
+          .order('dia_numero', { ascending: true })
           .order('ordem', { ascending: true })
           .order('created_at', { ascending: true }),
         supabase
@@ -159,6 +202,18 @@ export function useTrips() {
           .order('concluido', { ascending: true })
           .order('ordem', { ascending: true })
           .order('created_at', { ascending: true }),
+        supabase
+          .from('fotos_viagem')
+          .select('*')
+          .eq('user_id', uid)
+          .eq('viagem_id', tripId)
+          .order('capturada_em', { ascending: true }),
+        supabase
+          .from('gastos_viagem')
+          .select('*')
+          .eq('user_id', uid)
+          .eq('viagem_id', tripId)
+          .order('data_hora', { ascending: false }),
       ])
 
       if (stopsRes.error) {
@@ -168,6 +223,9 @@ export function useTrips() {
         throw checkRes.error
       }
 
+      const photoRows = photosRes.error ? [] : (photosRes.data ?? [])
+      const expenseRows = expensesRes.error ? [] : (expensesRes.data ?? [])
+
       stopsByTrip.value = {
         ...stopsByTrip.value,
         [tripId]: stopsRes.data ?? [],
@@ -175,6 +233,18 @@ export function useTrips() {
       checklistsByTrip.value = {
         ...checklistsByTrip.value,
         [tripId]: checkRes.data ?? [],
+      }
+      photosByTrip.value = {
+        ...photosByTrip.value,
+        [tripId]: photoRows,
+      }
+      expensesByTrip.value = {
+        ...expensesByTrip.value,
+        [tripId]: expenseRows,
+      }
+
+      if (photoRows.length > 0) {
+        await hydrateSignedUrls(photoRows)
       }
     } catch (err) {
       error.value = err instanceof Error ? err.message : 'Erro ao carregar detalhes da viagem.'
@@ -192,6 +262,7 @@ export function useTrips() {
     kmEstimado?: number | null
     observacoes?: string | null
     includeDefaultChecklist?: boolean
+    initialStops?: InitialTripStopInput[]
   }): Promise<TripRecord> {
     const uid = userId.value
     if (!uid) {
@@ -217,19 +288,87 @@ export function useTrips() {
       throw insertError ?? new Error('Não foi possível criar a viagem.')
     }
 
-    if (params.includeDefaultChecklist) {
-      const preset = getDefaultChecklistPreset(params.vehicleType)
-      await supabase.from('checklists').insert(
-        preset.map((item) => ({
+    const extraStops = (params.initialStops ?? []).filter((s) => s.titulo.trim().length > 0)
+    const stopsToInsert: Array<{
+      user_id: string
+      veiculo_id: string
+      viagem_id: string
+      ordem: number
+      dia_numero: number
+      titulo: string
+      tipo: TripStopType
+      km_previsto: number | null
+    }> = []
+
+    if (created.origem || extraStops.length > 0 || created.destino) {
+      let orderIdx = 1
+      if (created.origem) {
+        stopsToInsert.push({
           user_id: uid,
           veiculo_id: params.veiculoId,
           viagem_id: created.id,
-          categoria: item.categoria,
-          titulo: item.titulo,
-          ordem: item.ordem,
-          concluido: false,
-        })),
+          ordem: orderIdx++,
+          dia_numero: 1,
+          titulo: created.origem,
+          tipo: 'saida',
+          km_previsto: 0,
+        })
+      }
+
+      let maxDay = 1
+      for (const item of extraStops) {
+        const day = item.diaNumero >= 1 ? item.diaNumero : 1
+        maxDay = Math.max(maxDay, day)
+        stopsToInsert.push({
+          user_id: uid,
+          veiculo_id: params.veiculoId,
+          viagem_id: created.id,
+          ordem: orderIdx++,
+          dia_numero: day,
+          titulo: item.titulo.trim(),
+          tipo: item.tipo,
+          km_previsto: item.kmPrevisto ?? null,
+        })
+      }
+
+      if (created.destino) {
+        stopsToInsert.push({
+          user_id: uid,
+          veiculo_id: params.veiculoId,
+          viagem_id: created.id,
+          ordem: orderIdx++,
+          dia_numero: maxDay,
+          titulo: created.destino,
+          tipo: 'chegada',
+          km_previsto: created.km_estimado ?? null,
+        })
+      }
+    }
+
+    const parallelOps: PromiseLike<unknown>[] = []
+    if (stopsToInsert.length > 0) {
+      parallelOps.push(supabase.from('paradas_viagem').insert(stopsToInsert))
+    }
+
+    if (params.includeDefaultChecklist) {
+      const preset = getDefaultChecklistPreset(params.vehicleType)
+      parallelOps.push(
+        supabase.from('checklists').insert(
+          preset.map((item) => ({
+            user_id: uid,
+            veiculo_id: params.veiculoId,
+            viagem_id: created.id,
+            categoria: item.categoria,
+            titulo: item.titulo,
+            ordem: item.ordem,
+            concluido: false,
+          })),
+        ),
       )
+    }
+
+    if (parallelOps.length > 0) {
+      await Promise.all(parallelOps)
     }
 
     await fetchTrips(params.veiculoId, true)
@@ -257,7 +396,9 @@ export function useTrips() {
 
     if (updateError) {
       if ((updateError as { code?: string }).code === '23505') {
-        throw new Error('Já existe outra viagem em andamento para este veículo. Conclua-a antes de iniciar outra.')
+        throw new Error(
+          'Já existe outra viagem em andamento para este veículo. Conclua-a antes de iniciar outra.',
+        )
       }
       throw updateError
     }
@@ -298,6 +439,17 @@ export function useTrips() {
       throw new Error('Usuário não autenticado.')
     }
 
+    try {
+      const folder = `${uid}/${trip.id}`
+      const { data: files } = await supabase.storage.from(STORAGE_BUCKET).list(folder)
+      if (files && files.length > 0) {
+        const paths = files.map((f) => `${folder}/${f.name}`)
+        await supabase.storage.from(STORAGE_BUCKET).remove(paths)
+      }
+    } catch {
+      // Não bloqueia exclusão se não houver fotos
+    }
+
     const { error: deleteError } = await supabase
       .from('viagens')
       .delete()
@@ -315,7 +467,9 @@ export function useTrips() {
     trip: TripRecord
     titulo: string
     tipo: TripStopType
+    diaNumero?: number
     kmPrevisto?: number | null
+    localBusca?: string | null
     observacoes?: string | null
   }): Promise<void> {
     const uid = userId.value
@@ -324,16 +478,19 @@ export function useTrips() {
     }
 
     const currentStops = stopsByTrip.value[params.trip.id] ?? []
-    const nextOrder = currentStops.length + 1
+    const nextOrder =
+      currentStops.reduce((max, s) => Math.max(max, s.ordem), 0) + 1
 
     const { error: insertError } = await supabase.from('paradas_viagem').insert({
       user_id: uid,
       veiculo_id: params.trip.veiculo_id,
       viagem_id: params.trip.id,
       ordem: nextOrder,
+      dia_numero: params.diaNumero && params.diaNumero >= 1 ? params.diaNumero : 1,
       titulo: params.titulo.trim(),
       tipo: params.tipo,
       km_previsto: params.kmPrevisto ?? null,
+      local_busca: params.localBusca?.trim() || null,
       observacoes: params.observacoes?.trim() || null,
     })
 
@@ -344,25 +501,31 @@ export function useTrips() {
     await fetchTripDetails(params.trip.id)
   }
 
-  async function toggleStopCheckin(
+  async function updateStop(
     stop: TripStopRecord,
-    odoKm?: number | null,
+    updates: {
+      titulo: string
+      tipo: TripStopType
+      diaNumero: number
+      kmPrevisto?: number | null
+      localBusca?: string | null
+      observacoes?: string | null
+    },
   ): Promise<void> {
     const uid = userId.value
     if (!uid) {
       throw new Error('Usuário não autenticado.')
     }
 
-    const isCheckingIn = !stop.checkin_em
-    const coords = isCheckingIn ? await tryGetBrowserCoordinates() : null
-
     const { error: updateError } = await supabase
       .from('paradas_viagem')
       .update({
-        checkin_em: isCheckingIn ? new Date().toISOString() : null,
-        checkin_odo_km: isCheckingIn ? (odoKm ?? stop.checkin_odo_km ?? null) : null,
-        latitude: isCheckingIn ? (coords?.latitude ?? null) : null,
-        longitude: isCheckingIn ? (coords?.longitude ?? null) : null,
+        titulo: updates.titulo.trim(),
+        tipo: updates.tipo,
+        dia_numero: updates.diaNumero >= 1 ? updates.diaNumero : 1,
+        km_previsto: updates.kmPrevisto ?? null,
+        local_busca: updates.localBusca?.trim() || null,
+        observacoes: updates.observacoes?.trim() || null,
       })
       .eq('id', stop.id)
       .eq('user_id', uid)
@@ -372,6 +535,168 @@ export function useTrips() {
     }
 
     await fetchTripDetails(stop.viagem_id)
+  }
+
+  async function reorderStopInDay(
+    tripId: string,
+    stopId: string,
+    direction: 'up' | 'down',
+  ): Promise<void> {
+    const uid = userId.value
+    if (!uid) {
+      return
+    }
+    const allStops = stopsByTrip.value[tripId] ?? []
+    const target = allStops.find((s) => s.id === stopId)
+    if (!target) {
+      return
+    }
+
+    const dayGroup = groupStopsByDay(allStops).find((g) => g.dayNumber === target.dia_numero)
+    if (!dayGroup) {
+      return
+    }
+
+    const idx = dayGroup.stops.findIndex((s) => s.id === stopId)
+    const swapIdx = direction === 'up' ? idx - 1 : idx + 1
+    if (idx === -1 || swapIdx < 0 || swapIdx >= dayGroup.stops.length) {
+      return
+    }
+
+    const reordered = dayGroup.stops.slice()
+    const [moved] = reordered.splice(idx, 1)
+    if (!moved) {
+      return
+    }
+    reordered.splice(swapIdx, 0, moved)
+
+    await Promise.all(
+      reordered.map((item, pos) =>
+        supabase
+          .from('paradas_viagem')
+          .update({ ordem: pos + 1 })
+          .eq('id', item.id)
+          .eq('user_id', uid),
+      ),
+    )
+
+    await fetchTripDetails(tripId)
+  }
+
+  async function toggleStopCheckin(
+    stop: TripStopRecord,
+    options?: {
+      odoKm?: number | null
+      photoBlob?: Blob | null
+      legenda?: string | null
+      capturadaEm?: Date | null
+      exifGps?: { latitude: number; longitude: number } | null
+    },
+  ): Promise<{ queuedOffline: boolean }> {
+    const uid = userId.value
+    if (!uid) {
+      throw new Error('Usuário não autenticado.')
+    }
+
+    const isCheckingIn = !stop.checkin_em
+    const nowIso = new Date().toISOString()
+
+    if (!isCheckingIn) {
+      const { error: updateError } = await supabase
+        .from('paradas_viagem')
+        .update({
+          checkin_em: null,
+          checkin_odo_km: null,
+          latitude: null,
+          longitude: null,
+        })
+        .eq('id', stop.id)
+        .eq('user_id', uid)
+
+      if (updateError) {
+        throw updateError
+      }
+      await fetchTripDetails(stop.viagem_id)
+      return { queuedOffline: false }
+    }
+
+    const coords = options?.exifGps ?? (await tryGetBrowserCoordinates())
+    const odoVal = options?.odoKm ?? stop.checkin_odo_km ?? null
+    const photoBlob = options?.photoBlob ?? null
+    const legenda = options?.legenda?.trim() || `Check-in: ${stop.titulo}`
+    const capturadaIso = options?.capturadaEm ? options.capturadaEm.toISOString() : nowIso
+
+    if (!isOnline.value) {
+      await enqueueStopCheckin({
+        veiculoId: stop.veiculo_id,
+        viagemId: stop.viagem_id,
+        stopId: stop.id,
+        checkinEm: nowIso,
+        checkinOdoKm: odoVal,
+        latitude: coords?.latitude ?? null,
+        longitude: coords?.longitude ?? null,
+        photoBlob,
+        legenda: photoBlob ? legenda : null,
+        capturadaEm: photoBlob ? capturadaIso : null,
+      })
+      return { queuedOffline: true }
+    }
+
+    try {
+      const { error: updateError } = await supabase
+        .from('paradas_viagem')
+        .update({
+          checkin_em: nowIso,
+          checkin_odo_km: odoVal,
+          latitude: coords?.latitude ?? null,
+          longitude: coords?.longitude ?? null,
+        })
+        .eq('id', stop.id)
+        .eq('user_id', uid)
+
+      if (updateError) {
+        throw updateError
+      }
+
+      if (photoBlob) {
+        const photoId = crypto.randomUUID()
+        const fotoUrl = await uploadTripPhoto(uid, stop.viagem_id, photoId, photoBlob)
+        const { error: photoErr } = await supabase.from('fotos_viagem').insert({
+          id: photoId,
+          user_id: uid,
+          veiculo_id: stop.veiculo_id,
+          viagem_id: stop.viagem_id,
+          parada_id: stop.id,
+          foto_url: fotoUrl,
+          legenda,
+          capturada_em: capturadaIso,
+          latitude: coords?.latitude ?? null,
+          longitude: coords?.longitude ?? null,
+        })
+        if (photoErr) {
+          throw photoErr
+        }
+      }
+
+      await fetchTripDetails(stop.viagem_id)
+      return { queuedOffline: false }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Falha de conexão no check-in.'
+      await enqueueStopCheckin({
+        veiculoId: stop.veiculo_id,
+        viagemId: stop.viagem_id,
+        stopId: stop.id,
+        checkinEm: nowIso,
+        checkinOdoKm: odoVal,
+        latitude: coords?.latitude ?? null,
+        longitude: coords?.longitude ?? null,
+        photoBlob,
+        legenda: photoBlob ? legenda : null,
+        capturadaEm: photoBlob ? capturadaIso : null,
+        lastError: message,
+      })
+      return { queuedOffline: true }
+    }
   }
 
   async function deleteStop(stop: TripStopRecord): Promise<void> {
@@ -391,6 +716,161 @@ export function useTrips() {
     }
 
     await fetchTripDetails(stop.viagem_id)
+  }
+
+  async function addTripPhotos(params: {
+    trip: TripRecord
+    paradaId?: string | null
+    photos: Array<{
+      blob: Blob
+      legenda?: string | null
+      capturadaEm: Date
+      gps: { latitude: number; longitude: number } | null
+    }>
+  }): Promise<{ uploaded: number; queued: number }> {
+    const uid = userId.value
+    if (!uid) {
+      throw new Error('Usuário não autenticado.')
+    }
+
+    let uploaded = 0
+    let queued = 0
+
+    for (const item of params.photos) {
+      const capturadaIso = item.capturadaEm.toISOString()
+      const legenda = item.legenda?.trim() || null
+      const lat = item.gps?.latitude ?? null
+      const lng = item.gps?.longitude ?? null
+
+      if (!isOnline.value) {
+        await enqueueTripPhoto({
+          veiculoId: params.trip.veiculo_id,
+          viagemId: params.trip.id,
+          paradaId: params.paradaId ?? null,
+          photoBlob: item.blob,
+          legenda,
+          capturadaEm: capturadaIso,
+          latitude: lat,
+          longitude: lng,
+        })
+        queued += 1
+        continue
+      }
+
+      try {
+        const photoId = crypto.randomUUID()
+        const fotoUrl = await uploadTripPhoto(uid, params.trip.id, photoId, item.blob)
+        const { error: insertErr } = await supabase.from('fotos_viagem').insert({
+          id: photoId,
+          user_id: uid,
+          veiculo_id: params.trip.veiculo_id,
+          viagem_id: params.trip.id,
+          parada_id: params.paradaId ?? null,
+          foto_url: fotoUrl,
+          legenda,
+          capturada_em: capturadaIso,
+          latitude: lat,
+          longitude: lng,
+        })
+        if (insertErr) {
+          throw insertErr
+        }
+        uploaded += 1
+      } catch (err) {
+        await enqueueTripPhoto({
+          veiculoId: params.trip.veiculo_id,
+          viagemId: params.trip.id,
+          paradaId: params.paradaId ?? null,
+          photoBlob: item.blob,
+          legenda,
+          capturadaEm: capturadaIso,
+          latitude: lat,
+          longitude: lng,
+          lastError: err instanceof Error ? err.message : 'Erro ao enviar foto.',
+        })
+        queued += 1
+      }
+    }
+
+    if (uploaded > 0) {
+      await fetchTripDetails(params.trip.id)
+    }
+
+    return { uploaded, queued }
+  }
+
+  async function deleteTripPhoto(photo: TripPhotoRecord): Promise<void> {
+    const uid = userId.value
+    if (!uid) {
+      throw new Error('Usuário não autenticado.')
+    }
+
+    try {
+      await supabase.storage.from(STORAGE_BUCKET).remove([photo.foto_url])
+    } catch {
+      // Não bloqueia remoção do registro
+    }
+
+    const { error: deleteErr } = await supabase
+      .from('fotos_viagem')
+      .delete()
+      .eq('id', photo.id)
+      .eq('user_id', uid)
+
+    if (deleteErr) {
+      throw deleteErr
+    }
+
+    await fetchTripDetails(photo.viagem_id)
+  }
+
+  async function addTripExpense(params: {
+    trip: TripRecord
+    categoria: TripExpenseCategory
+    descricao: string
+    valor: number
+    observacoes?: string | null
+  }): Promise<void> {
+    const uid = userId.value
+    if (!uid) {
+      throw new Error('Usuário não autenticado.')
+    }
+
+    const { error: insertErr } = await supabase.from('gastos_viagem').insert({
+      user_id: uid,
+      veiculo_id: params.trip.veiculo_id,
+      viagem_id: params.trip.id,
+      categoria: params.categoria,
+      descricao: params.descricao.trim(),
+      valor: Number(params.valor.toFixed(2)),
+      data_hora: new Date().toISOString(),
+      observacoes: params.observacoes?.trim() || null,
+    })
+
+    if (insertErr) {
+      throw insertErr
+    }
+
+    await fetchTripDetails(params.trip.id)
+  }
+
+  async function deleteTripExpense(expense: TripExpenseRecord): Promise<void> {
+    const uid = userId.value
+    if (!uid) {
+      throw new Error('Usuário não autenticado.')
+    }
+
+    const { error: deleteErr } = await supabase
+      .from('gastos_viagem')
+      .delete()
+      .eq('id', expense.id)
+      .eq('user_id', uid)
+
+    if (deleteErr) {
+      throw deleteErr
+    }
+
+    await fetchTripDetails(expense.viagem_id)
   }
 
   async function addChecklistItem(params: {
@@ -492,6 +972,9 @@ export function useTrips() {
     activeTrip,
     stopsByTrip: readonly(stopsByTrip),
     checklistsByTrip: readonly(checklistsByTrip),
+    photosByTrip: readonly(photosByTrip),
+    expensesByTrip: readonly(expensesByTrip),
+    signedPhotoUrls: readonly(signedPhotoUrls),
     loading: readonly(loading),
     loadingDetails: readonly(loadingDetails),
     error: readonly(error),
@@ -502,12 +985,17 @@ export function useTrips() {
     finishTrip,
     deleteTrip,
     addStop,
+    updateStop,
+    reorderStopInDay,
     toggleStopCheckin,
     deleteStop,
+    addTripPhotos,
+    deleteTripPhoto,
+    addTripExpense,
+    deleteTripExpense,
     addChecklistItem,
     applyDefaultChecklistPreset,
     toggleChecklistItem,
     deleteChecklistItem,
   }
 }
-

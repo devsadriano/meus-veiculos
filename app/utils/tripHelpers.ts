@@ -17,10 +17,19 @@ export type TripChecklistCategory =
   | 'bagagem'
   | 'seguranca'
   | 'geral'
+export type TripExpenseCategory =
+  | 'pedagio'
+  | 'hospedagem'
+  | 'alimentacao'
+  | 'manutencao'
+  | 'passeio'
+  | 'outros'
 
 export type TripRecord = Tables<'viagens'>
 export type TripStopRecord = Tables<'paradas_viagem'>
 export type TripChecklistRecord = Tables<'checklists'>
+export type TripPhotoRecord = Tables<'fotos_viagem'>
+export type TripExpenseRecord = Tables<'gastos_viagem'>
 
 export interface DefaultChecklistPresetItem {
   categoria: TripChecklistCategory
@@ -28,14 +37,31 @@ export interface DefaultChecklistPresetItem {
   ordem: number
 }
 
+export interface GroupedDayStops {
+  dayNumber: number
+  stops: TripStopRecord[]
+}
+
+export interface RoadbookAutonomyAlert {
+  stopId: string
+  stopTitle: string
+  kmPrevisto: number
+  gapKm: number
+  safeAutonomyKm: number
+}
+
 export interface TripSummaryMetrics {
   totalAbastecimentos: number
   totalLitros: number
   totalGasto: number
+  totalGastosExtras: number
+  totalGastoGeral: number
+  gastosPorCategoria: Record<TripExpenseCategory, number>
   precoMedioLitro: number | null
   distanciaKm: number | null
   mediaKmPorL: number | null
   custoPorKm: number | null
+  custoGeralPorKm: number | null
   paradasConcluidas: number
   totalParadas: number
   checklistConcluidos: number
@@ -65,6 +91,18 @@ export const TRIP_CHECKLIST_CATEGORY_OPTIONS: ReadonlyArray<{
   { value: 'geral', label: 'Geral' },
 ]
 
+export const TRIP_EXPENSE_CATEGORY_OPTIONS: ReadonlyArray<{
+  value: TripExpenseCategory
+  label: string
+}> = [
+  { value: 'pedagio', label: 'Pedágio' },
+  { value: 'hospedagem', label: 'Hospedagem' },
+  { value: 'alimentacao', label: 'Alimentação' },
+  { value: 'passeio', label: 'Passeio / Ingresso' },
+  { value: 'manutencao', label: 'Manutenção / Emergência' },
+  { value: 'outros', label: 'Outros' },
+]
+
 export function getTripStatusLabel(status: string): string {
   switch (status) {
     case 'em_andamento':
@@ -83,6 +121,12 @@ export function getStopTypeLabel(tipo: string): string {
 export function getChecklistCategoryLabel(categoria: string): string {
   return (
     TRIP_CHECKLIST_CATEGORY_OPTIONS.find((opt) => opt.value === categoria)?.label ?? 'Geral'
+  )
+}
+
+export function getExpenseCategoryLabel(categoria: string): string {
+  return (
+    TRIP_EXPENSE_CATEGORY_OPTIONS.find((opt) => opt.value === categoria)?.label ?? 'Outros'
   )
 }
 
@@ -108,11 +152,140 @@ export function getDefaultChecklistPreset(vehicleType: string): DefaultChecklist
   ]
 }
 
+export function groupStopsByDay(stops: readonly TripStopRecord[]): GroupedDayStops[] {
+  const byDay = new Map<number, TripStopRecord[]>()
+  const sorted = stops.slice().sort((a, b) => {
+    const dayDiff = (a.dia_numero || 1) - (b.dia_numero || 1)
+    if (dayDiff !== 0) {
+      return dayDiff
+    }
+    const orderDiff = a.ordem - b.ordem
+    if (orderDiff !== 0) {
+      return orderDiff
+    }
+    return a.created_at.localeCompare(b.created_at)
+  })
+
+  for (const stop of sorted) {
+    const day = stop.dia_numero >= 1 ? stop.dia_numero : 1
+    const group = byDay.get(day)
+    if (group) {
+      group.push(stop)
+    } else {
+      byDay.set(day, [stop])
+    }
+  }
+
+  return Array.from(byDay.entries())
+    .sort((a, b) => a[0] - b[0])
+    .map(([dayNumber, groupStops]) => ({ dayNumber, stops: groupStops }))
+}
+
+export function buildGoogleMapsRouteUrl(
+  trip: Pick<TripRecord, 'origem' | 'destino'>,
+  stops: readonly TripStopRecord[],
+): string | null {
+  const ordered = groupStopsByDay(stops).flatMap((g) => g.stops)
+  const stopNames = ordered
+    .map((s) => (s.local_busca?.trim() || s.titulo.trim()))
+    .filter((name) => name.length > 0)
+
+  const origin = trip.origem?.trim() || stopNames[0] || ''
+  const destination = trip.destino?.trim() || stopNames[stopNames.length - 1] || ''
+
+  if (!origin || !destination) {
+    return null
+  }
+
+  const waypoints = stopNames
+    .filter(
+      (name) =>
+        name.toLowerCase() !== origin.toLowerCase() &&
+        name.toLowerCase() !== destination.toLowerCase(),
+    )
+    .slice(0, 9)
+
+  const params = new URLSearchParams({
+    api: '1',
+    origin,
+    destination,
+    travelmode: 'driving',
+  })
+
+  if (waypoints.length > 0) {
+    params.set('waypoints', waypoints.join('|'))
+  }
+
+  return `https://www.google.com/maps/dir/?${params.toString()}`
+}
+
+export function buildStopNavigationLinks(
+  stop: Pick<TripStopRecord, 'titulo' | 'local_busca' | 'latitude' | 'longitude'>,
+): { googleMapsUrl: string; wazeUrl: string } {
+  const hasCoords =
+    typeof stop.latitude === 'number' &&
+    Number.isFinite(stop.latitude) &&
+    typeof stop.longitude === 'number' &&
+    Number.isFinite(stop.longitude)
+
+  if (hasCoords) {
+    const ll = `${stop.latitude},${stop.longitude}`
+    return {
+      googleMapsUrl: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(ll)}`,
+      wazeUrl: `https://waze.com/ul?ll=${encodeURIComponent(ll)}&navigate=yes`,
+    }
+  }
+
+  const query = (stop.local_busca?.trim() || stop.titulo.trim())
+  return {
+    googleMapsUrl: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`,
+    wazeUrl: `https://waze.com/ul?q=${encodeURIComponent(query)}&navigate=yes`,
+  }
+}
+
+export function analyzeRoadbookAutonomy(
+  stops: readonly TripStopRecord[],
+  safeAutonomyKm: number | null,
+): RoadbookAutonomyAlert[] {
+  if (!safeAutonomyKm || !Number.isFinite(safeAutonomyKm) || safeAutonomyKm <= 0) {
+    return []
+  }
+
+  const ordered = groupStopsByDay(stops).flatMap((g) => g.stops)
+  const alerts: RoadbookAutonomyAlert[] = []
+  let lastFuelKm = 0
+
+  for (const stop of ordered) {
+    const km = stop.km_previsto
+    if (km === null || km === undefined || !Number.isFinite(km)) {
+      continue
+    }
+
+    const gap = km - lastFuelKm
+    if (gap > safeAutonomyKm) {
+      alerts.push({
+        stopId: stop.id,
+        stopTitle: stop.titulo,
+        kmPrevisto: km,
+        gapKm: gap,
+        safeAutonomyKm: Math.round(safeAutonomyKm),
+      })
+    }
+
+    if (stop.tipo === 'abastecimento' || stop.tipo === 'saida') {
+      lastFuelKm = km
+    }
+  }
+
+  return alerts
+}
+
 export function calculateTripMetrics(
   trip: Pick<TripRecord, 'odo_inicio' | 'odo_fim' | 'km_estimado'>,
   linkedEntries: readonly FuelEntryRecord[],
   stops: readonly TripStopRecord[],
   checklistItems: readonly TripChecklistRecord[],
+  expenses: readonly TripExpenseRecord[] = [],
 ): TripSummaryMetrics {
   let totalLitros = 0
   let totalGasto = 0
@@ -141,6 +314,29 @@ export function calculateTripMetrics(
     }
   }
 
+  const gastosPorCategoria: Record<TripExpenseCategory, number> = {
+    pedagio: 0,
+    hospedagem: 0,
+    alimentacao: 0,
+    manutencao: 0,
+    passeio: 0,
+    outros: 0,
+  }
+
+  let totalGastosExtras = 0
+  for (const exp of expenses) {
+    const val = Number(exp.valor ?? 0)
+    totalGastosExtras += val
+    const cat = exp.categoria as TripExpenseCategory
+    if (cat in gastosPorCategoria) {
+      gastosPorCategoria[cat] += val
+    } else {
+      gastosPorCategoria.outros += val
+    }
+  }
+
+  const totalGastoGeral = totalGasto + totalGastosExtras
+
   let distanciaKm: number | null = null
   if (
     trip.odo_inicio !== null &&
@@ -163,6 +359,10 @@ export function calculateTripMetrics(
     distanciaKm !== null && distanciaKm > 0 && totalLitros > 0 ? distanciaKm / totalLitros : null
   const custoPorKm =
     distanciaKm !== null && distanciaKm > 0 && totalGasto > 0 ? totalGasto / distanciaKm : null
+  const custoGeralPorKm =
+    distanciaKm !== null && distanciaKm > 0 && totalGastoGeral > 0
+      ? totalGastoGeral / distanciaKm
+      : null
 
   const totalParadas = stops.length
   const paradasConcluidas = stops.filter((s) => Boolean(s.checkin_em)).length
@@ -175,10 +375,14 @@ export function calculateTripMetrics(
     totalAbastecimentos: linkedEntries.length,
     totalLitros,
     totalGasto,
+    totalGastosExtras,
+    totalGastoGeral,
+    gastosPorCategoria,
     precoMedioLitro,
     distanciaKm,
     mediaKmPorL,
     custoPorKm,
+    custoGeralPorKm,
     paradasConcluidas,
     totalParadas,
     checklistConcluidos,
@@ -187,3 +391,35 @@ export function calculateTripMetrics(
   }
 }
 
+export function buildTripShareText(
+  trip: Pick<TripRecord, 'titulo' | 'origem' | 'destino' | 'km_estimado'>,
+  vehicleLabel: string,
+  metrics: TripSummaryMetrics,
+  stops: readonly TripStopRecord[],
+): string {
+  const fmtMoney = (v: number) => `R$ ${v.toFixed(2).replace('.', ',')}`
+  const distLabel =
+    metrics.distanciaKm !== null
+      ? `${metrics.distanciaKm.toLocaleString('pt-BR')} km`
+      : trip.km_estimado
+        ? `~${trip.km_estimado.toLocaleString('pt-BR')} km`
+        : '—'
+  const avgLabel =
+    metrics.mediaKmPorL !== null ? `${metrics.mediaKmPorL.toFixed(2).replace('.', ',')} km/L` : '—'
+
+  const lines = [
+    `🗺️ *${trip.titulo}* (${vehicleLabel})`,
+    trip.origem || trip.destino
+      ? `📍 Rota: ${trip.origem || 'Origem'} → ${trip.destino || 'Destino'}`
+      : null,
+    `🛣️ Distância: ${distLabel}`,
+    `⛽ Combustível: ${fmtMoney(metrics.totalGasto)} (${metrics.totalLitros.toFixed(1).replace('.', ',')} L · média ${avgLabel})`,
+    metrics.totalGastosExtras > 0 ? `🧾 Outros gastos: ${fmtMoney(metrics.totalGastosExtras)}` : null,
+    `💰 Total da viagem: ${fmtMoney(metrics.totalGastoGeral)}`,
+    stops.length > 0
+      ? `✅ Paradas: ${metrics.paradasConcluidas}/${metrics.totalParadas} concluídas`
+      : null,
+  ].filter((line): line is string => Boolean(line))
+
+  return lines.join('\n')
+}

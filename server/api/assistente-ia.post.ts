@@ -230,7 +230,7 @@ export default defineEventHandler(async (event) => {
     })
   }
 
-  const [vehiclesRes, entriesRes] = await Promise.all([
+  const [vehiclesRes, entriesRes, tripsRes, stopsRes, expensesRes] = await Promise.all([
     supabase
       .from('veiculos')
       .select('*')
@@ -245,6 +245,22 @@ export default defineEventHandler(async (event) => {
       .eq('user_id', uid)
       .order('data_hora', { ascending: true })
       .order('odo_km', { ascending: true, nullsFirst: false }),
+    supabase
+      .from('viagens')
+      .select('*')
+      .eq('user_id', uid)
+      .order('created_at', { ascending: false }),
+    supabase
+      .from('paradas_viagem')
+      .select('*')
+      .eq('user_id', uid)
+      .order('dia_numero', { ascending: true })
+      .order('ordem', { ascending: true }),
+    supabase
+      .from('gastos_viagem')
+      .select('*')
+      .eq('user_id', uid)
+      .order('data_hora', { ascending: false }),
   ])
 
   if (vehiclesRes.error) {
@@ -257,6 +273,9 @@ export default defineEventHandler(async (event) => {
   const ctx: AssistantDataContext = {
     vehicles: vehiclesRes.data ?? [],
     entries: entriesRes.data ?? [],
+    trips: tripsRes.error ? [] : (tripsRes.data ?? []),
+    tripStops: stopsRes.error ? [] : (stopsRes.data ?? []),
+    tripExpenses: expensesRes.error ? [] : (expensesRes.data ?? []),
     activeVehicleId: activeVehicleId ?? conversation.veiculo_id,
     timeZone: userTimeZone,
   }

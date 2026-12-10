@@ -238,14 +238,128 @@ export type Database = {
           },
         ]
       }
+      fotos_viagem: {
+        Row: {
+          capturada_em: string
+          created_at: string
+          foto_url: string
+          id: string
+          latitude: number | null
+          legenda: string | null
+          longitude: number | null
+          parada_id: string | null
+          user_id: string
+          veiculo_id: string
+          viagem_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          capturada_em?: string
+          created_at?: string
+          foto_url: string
+          id?: string
+          latitude?: number | null
+          legenda?: string | null
+          longitude?: number | null
+          parada_id?: string | null
+          user_id: string
+          veiculo_id: string
+          viagem_id: string
+        }
+        Update: {
+          capturada_em?: string
+          created_at?: string
+          foto_url?: string
+          id?: string
+          latitude?: number | null
+          legenda?: string | null
+          longitude?: number | null
+          parada_id?: string | null
+          user_id?: string
+          veiculo_id?: string
+          viagem_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "fotos_viagem_parada_id_fkey"
+            columns: ["parada_id"]
+            isOneToOne: false
+            referencedRelation: "paradas_viagem"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "fotos_viagem_viagem_id_fkey"
+            columns: ["viagem_id"]
+            isOneToOne: false
+            referencedRelation: "viagens"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      gastos_viagem: {
+        Row: {
+          categoria: string
+          created_at: string
+          data_hora: string
+          descricao: string
+          id: string
+          observacoes: string | null
+          parada_id: string | null
+          updated_at: string
+          user_id: string
+          valor: number
+          veiculo_id: string
+          viagem_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          categoria?: string
+          created_at?: string
+          data_hora?: string
+          descricao: string
+          id?: string
+          observacoes?: string | null
+          parada_id?: string | null
+          updated_at?: string
+          user_id: string
+          valor: number
+          veiculo_id: string
+          viagem_id: string
+        }
+        Update: {
+          categoria?: string
+          created_at?: string
+          data_hora?: string
+          descricao?: string
+          id?: string
+          observacoes?: string | null
+          parada_id?: string | null
+          updated_at?: string
+          user_id?: string
+          valor?: number
+          veiculo_id?: string
+          viagem_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "gastos_viagem_viagem_id_fkey"
+            columns: ["viagem_id"]
+            isOneToOne: false
+            referencedRelation: "viagens"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       paradas_viagem: {
         Row: {
           checkin_em: string | null
           checkin_odo_km: number | null
           created_at: string
+          dia_numero: number
           id: string
           km_previsto: number | null
           latitude: number | null
+          local_busca: string | null
           longitude: number | null
           observacoes: string | null
           ordem: number
@@ -261,9 +375,11 @@ export type Database = {
           checkin_em?: string | null
           checkin_odo_km?: number | null
           created_at?: string
+          dia_numero?: number
           id?: string
           km_previsto?: number | null
           latitude?: number | null
+          local_busca?: string | null
           longitude?: number | null
           observacoes?: string | null
           ordem?: number
@@ -278,9 +394,11 @@ export type Database = {
           checkin_em?: string | null
           checkin_odo_km?: number | null
           created_at?: string
+          dia_numero?: number
           id?: string
           km_previsto?: number | null
           latitude?: number | null
+          local_busca?: string | null
           longitude?: number | null
           observacoes?: string | null
           ordem?: number

@@ -1,34 +1,49 @@
 <script setup lang="ts">
 import {
   AlertTriangle,
+  ArrowDown,
   ArrowLeft,
+  ArrowUp,
+  Camera,
   Check,
   CheckCircle2,
   ChevronRight,
   Compass,
+  ExternalLink,
   Flag,
   Fuel,
+  Image as ImageIcon,
   ListChecks,
   LoaderCircle,
   MapPin,
   Navigation,
+  Pencil,
   Play,
   Plus,
   Route as RouteIcon,
+  Share2,
   Trash2,
   Warehouse,
+  WifiOff,
   X,
 } from 'lucide-vue-next'
-import { getFuelTypeLabel, parsePtBrNumber, type FuelEntryRecord } from '~/utils/fuelCalculations'
+import type { ProcessedFuelPhoto } from '~/composables/useImageExif'
+import type { InitialTripStopInput } from '~/composables/useTrips'
+import { parsePtBrNumber, type FuelEntryRecord } from '~/utils/fuelCalculations'
 import {
   TRIP_CHECKLIST_CATEGORY_OPTIONS,
   TRIP_STOP_TYPE_OPTIONS,
+  analyzeRoadbookAutonomy,
+  buildGoogleMapsRouteUrl,
+  buildStopNavigationLinks,
   calculateTripMetrics,
   getChecklistCategoryLabel,
   getStopTypeLabel,
   getTripStatusLabel,
+  groupStopsByDay,
   type TripChecklistCategory,
   type TripRecord,
+  type TripStopRecord,
   type TripStopType,
 } from '~/utils/tripHelpers'
 
@@ -36,12 +51,22 @@ const route = useRoute()
 const router = useRouter()
 const { activeVehicle } = useActiveVehicle()
 const { isOnline } = useNetworkStatus()
+const { processImageFile, revokePhotoPreview } = useImageExif()
 const { combinedEntries, summary, fetchEntries } = useFuelStats()
+const {
+  pendingTripCount,
+  syncing: syncingTripQueue,
+  hasPendingCheckin,
+  syncPendingTripActions,
+} = useTripQueue()
 const {
   trips,
   activeTrip,
   stopsByTrip,
   checklistsByTrip,
+  photosByTrip,
+  expensesByTrip,
+  signedPhotoUrls,
   loading,
   loadingDetails,
   error,
@@ -52,6 +77,8 @@ const {
   finishTrip,
   deleteTrip,
   addStop,
+  updateStop,
+  reorderStopInDay,
   toggleStopCheckin,
   deleteStop,
   addChecklistItem,
@@ -63,9 +90,9 @@ const {
 const selectedTripId = ref<string | null>(
   typeof route.query.id === 'string' && route.query.id.trim() ? route.query.id.trim() : null,
 )
-const activeTab = ref<'roadbook' | 'checklist' | 'abastecimentos'>('roadbook')
+const activeTab = ref<'roadbook' | 'album' | 'gastos' | 'checklist'>('roadbook')
 
-// Modal Nova Viagem
+// Modal Nova Viagem (com paradas intermediárias por dia)
 const showNewTripModal = ref(false)
 const newTitulo = ref('')
 const newOrigem = ref('')
@@ -73,26 +100,35 @@ const newDestino = ref('')
 const newKmEstimadoStr = ref('')
 const newObs = ref('')
 const newIncludePreset = ref(true)
+const newIntermediateStops = ref<Array<{ titulo: string; tipo: TripStopType; diaNumero: number }>>([])
 const creatingTrip = ref(false)
 
-// Ações de ciclo de vida da viagem
+// Ações de ciclo de vida + Share Card
 const showOdoPrompt = ref<'start' | 'finish' | null>(null)
 const lifecycleOdoStr = ref('')
 const changingStatus = ref(false)
 const confirmDeleteTrip = ref(false)
 const deletingTrip = ref(false)
+const showShareModal = ref(false)
 
-// Formulário de parada
-const showAddStop = ref(false)
+// Formulário de parada (Adicionar ou Editar)
+const showStopForm = ref(false)
+const editingStopId = ref<string | null>(null)
 const stopTitulo = ref('')
 const stopTipo = ref<TripStopType>('parada')
+const stopDiaNumero = ref(1)
 const stopKmStr = ref('')
+const stopLocalBusca = ref('')
 const stopObs = ref('')
 const savingStop = ref(false)
 
-// Check-in de parada
+// Check-in de parada (com foto opcional)
 const checkinModalStopId = ref<string | null>(null)
 const checkinOdoStr = ref('')
+const checkinPhoto = ref<ProcessedFuelPhoto | null>(null)
+const checkinLegenda = ref('')
+const checkinCameraInputRef = ref<HTMLInputElement | null>(null)
+const checkinGalleryInputRef = ref<HTMLInputElement | null>(null)
 const checkingInId = ref<string | null>(null)
 
 // Formulário de checklist
@@ -106,6 +142,17 @@ const editingEntry = ref<FuelEntryRecord | null>(null)
 
 const feedbackMsg = ref<string | null>(null)
 const actionError = ref<string | null>(null)
+
+function clearCheckinPhoto() {
+  if (checkinPhoto.value) {
+    revokePhotoPreview(checkinPhoto.value.previewUrl)
+    checkinPhoto.value = null
+  }
+}
+
+onBeforeUnmount(() => {
+  clearCheckinPhoto()
+})
 
 watch(
   () => route.query.id,
@@ -141,6 +188,10 @@ watch(
   (trip) => {
     showOdoPrompt.value = null
     confirmDeleteTrip.value = false
+    showStopForm.value = false
+    editingStopId.value = null
+    checkinModalStopId.value = null
+    clearCheckinPhoto()
     actionError.value = null
     if (trip) {
       void fetchTripDetails(trip.id)
@@ -176,11 +227,29 @@ const selectedTripStops = computed(() => {
   return stopsByTrip.value[selectedTrip.value.id] ?? []
 })
 
+const groupedStopsByDay = computed(() => {
+  return groupStopsByDay(selectedTripStops.value)
+})
+
 const selectedTripChecklist = computed(() => {
   if (!selectedTrip.value) {
     return []
   }
   return checklistsByTrip.value[selectedTrip.value.id] ?? []
+})
+
+const selectedTripPhotos = computed(() => {
+  if (!selectedTrip.value) {
+    return []
+  }
+  return photosByTrip.value[selectedTrip.value.id] ?? []
+})
+
+const selectedTripExpenses = computed(() => {
+  if (!selectedTrip.value) {
+    return []
+  }
+  return expensesByTrip.value[selectedTrip.value.id] ?? []
 })
 
 const selectedTripEntries = computed(() => {
@@ -199,7 +268,32 @@ const selectedTripMetrics = computed(() => {
     entriesForTrip(selectedTrip.value.id),
     selectedTripStops.value,
     selectedTripChecklist.value,
+    selectedTripExpenses.value,
   )
+})
+
+const safeAutonomyKm = computed<number | null>(() => {
+  const v = activeVehicle.value
+  const avg = summary.value.mediaGeralKmPorL
+  if (!v || !avg || avg <= 0) {
+    return null
+  }
+  const usableLiters = Math.max(
+    1,
+    Number(v.capacidade_tanque_litros) - Number(v.reserva_litros ?? 0),
+  )
+  return usableLiters * avg
+})
+
+const autonomyAlerts = computed(() => {
+  return analyzeRoadbookAutonomy(selectedTripStops.value, safeAutonomyKm.value)
+})
+
+const googleMapsRouteUrl = computed(() => {
+  if (!selectedTrip.value) {
+    return null
+  }
+  return buildGoogleMapsRouteUrl(selectedTrip.value, selectedTripStops.value)
 })
 
 const dateFormatter = new Intl.DateTimeFormat('pt-BR', {
@@ -238,6 +332,10 @@ function getStatusBadgeClass(status: string): string {
   }
 }
 
+function photosForStop(stopId: string) {
+  return selectedTripPhotos.value.filter((p) => p.parada_id === stopId)
+}
+
 function openNewTripForm() {
   newTitulo.value = ''
   newOrigem.value = ''
@@ -245,8 +343,25 @@ function openNewTripForm() {
   newKmEstimadoStr.value = ''
   newObs.value = ''
   newIncludePreset.value = true
+  newIntermediateStops.value = []
   actionError.value = null
   showNewTripModal.value = true
+}
+
+function addIntermediateStopDraft() {
+  const lastDay =
+    newIntermediateStops.value.length > 0
+      ? newIntermediateStops.value[newIntermediateStops.value.length - 1]!.diaNumero
+      : 1
+  newIntermediateStops.value.push({
+    titulo: '',
+    tipo: 'parada',
+    diaNumero: lastDay,
+  })
+}
+
+function removeIntermediateStopDraft(idx: number) {
+  newIntermediateStops.value.splice(idx, 1)
 }
 
 async function handleCreateTrip() {
@@ -257,6 +372,14 @@ async function handleCreateTrip() {
   creatingTrip.value = true
   try {
     const kmParsed = parsePtBrNumber(newKmEstimadoStr.value)
+    const initialStops: InitialTripStopInput[] = newIntermediateStops.value
+      .filter((s) => s.titulo.trim().length > 0)
+      .map((s) => ({
+        titulo: s.titulo.trim(),
+        tipo: s.tipo,
+        diaNumero: s.diaNumero,
+      }))
+
     const created = await createTrip({
       veiculoId: activeVehicle.value.id,
       vehicleType: activeVehicle.value.tipo,
@@ -266,6 +389,7 @@ async function handleCreateTrip() {
       kmEstimado: kmParsed !== null && kmParsed >= 0 ? Math.round(kmParsed) : null,
       observacoes: newObs.value,
       includeDefaultChecklist: newIncludePreset.value,
+      initialStops,
     })
     showNewTripModal.value = false
     feedbackMsg.value = `Viagem "${created.titulo}" criada.`
@@ -300,6 +424,7 @@ async function handleConfirmLifecycle() {
     } else {
       await finishTrip(selectedTrip.value, odoVal)
       feedbackMsg.value = 'Viagem concluída e registrada no histórico.'
+      showShareModal.value = true
     }
     showOdoPrompt.value = null
   } catch (err) {
@@ -327,7 +452,33 @@ async function handleDeleteTrip() {
   }
 }
 
-async function handleAddStop() {
+function openAddStopForm() {
+  editingStopId.value = null
+  stopTitulo.value = ''
+  stopTipo.value = 'parada'
+  const lastDay =
+    groupedStopsByDay.value.length > 0
+      ? groupedStopsByDay.value[groupedStopsByDay.value.length - 1]!.dayNumber
+      : 1
+  stopDiaNumero.value = lastDay
+  stopKmStr.value = ''
+  stopLocalBusca.value = ''
+  stopObs.value = ''
+  showStopForm.value = true
+}
+
+function openEditStopForm(stop: TripStopRecord) {
+  editingStopId.value = stop.id
+  stopTitulo.value = stop.titulo
+  stopTipo.value = stop.tipo as TripStopType
+  stopDiaNumero.value = stop.dia_numero || 1
+  stopKmStr.value = stop.km_previsto !== null ? String(stop.km_previsto) : ''
+  stopLocalBusca.value = stop.local_busca ?? ''
+  stopObs.value = stop.observacoes ?? ''
+  showStopForm.value = true
+}
+
+async function handleSaveStop() {
   if (!selectedTrip.value || !stopTitulo.value.trim()) {
     return
   }
@@ -335,49 +486,107 @@ async function handleAddStop() {
   actionError.value = null
   try {
     const kmParsed = parsePtBrNumber(stopKmStr.value)
-    await addStop({
-      trip: selectedTrip.value,
-      titulo: stopTitulo.value,
-      tipo: stopTipo.value,
-      kmPrevisto: kmParsed !== null && kmParsed >= 0 ? Math.round(kmParsed) : null,
-      observacoes: stopObs.value,
-    })
-    stopTitulo.value = ''
-    stopTipo.value = 'parada'
-    stopKmStr.value = ''
-    stopObs.value = ''
-    showAddStop.value = false
+    const kmVal = kmParsed !== null && kmParsed >= 0 ? Math.round(kmParsed) : null
+
+    if (editingStopId.value) {
+      const target = selectedTripStops.value.find((s) => s.id === editingStopId.value)
+      if (target) {
+        await updateStop(target, {
+          titulo: stopTitulo.value,
+          tipo: stopTipo.value,
+          diaNumero: stopDiaNumero.value,
+          kmPrevisto: kmVal,
+          localBusca: stopLocalBusca.value,
+          observacoes: stopObs.value,
+        })
+      }
+    } else {
+      await addStop({
+        trip: selectedTrip.value,
+        titulo: stopTitulo.value,
+        tipo: stopTipo.value,
+        diaNumero: stopDiaNumero.value,
+        kmPrevisto: kmVal,
+        localBusca: stopLocalBusca.value,
+        observacoes: stopObs.value,
+      })
+    }
+
+    showStopForm.value = false
+    editingStopId.value = null
   } catch (err) {
-    actionError.value = err instanceof Error ? err.message : 'Erro ao adicionar parada.'
+    actionError.value = err instanceof Error ? err.message : 'Erro ao salvar parada.'
   } finally {
     savingStop.value = false
   }
 }
 
-async function handleToggleCheckin(stopId: string, withOdoPrompt = false) {
+async function handleCheckinFileSelect(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) {
+    return
+  }
+  try {
+    clearCheckinPhoto()
+    checkinPhoto.value = await processImageFile(file)
+  } catch (err) {
+    actionError.value = err instanceof Error ? err.message : 'Erro ao processar foto do check-in.'
+  }
+}
+
+async function handleToggleCheckin(stopId: string, confirmCheckin = false) {
   const stop = selectedTripStops.value.find((s) => s.id === stopId)
   if (!stop) {
     return
   }
-  if (!stop.checkin_em && !withOdoPrompt) {
+  if (!stop.checkin_em && !confirmCheckin) {
+    clearCheckinPhoto()
     checkinModalStopId.value = stop.id
     const lastOdo = summary.value.ultimoOdoKm
     checkinOdoStr.value = lastOdo !== null ? String(lastOdo) : ''
+    checkinLegenda.value = ''
     return
   }
 
   checkingInId.value = stop.id
   actionError.value = null
   try {
-    const parsedOdo = withOdoPrompt ? parsePtBrNumber(checkinOdoStr.value) : null
+    const parsedOdo = confirmCheckin ? parsePtBrNumber(checkinOdoStr.value) : null
     const odoVal = parsedOdo !== null && parsedOdo >= 0 ? Math.round(parsedOdo) : null
-    await toggleStopCheckin(stop, odoVal)
+    const res = await toggleStopCheckin(stop, {
+      odoKm: odoVal,
+      photoBlob: checkinPhoto.value?.blob ?? null,
+      legenda: checkinLegenda.value.trim() || `Check-in: ${stop.titulo}`,
+      capturadaEm: checkinPhoto.value?.capturedAt ?? null,
+      exifGps: checkinPhoto.value?.gps ?? null,
+    })
+
+    if (res.queuedOffline) {
+      feedbackMsg.value = 'Check-in salvo na fila offline — será enviado ao reconectar.'
+    } else if (checkinPhoto.value) {
+      feedbackMsg.value = 'Check-in e foto registrados na parada!'
+    }
+
     checkinModalStopId.value = null
     checkinOdoStr.value = ''
+    checkinLegenda.value = ''
+    clearCheckinPhoto()
   } catch (err) {
     actionError.value = err instanceof Error ? err.message : 'Erro ao registrar check-in.'
   } finally {
     checkingInId.value = null
+  }
+}
+
+async function handleSyncTripQueueNow() {
+  const res = await syncPendingTripActions()
+  if (selectedTrip.value) {
+    await fetchTripDetails(selectedTrip.value.id)
+  }
+  if (res.synced > 0) {
+    feedbackMsg.value = `${res.synced} ação(ões) offline de viagem sincronizada(s).`
   }
 }
 
@@ -468,6 +677,42 @@ useHead({
     </section>
 
     <template v-else>
+      <input
+        ref="checkinCameraInputRef"
+        type="file"
+        accept="image/*"
+        capture="environment"
+        class="hidden"
+        @change="handleCheckinFileSelect"
+      />
+      <input
+        ref="checkinGalleryInputRef"
+        type="file"
+        accept="image/*"
+        class="hidden"
+        @change="handleCheckinFileSelect"
+      />
+
+      <!-- Banner de pendências offline da viagem -->
+      <div
+        v-if="pendingTripCount > 0"
+        class="rounded-2xl bg-amber-500/15 border border-amber-500/40 px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs text-amber-200"
+      >
+        <span class="flex items-center gap-2">
+          <WifiOff class="w-4 h-4 text-amber-300 shrink-0" />
+          {{ pendingTripCount }} check-in/foto na fila offline de viagem
+        </span>
+        <button
+          v-if="isOnline"
+          type="button"
+          :disabled="syncingTripQueue"
+          class="px-3 py-1.5 rounded-lg bg-amber-400 text-slate-950 font-extrabold text-[11px] shrink-0"
+          @click="handleSyncTripQueueNow"
+        >
+          {{ syncingTripQueue ? 'Enviando...' : 'Sincronizar' }}
+        </button>
+      </div>
+
       <div
         v-if="feedbackMsg"
         class="rounded-xl bg-emerald-500/15 border border-emerald-500/40 px-3.5 py-2.5 text-xs text-emerald-200 flex items-center justify-between gap-2"
@@ -502,12 +747,22 @@ useHead({
             Todas as viagens
           </button>
 
-          <span
-            class="px-2.5 py-1 rounded-lg border text-[11px] font-extrabold uppercase tracking-wider"
-            :class="getStatusBadgeClass(selectedTrip.status)"
-          >
-            {{ getTripStatusLabel(selectedTrip.status) }}
-          </span>
+          <div class="flex items-center gap-1.5">
+            <button
+              type="button"
+              class="min-h-11 px-3 rounded-xl bg-slate-900 border border-slate-700 hover:border-cyan-400/60 text-cyan-300 text-xs font-bold inline-flex items-center gap-1.5"
+              @click="showShareModal = true"
+            >
+              <Share2 class="w-3.5 h-3.5" />
+              Resumo
+            </button>
+            <span
+              class="px-2.5 py-1 rounded-lg border text-[11px] font-extrabold uppercase tracking-wider"
+              :class="getStatusBadgeClass(selectedTrip.status)"
+            >
+              {{ getTripStatusLabel(selectedTrip.status) }}
+            </span>
+          </div>
         </div>
 
         <!-- Cartão de Cabeçalho da Viagem -->
@@ -527,6 +782,18 @@ useHead({
               {{ selectedTrip.observacoes }}
             </p>
           </div>
+
+          <a
+            v-if="googleMapsRouteUrl"
+            :href="googleMapsRouteUrl"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="w-full min-h-11 px-3.5 rounded-xl bg-slate-950 border border-slate-700 hover:border-cyan-400/60 text-cyan-300 text-xs font-bold flex items-center justify-center gap-2 transition"
+          >
+            <Navigation class="w-4 h-4" />
+            Abrir rota completa no Google Maps
+            <ExternalLink class="w-3.5 h-3.5" />
+          </a>
 
           <!-- Ações de ciclo de vida -->
           <div
@@ -619,7 +886,7 @@ useHead({
             class="rounded-xl bg-red-500/15 border border-red-500/40 p-3 space-y-2"
           >
             <p class="text-xs text-red-200 font-semibold">
-              Excluir viagem, paradas e checklist? Os abastecimentos vinculados continuam salvos no histórico.
+              Excluir viagem, paradas, fotos, gastos e checklist? Os abastecimentos vinculados continuam no histórico.
             </p>
             <div class="grid grid-cols-2 gap-2">
               <button
@@ -660,12 +927,12 @@ useHead({
           </div>
 
           <div class="rounded-2xl bg-slate-900 border border-slate-800 p-3.5">
-            <span class="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Gasto viagem</span>
+            <span class="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Total viagem</span>
             <p class="mt-0.5 text-lg font-extrabold text-cyan-300">
-              {{ currencyFormatter.format(selectedTripMetrics.totalGasto) }}
+              {{ currencyFormatter.format(selectedTripMetrics.totalGastoGeral) }}
             </p>
             <span class="text-[11px] text-slate-500">
-              {{ selectedTripMetrics.totalAbastecimentos }} abast. · {{ formatDecimal(selectedTripMetrics.totalLitros, 1) }} L
+              Comb. {{ currencyFormatter.format(selectedTripMetrics.totalGasto) }} + Extras {{ currencyFormatter.format(selectedTripMetrics.totalGastosExtras) }}
             </span>
           </div>
 
@@ -675,46 +942,54 @@ useHead({
               {{ selectedTripMetrics.mediaKmPorL !== null ? `${formatDecimal(selectedTripMetrics.mediaKmPorL, 2)} km/L` : '—' }}
             </p>
             <span class="text-[11px] text-slate-500">
-              {{ selectedTripMetrics.custoPorKm !== null ? `R$ ${formatDecimal(selectedTripMetrics.custoPorKm, 2)}/km` : 'Aguardando km' }}
+              {{ selectedTripMetrics.custoPorKm !== null ? `Comb. R$ ${formatDecimal(selectedTripMetrics.custoPorKm, 2)}/km` : `${formatDecimal(selectedTripMetrics.totalLitros, 1)} L` }}
             </span>
           </div>
 
           <div class="rounded-2xl bg-slate-900 border border-slate-800 p-3.5">
-            <span class="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Progresso</span>
+            <span class="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Diário</span>
             <p class="mt-0.5 text-lg font-extrabold text-amber-300">
               {{ selectedTripMetrics.paradasConcluidas }}/{{ selectedTripMetrics.totalParadas }}
             </p>
             <span class="text-[11px] text-slate-500">
-              paradas · checklist {{ selectedTripMetrics.checklistConcluidos }}/{{ selectedTripMetrics.totalChecklist }}
+              paradas · {{ selectedTripPhotos.length }} foto(s) · {{ selectedTripMetrics.checklistConcluidos }}/{{ selectedTripMetrics.totalChecklist }} check
             </span>
           </div>
         </section>
 
-        <!-- Abas internas: Roadbook | Checklist | Abastecimentos -->
-        <div class="grid grid-cols-3 gap-1.5 p-1 rounded-2xl bg-slate-900 border border-slate-800">
+        <!-- 4 Abas internas: Roadbook | Álbum | Gastos | Checklist -->
+        <div class="grid grid-cols-4 gap-1 p-1 rounded-2xl bg-slate-900 border border-slate-800">
           <button
             type="button"
-            class="min-h-11 rounded-xl text-xs font-bold transition"
+            class="min-h-11 rounded-xl text-[11px] sm:text-xs font-bold transition"
             :class="activeTab === 'roadbook' ? 'bg-cyan-400 text-slate-950 font-extrabold' : 'text-slate-300'"
             @click="activeTab = 'roadbook'"
           >
-            Roadbook ({{ selectedTripStops.length }})
+            Roadbook
           </button>
           <button
             type="button"
-            class="min-h-11 rounded-xl text-xs font-bold transition"
+            class="min-h-11 rounded-xl text-[11px] sm:text-xs font-bold transition"
+            :class="activeTab === 'album' ? 'bg-cyan-400 text-slate-950 font-extrabold' : 'text-slate-300'"
+            @click="activeTab = 'album'"
+          >
+            Álbum ({{ selectedTripPhotos.length }})
+          </button>
+          <button
+            type="button"
+            class="min-h-11 rounded-xl text-[11px] sm:text-xs font-bold transition"
+            :class="activeTab === 'gastos' ? 'bg-cyan-400 text-slate-950 font-extrabold' : 'text-slate-300'"
+            @click="activeTab = 'gastos'"
+          >
+            Gastos
+          </button>
+          <button
+            type="button"
+            class="min-h-11 rounded-xl text-[11px] sm:text-xs font-bold transition"
             :class="activeTab === 'checklist' ? 'bg-cyan-400 text-slate-950 font-extrabold' : 'text-slate-300'"
             @click="activeTab = 'checklist'"
           >
-            Checklist ({{ selectedTripMetrics.checklistConcluidos }}/{{ selectedTripMetrics.totalChecklist }})
-          </button>
-          <button
-            type="button"
-            class="min-h-11 rounded-xl text-xs font-bold transition"
-            :class="activeTab === 'abastecimentos' ? 'bg-cyan-400 text-slate-950 font-extrabold' : 'text-slate-300'"
-            @click="activeTab = 'abastecimentos'"
-          >
-            Postos ({{ selectedTripEntries.length }})
+            Check ({{ selectedTripMetrics.checklistConcluidos }}/{{ selectedTripMetrics.totalChecklist }})
           </button>
         </div>
 
@@ -722,14 +997,29 @@ useHead({
           <LoaderCircle class="w-6 h-6 text-cyan-400 animate-spin" />
         </div>
 
-        <!-- ABA 1: ROADBOOK DE PARADAS -->
-        <section v-else-if="activeTab === 'roadbook'" class="space-y-3">
+        <!-- ABA 1: ROADBOOK DE PARADAS MULTI-DIA -->
+        <section v-else-if="activeTab === 'roadbook'" class="space-y-3.5">
+          <!-- Alerta de autonomia -->
+          <div
+            v-if="autonomyAlerts.length > 0"
+            class="rounded-2xl bg-amber-500/15 border border-amber-500/40 p-3.5 space-y-1 text-xs text-amber-200"
+          >
+            <p class="font-extrabold text-amber-300 flex items-center gap-1.5">
+              <AlertTriangle class="w-4 h-4 shrink-0" />
+              Alerta de autonomia no roadbook (segura ~{{ autonomyAlerts[0]!.safeAutonomyKm }} km)
+            </p>
+            <p v-for="al in autonomyAlerts" :key="al.stopId" class="leading-relaxed">
+              • Até <strong>{{ al.stopTitle }}</strong> (km {{ al.kmPrevisto }}): trecho de
+              <strong class="tabular-nums">{{ al.gapKm }} km</strong> sem parada de abastecimento marcada.
+            </p>
+          </div>
+
           <button
-            v-if="!showAddStop"
+            v-if="!showStopForm"
             type="button"
             :disabled="!isOnline"
             class="w-full min-h-12 px-4 rounded-xl bg-slate-900 border border-dashed border-slate-700 hover:border-cyan-400 text-cyan-300 font-bold text-xs flex items-center justify-center gap-2 transition disabled:opacity-45"
-            @click="showAddStop = true"
+            @click="openAddStopForm"
           >
             <Plus class="w-4 h-4" />
             Adicionar parada ao roadbook
@@ -738,13 +1028,13 @@ useHead({
           <form
             v-else
             class="rounded-2xl bg-slate-900 border border-cyan-500/40 p-4 space-y-3"
-            @submit.prevent="handleAddStop"
+            @submit.prevent="handleSaveStop"
           >
             <div class="flex items-center justify-between">
               <h3 class="text-xs font-extrabold uppercase tracking-wider text-cyan-300">
-                Nova Parada
+                {{ editingStopId ? 'Editar Parada' : 'Nova Parada' }}
               </h3>
-              <button type="button" class="text-slate-400 p-1" @click="showAddStop = false">
+              <button type="button" class="text-slate-400 p-1" @click="showStopForm = false">
                 <X class="w-4 h-4" />
               </button>
             </div>
@@ -753,26 +1043,41 @@ useHead({
               v-model="stopTitulo"
               type="text"
               required
-              placeholder="Ex.: Posto Serra Azul / Mirante"
+              placeholder="Ex.: Maringá / Rota da Serpente / Rota Biker 1"
               class="w-full min-h-11 px-3 rounded-xl bg-slate-950 border border-slate-700 text-sm text-slate-50 placeholder:text-slate-500 focus:outline-none focus:border-cyan-400"
             />
 
-            <div class="grid grid-cols-2 gap-2.5">
+            <div class="grid grid-cols-3 gap-2">
               <select
                 v-model="stopTipo"
-                class="w-full min-h-11 px-3 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-50 focus:outline-none focus:border-cyan-400"
+                class="col-span-2 min-h-11 px-3 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-50 focus:outline-none focus:border-cyan-400"
               >
                 <option v-for="opt in TRIP_STOP_TYPE_OPTIONS" :key="opt.value" :value="opt.value">
                   {{ opt.label }}
                 </option>
               </select>
 
+              <select
+                v-model.number="stopDiaNumero"
+                class="min-h-11 px-2.5 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-50 focus:outline-none focus:border-cyan-400"
+              >
+                <option v-for="d in 15" :key="d" :value="d">Dia {{ d }}</option>
+              </select>
+            </div>
+
+            <div class="grid grid-cols-2 gap-2">
               <input
                 v-model="stopKmStr"
                 type="text"
                 inputmode="numeric"
-                placeholder="Km previsto (opc.)"
-                class="w-full min-h-11 px-3 rounded-xl bg-slate-950 border border-slate-700 text-sm text-slate-50 placeholder:text-slate-500 focus:outline-none focus:border-cyan-400 tabular-nums"
+                placeholder="Km acumulado (opc.)"
+                class="w-full min-h-11 px-3 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-50 placeholder:text-slate-500 focus:outline-none focus:border-cyan-400 tabular-nums"
+              />
+              <input
+                v-model="stopLocalBusca"
+                type="text"
+                placeholder="Cidade/local p/ GPS (opc.)"
+                class="w-full min-h-11 px-3 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-50 placeholder:text-slate-500 focus:outline-none focus:border-cyan-400"
               />
             </div>
 
@@ -780,7 +1085,7 @@ useHead({
               v-model="stopObs"
               type="text"
               placeholder="Observação rápida (opcional)"
-              class="w-full min-h-11 px-3 rounded-xl bg-slate-950 border border-slate-700 text-sm text-slate-50 placeholder:text-slate-500 focus:outline-none focus:border-cyan-400"
+              class="w-full min-h-11 px-3 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-50 placeholder:text-slate-500 focus:outline-none focus:border-cyan-400"
             />
 
             <button
@@ -788,122 +1093,289 @@ useHead({
               :disabled="savingStop || !stopTitulo.trim()"
               class="w-full min-h-11 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-extrabold text-xs uppercase tracking-wider"
             >
-              {{ savingStop ? 'Salvando...' : 'Salvar parada' }}
+              {{ savingStop ? 'Salvando...' : editingStopId ? 'Salvar alterações' : 'Salvar parada' }}
             </button>
           </form>
 
           <div
-            v-if="selectedTripStops.length === 0"
+            v-if="groupedStopsByDay.length === 0"
             class="rounded-2xl bg-slate-900 border border-slate-800 p-6 text-center text-xs text-slate-400"
           >
             Nenhuma parada cadastrada neste roadbook ainda.
           </div>
 
-          <ul v-else class="space-y-2.5">
-            <li
-              v-for="(stop, idx) in selectedTripStops"
-              :key="stop.id"
-              class="rounded-2xl bg-slate-900 border p-3.5 space-y-2"
-              :class="stop.checkin_em ? 'border-emerald-500/40' : 'border-slate-800'"
-            >
-              <div class="flex items-start justify-between gap-2">
-                <div class="flex items-start gap-2.5 min-w-0">
-                  <span
-                    class="w-7 h-7 rounded-lg text-xs font-extrabold flex items-center justify-center shrink-0 mt-0.5"
-                    :class="stop.checkin_em ? 'bg-emerald-500/20 text-emerald-300' : 'bg-slate-950 border border-slate-700 text-slate-300'"
-                  >
-                    {{ idx + 1 }}
-                  </span>
-                  <div class="min-w-0">
-                    <p class="text-sm font-bold text-slate-100">
-                      {{ stop.titulo }}
-                    </p>
-                    <p class="text-[11px] text-slate-400">
-                      {{ getStopTypeLabel(stop.tipo) }}
-                      <span v-if="stop.km_previsto !== null" class="tabular-nums">
-                        · Km prev. {{ stop.km_previsto.toLocaleString('pt-BR') }}
-                      </span>
-                    </p>
-                  </div>
-                </div>
-
-                <button
-                  type="button"
-                  class="text-slate-500 hover:text-red-400 p-1.5"
-                  aria-label="Remover parada"
-                  @click="deleteStop(stop)"
-                >
-                  <Trash2 class="w-4 h-4" />
-                </button>
-              </div>
-
-              <p v-if="stop.observacoes" class="text-xs text-slate-400">
-                {{ stop.observacoes }}
-              </p>
-
-              <!-- Confirmação rápida de check-in com odômetro -->
-              <div
-                v-if="checkinModalStopId === stop.id"
-                class="rounded-xl bg-slate-950 border border-cyan-500/40 p-2.5 space-y-2"
-              >
-                <input
-                  v-model="checkinOdoStr"
-                  type="text"
-                  inputmode="numeric"
-                  placeholder="Odômetro atual (km, opcional)"
-                  class="w-full min-h-10 px-3 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-50 tabular-nums"
-                />
-                <div class="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    class="min-h-10 rounded-lg bg-slate-900 border border-slate-700 text-xs font-bold text-slate-300"
-                    @click="checkinModalStopId = null"
-                  >
-                    Cancelar
-                  </button>
-                  <button
-                    type="button"
-                    :disabled="checkingInId === stop.id"
-                    class="min-h-10 rounded-lg bg-emerald-400 text-slate-950 text-xs font-extrabold flex items-center justify-center gap-1"
-                    @click="handleToggleCheckin(stop.id, true)"
-                  >
-                    <Navigation class="w-3.5 h-3.5" />
-                    Confirmar check-in
-                  </button>
-                </div>
-              </div>
-
-              <div v-else class="flex items-center justify-between gap-2 pt-0.5">
-                <div v-if="stop.checkin_em" class="text-[11px] text-emerald-300 font-semibold tabular-nums">
-                  ✓ Check-in: {{ formatDateTime(stop.checkin_em) }}
-                  <span v-if="stop.checkin_odo_km !== null">
-                    · {{ stop.checkin_odo_km.toLocaleString('pt-BR') }} km
-                  </span>
-                </div>
-                <span v-else class="text-[11px] text-slate-500">
-                  Aguardando passagem
+          <div v-else class="space-y-4">
+            <div v-for="group in groupedStopsByDay" :key="group.dayNumber" class="space-y-2.5">
+              <div class="flex items-center justify-between px-1">
+                <span class="text-xs font-extrabold uppercase tracking-wider text-cyan-300">
+                  Dia {{ group.dayNumber }}
                 </span>
-
-                <button
-                  type="button"
-                  :disabled="checkingInId === stop.id"
-                  class="min-h-10 px-3 rounded-xl border text-xs font-bold transition"
-                  :class="
-                    stop.checkin_em
-                      ? 'bg-slate-950 border-slate-700 text-slate-300'
-                      : 'bg-cyan-500/15 border-cyan-400/60 text-cyan-200 hover:bg-cyan-500/25'
-                  "
-                  @click="handleToggleCheckin(stop.id, Boolean(stop.checkin_em))"
-                >
-                  {{ stop.checkin_em ? 'Desfazer check-in' : 'Fazer check-in' }}
-                </button>
+                <span class="text-[11px] text-slate-500">
+                  {{ group.stops.length }} parada(s)
+                </span>
               </div>
-            </li>
-          </ul>
+
+              <ul class="space-y-2.5">
+                <li
+                  v-for="(stop, idx) in group.stops"
+                  :key="stop.id"
+                  class="rounded-2xl bg-slate-900 border p-3.5 space-y-2.5"
+                  :class="
+                    stop.checkin_em || hasPendingCheckin(stop.id)
+                      ? 'border-emerald-500/45'
+                      : 'border-slate-800'
+                  "
+                >
+                  <div class="flex items-start justify-between gap-2">
+                    <div class="flex items-start gap-2.5 min-w-0">
+                      <span
+                        class="w-7 h-7 rounded-lg text-xs font-extrabold flex items-center justify-center shrink-0 mt-0.5"
+                        :class="
+                          stop.checkin_em || hasPendingCheckin(stop.id)
+                            ? 'bg-emerald-500/20 text-emerald-300'
+                            : 'bg-slate-950 border border-slate-700 text-slate-300'
+                        "
+                      >
+                        {{ idx + 1 }}
+                      </span>
+                      <div class="min-w-0">
+                        <p class="text-sm font-bold text-slate-100">
+                          {{ stop.titulo }}
+                        </p>
+                        <p class="text-[11px] text-slate-400">
+                          {{ getStopTypeLabel(stop.tipo) }}
+                          <span v-if="stop.km_previsto !== null" class="tabular-nums">
+                            · Km {{ stop.km_previsto.toLocaleString('pt-BR') }}
+                          </span>
+                        </p>
+                      </div>
+                    </div>
+
+                    <div class="flex items-center gap-0.5 shrink-0">
+                      <button
+                        v-if="idx > 0"
+                        type="button"
+                        class="text-slate-400 hover:text-cyan-300 p-1.5"
+                        aria-label="Mover parada para cima"
+                        @click="reorderStopInDay(selectedTrip.id, stop.id, 'up')"
+                      >
+                        <ArrowUp class="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        v-if="idx < group.stops.length - 1"
+                        type="button"
+                        class="text-slate-400 hover:text-cyan-300 p-1.5"
+                        aria-label="Mover parada para baixo"
+                        @click="reorderStopInDay(selectedTrip.id, stop.id, 'down')"
+                      >
+                        <ArrowDown class="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        class="text-slate-400 hover:text-cyan-300 p-1.5"
+                        aria-label="Editar parada"
+                        @click="openEditStopForm(stop)"
+                      >
+                        <Pencil class="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        class="text-slate-500 hover:text-red-400 p-1.5"
+                        aria-label="Remover parada"
+                        @click="deleteStop(stop)"
+                      >
+                        <Trash2 class="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+
+                  <p v-if="stop.observacoes" class="text-xs text-slate-400">
+                    {{ stop.observacoes }}
+                  </p>
+
+                  <!-- Miniaturas de fotos da parada -->
+                  <div v-if="photosForStop(stop.id).length > 0" class="flex gap-1.5 overflow-x-auto pb-0.5">
+                    <button
+                      v-for="ph in photosForStop(stop.id)"
+                      :key="ph.id"
+                      type="button"
+                      class="w-14 h-14 rounded-lg overflow-hidden border border-slate-700 shrink-0 bg-slate-950"
+                      @click="activeTab = 'album'"
+                    >
+                      <img
+                        v-if="signedPhotoUrls[ph.foto_url]"
+                        :src="signedPhotoUrls[ph.foto_url]"
+                        :alt="ph.legenda || stop.titulo"
+                        class="w-full h-full object-cover"
+                      />
+                    </button>
+                  </div>
+
+                  <!-- Formulário rápido de check-in com foto opcional -->
+                  <div
+                    v-if="checkinModalStopId === stop.id"
+                    class="rounded-xl bg-slate-950 border border-cyan-500/40 p-3 space-y-2.5"
+                  >
+                    <div class="grid grid-cols-2 gap-2">
+                      <input
+                        v-model="checkinOdoStr"
+                        type="text"
+                        inputmode="numeric"
+                        placeholder="Odômetro (km, opc.)"
+                        class="w-full min-h-10 px-3 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-50 tabular-nums"
+                      />
+                      <input
+                        v-model="checkinLegenda"
+                        type="text"
+                        placeholder="Legenda foto (opc.)"
+                        class="w-full min-h-10 px-3 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-50"
+                      />
+                    </div>
+
+                    <div v-if="!checkinPhoto" class="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        class="min-h-10 rounded-lg bg-slate-900 border border-dashed border-slate-700 text-xs font-semibold text-cyan-300 flex items-center justify-center gap-1.5"
+                        @click="checkinCameraInputRef?.click()"
+                      >
+                        <Camera class="w-3.5 h-3.5" />
+                        Foto câmera
+                      </button>
+                      <button
+                        type="button"
+                        class="min-h-10 rounded-lg bg-slate-900 border border-slate-700 text-xs font-semibold text-slate-200 flex items-center justify-center gap-1.5"
+                        @click="checkinGalleryInputRef?.click()"
+                      >
+                        <ImageIcon class="w-3.5 h-3.5 text-cyan-400" />
+                        Foto galeria
+                      </button>
+                    </div>
+
+                    <div v-else class="flex items-center justify-between gap-2 rounded-lg bg-slate-900 border border-slate-700 p-2">
+                      <div class="flex items-center gap-2 min-w-0">
+                        <img
+                          :src="checkinPhoto.previewUrl"
+                          alt="Prévia da foto de check-in"
+                          class="w-11 h-11 rounded-md object-cover shrink-0"
+                        />
+                        <span class="text-[11px] text-emerald-300 font-semibold truncate">
+                          Foto anexada para o check-in
+                        </span>
+                      </div>
+                      <button type="button" class="text-slate-400 hover:text-red-400 p-1" @click="clearCheckinPhoto">
+                        <Trash2 class="w-4 h-4" />
+                      </button>
+                    </div>
+
+                    <div class="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        class="min-h-10 rounded-lg bg-slate-900 border border-slate-700 text-xs font-bold text-slate-300"
+                        @click="checkinModalStopId = null; clearCheckinPhoto()"
+                      >
+                        Cancelar
+                      </button>
+                      <button
+                        type="button"
+                        :disabled="checkingInId === stop.id"
+                        class="min-h-10 rounded-lg bg-emerald-400 text-slate-950 text-xs font-extrabold flex items-center justify-center gap-1"
+                        @click="handleToggleCheckin(stop.id, true)"
+                      >
+                        <LoaderCircle v-if="checkingInId === stop.id" class="w-3.5 h-3.5 animate-spin" />
+                        <Navigation v-else class="w-3.5 h-3.5" />
+                        Confirmar check-in
+                      </button>
+                    </div>
+                  </div>
+
+                  <!-- Rodapé da parada: links GPS + Check-in -->
+                  <div v-else class="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                    <div class="flex items-center gap-1.5">
+                      <a
+                        :href="buildStopNavigationLinks(stop).googleMapsUrl"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        class="min-h-9 px-2.5 rounded-lg bg-slate-950 border border-slate-800 text-[11px] font-bold text-slate-300 hover:text-cyan-300 inline-flex items-center gap-1"
+                      >
+                        Maps
+                        <ExternalLink class="w-3 h-3" />
+                      </a>
+                      <a
+                        :href="buildStopNavigationLinks(stop).wazeUrl"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        class="min-h-9 px-2.5 rounded-lg bg-slate-950 border border-slate-800 text-[11px] font-bold text-slate-300 hover:text-cyan-300 inline-flex items-center gap-1"
+                      >
+                        Waze
+                        <ExternalLink class="w-3 h-3" />
+                      </a>
+                    </div>
+
+                    <div class="flex items-center gap-2">
+                      <span
+                        v-if="hasPendingCheckin(stop.id)"
+                        class="px-2 py-0.5 rounded bg-amber-400 text-slate-950 text-[10px] font-extrabold"
+                      >
+                        Offline
+                      </span>
+                      <span
+                        v-else-if="stop.checkin_em"
+                        class="text-[11px] text-emerald-300 font-semibold tabular-nums"
+                      >
+                        ✓ {{ formatDateTime(stop.checkin_em) }}
+                        <span v-if="stop.checkin_odo_km !== null">
+                          · {{ stop.checkin_odo_km.toLocaleString('pt-BR') }} km
+                        </span>
+                      </span>
+
+                      <button
+                        type="button"
+                        :disabled="checkingInId === stop.id || hasPendingCheckin(stop.id)"
+                        class="min-h-10 px-3 rounded-xl border text-xs font-bold transition disabled:opacity-50"
+                        :class="
+                          stop.checkin_em
+                            ? 'bg-slate-950 border-slate-700 text-slate-300'
+                            : 'bg-cyan-500/15 border-cyan-400/60 text-cyan-200 hover:bg-cyan-500/25'
+                        "
+                        @click="handleToggleCheckin(stop.id, Boolean(stop.checkin_em))"
+                      >
+                        {{ stop.checkin_em ? 'Desfazer' : 'Check-in' }}
+                      </button>
+                    </div>
+                  </div>
+                </li>
+              </ul>
+            </div>
+          </div>
         </section>
 
-        <!-- ABA 2: CHECKLIST DE PREPARAÇÃO -->
-        <section v-else-if="activeTab === 'checklist'" class="space-y-3">
+        <!-- ABA 2: ÁLBUM DE FOTOS -->
+        <TripAlbumTab
+          v-else-if="activeTab === 'album'"
+          :trip="selectedTrip"
+          :stops="selectedTripStops"
+          :photos="selectedTripPhotos"
+          :signed-urls="signedPhotoUrls"
+          @notify="feedbackMsg = $event"
+          @error="actionError = $event"
+        />
+
+        <!-- ABA 3: GASTOS & ABASTECIMENTOS -->
+        <TripExpensesTab
+          v-else-if="activeTab === 'gastos'"
+          :trip="selectedTrip"
+          :metrics="selectedTripMetrics"
+          :entries="selectedTripEntries"
+          :expenses="selectedTripExpenses"
+          :is-online="isOnline"
+          @open-new-fuel="openFuelForTrip"
+          @open-edit-fuel="openEditFuelFromTrip"
+          @notify="feedbackMsg = $event"
+          @error="actionError = $event"
+        />
+
+        <!-- ABA 4: CHECKLIST DE PREPARAÇÃO -->
+        <section v-else class="space-y-3">
           <div class="rounded-2xl bg-slate-900 border border-slate-800 p-3.5 space-y-2">
             <div class="flex items-center justify-between text-xs">
               <span class="font-bold text-slate-200">Progresso do checklist</span>
@@ -1001,60 +1473,15 @@ useHead({
           </ul>
         </section>
 
-        <!-- ABA 3: ABASTECIMENTOS VINCULADOS -->
-        <section v-else class="space-y-3">
-          <button
-            type="button"
-            class="w-full min-h-12 px-4 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-extrabold text-sm flex items-center justify-center gap-2 transition"
-            @click="openFuelForTrip"
-          >
-            <Fuel class="w-4 h-4" />
-            Registrar abastecimento nesta viagem
-          </button>
-
-          <div
-            v-if="selectedTripEntries.length === 0"
-            class="rounded-2xl bg-slate-900 border border-slate-800 p-6 text-center text-xs text-slate-400"
-          >
-            Nenhum abastecimento vinculado a esta viagem ainda.
-          </div>
-
-          <ul v-else class="space-y-2.5">
-            <li
-              v-for="entry in selectedTripEntries"
-              :key="entry.id"
-              class="rounded-2xl bg-slate-900 border border-slate-800 p-3.5 flex items-center justify-between gap-3"
-            >
-              <div class="min-w-0 space-y-0.5">
-                <p class="text-xs text-slate-400 tabular-nums">
-                  {{ formatDateTime(entry.data_hora) }}
-                </p>
-                <p class="text-sm font-bold text-slate-100 truncate">
-                  {{ entry.posto_nome || 'Posto não informado' }}
-                </p>
-                <p class="text-xs text-slate-300 tabular-nums">
-                  {{ entry.litros !== null ? `${formatDecimal(Number(entry.litros), 2)} L` : '—' }}
-                  · {{ entry.odo_km !== null ? `${entry.odo_km.toLocaleString('pt-BR')} km` : 'Sem odo' }}
-                  <span v-if="getFuelTypeLabel(entry.tipo_combustivel)" class="text-cyan-300">
-                    · {{ getFuelTypeLabel(entry.tipo_combustivel) }}
-                  </span>
-                </p>
-              </div>
-              <div class="text-right shrink-0 space-y-1">
-                <span class="block text-sm font-extrabold text-cyan-300 tabular-nums">
-                  {{ currencyFormatter.format(Number(entry.valor_pago)) }}
-                </span>
-                <button
-                  type="button"
-                  class="px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-700 text-[11px] font-bold text-slate-300"
-                  @click="openEditFuelFromTrip(entry)"
-                >
-                  Editar
-                </button>
-              </div>
-            </li>
-          </ul>
-        </section>
+        <TripShareCardModal
+          v-model="showShareModal"
+          :trip="selectedTrip"
+          :vehicle-label="activeVehicle.apelido"
+          :metrics="selectedTripMetrics"
+          :stops="selectedTripStops"
+          :photos="selectedTripPhotos"
+          :signed-urls="signedPhotoUrls"
+        />
       </template>
 
       <!-- MODO LISTA DE VIAGENS -->
@@ -1065,7 +1492,7 @@ useHead({
               Diário de Viagem
             </h1>
             <p class="text-xs text-slate-400">
-              Roteiros, paradas e gastos de {{ activeVehicle.apelido }}
+              Roteiros, paradas, fotos e gastos de {{ activeVehicle.apelido }}
             </p>
           </div>
           <button
@@ -1132,7 +1559,7 @@ useHead({
               Nenhuma viagem para {{ activeVehicle.apelido }}
             </h2>
             <p class="text-xs text-slate-400 leading-relaxed max-w-sm mx-auto">
-              Crie um roteiro com paradas, checklist de preparação e acompanhe quanto a viagem custou do início ao fim.
+              Planeje paradas por dia (ex.: CG → Maringá → Rota da Serpente → Curitiba), tire fotos nos check-ins e acompanhe todos os gastos.
             </p>
           </div>
           <button
@@ -1200,7 +1627,7 @@ useHead({
       </template>
     </template>
 
-    <!-- Modal Nova Viagem -->
+    <!-- Modal Nova Viagem (com paradas intermediárias por dia) -->
     <Teleport to="body">
       <div
         v-if="showNewTripModal"
@@ -1210,7 +1637,7 @@ useHead({
         aria-label="Nova Viagem"
       >
         <form
-          class="w-full max-w-md rounded-3xl bg-slate-900 border border-slate-800 p-5 space-y-4 shadow-2xl"
+          class="w-full max-w-md rounded-3xl bg-slate-900 border border-slate-800 p-5 space-y-4 shadow-2xl my-auto"
           @submit.prevent="handleCreateTrip"
         >
           <div class="flex items-center justify-between border-b border-slate-800 pb-3">
@@ -1234,7 +1661,7 @@ useHead({
                 v-model="newTitulo"
                 type="text"
                 required
-                placeholder="Ex.: Pantanal · Fim de semana"
+                placeholder="Ex.: Curitiba via Rota da Serpente"
                 class="w-full min-h-12 px-3.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-slate-50 placeholder:text-slate-500 focus:outline-none focus:border-cyan-400"
               />
             </div>
@@ -1255,43 +1682,101 @@ useHead({
 
               <div class="space-y-1">
                 <label for="trip-dest" class="block text-xs font-semibold text-slate-300">
-                  Destino
+                  Destino final
                 </label>
                 <input
                   id="trip-dest"
                   v-model="newDestino"
                   type="text"
-                  placeholder="Ex.: Bonito"
+                  placeholder="Ex.: Curitiba"
                   class="w-full min-h-11 px-3 rounded-xl bg-slate-950 border border-slate-700 text-sm text-slate-50 placeholder:text-slate-500 focus:outline-none focus:border-cyan-400"
                 />
               </div>
             </div>
 
-            <div class="space-y-1">
-              <label for="trip-km" class="block text-xs font-semibold text-slate-300">
-                Distância estimada (km, opcional)
-              </label>
-              <input
-                id="trip-km"
-                v-model="newKmEstimadoStr"
-                type="text"
-                inputmode="numeric"
-                placeholder="Ex.: 620"
-                class="w-full min-h-11 px-3 rounded-xl bg-slate-950 border border-slate-700 text-sm text-slate-50 placeholder:text-slate-500 focus:outline-none focus:border-cyan-400 tabular-nums"
-              />
+            <!-- Paradas intermediárias já no planejamento -->
+            <div class="rounded-2xl bg-slate-950 border border-slate-800 p-3 space-y-2.5">
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-xs font-bold text-slate-200">
+                  Paradas intermediárias (opcional)
+                </span>
+                <button
+                  type="button"
+                  class="px-2.5 py-1 rounded-lg bg-cyan-500/15 border border-cyan-400/50 text-cyan-300 text-[11px] font-bold inline-flex items-center gap-1"
+                  @click="addIntermediateStopDraft"
+                >
+                  <Plus class="w-3 h-3" />
+                  Parada
+                </button>
+              </div>
+
+              <p v-if="newIntermediateStops.length === 0" class="text-[11px] text-slate-500">
+                Ex.: Maringá (Dia 1), Rota da Serpente (Dia 2)...
+              </p>
+
+              <div
+                v-for="(draft, idx) in newIntermediateStops"
+                :key="idx"
+                class="grid grid-cols-12 gap-1.5 items-center"
+              >
+                <input
+                  v-model="draft.titulo"
+                  type="text"
+                  :placeholder="`Parada ${idx + 1}`"
+                  class="col-span-6 min-h-10 px-2.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-50"
+                />
+                <select
+                  v-model="draft.tipo"
+                  class="col-span-3 min-h-10 px-1.5 rounded-lg bg-slate-900 border border-slate-700 text-[11px] text-slate-200"
+                >
+                  <option v-for="opt in TRIP_STOP_TYPE_OPTIONS" :key="opt.value" :value="opt.value">
+                    {{ opt.label }}
+                  </option>
+                </select>
+                <select
+                  v-model.number="draft.diaNumero"
+                  class="col-span-2 min-h-10 px-1 rounded-lg bg-slate-900 border border-slate-700 text-[11px] text-slate-200"
+                >
+                  <option v-for="d in 10" :key="d" :value="d">D{{ d }}</option>
+                </select>
+                <button
+                  type="button"
+                  class="col-span-1 text-slate-500 hover:text-red-400 flex justify-center"
+                  aria-label="Remover parada intermediária"
+                  @click="removeIntermediateStopDraft(idx)"
+                >
+                  <Trash2 class="w-3.5 h-3.5" />
+                </button>
+              </div>
             </div>
 
-            <div class="space-y-1">
-              <label for="trip-obs" class="block text-xs font-semibold text-slate-300">
-                Observações
-              </label>
-              <input
-                id="trip-obs"
-                v-model="newObs"
-                type="text"
-                placeholder="Ex.: Rodar em dupla, levar capa de chuva"
-                class="w-full min-h-11 px-3 rounded-xl bg-slate-950 border border-slate-700 text-sm text-slate-50 placeholder:text-slate-500 focus:outline-none focus:border-cyan-400"
-              />
+            <div class="grid grid-cols-2 gap-2.5">
+              <div class="space-y-1">
+                <label for="trip-km" class="block text-xs font-semibold text-slate-300">
+                  Km estimado (opc.)
+                </label>
+                <input
+                  id="trip-km"
+                  v-model="newKmEstimadoStr"
+                  type="text"
+                  inputmode="numeric"
+                  placeholder="Ex.: 1150"
+                  class="w-full min-h-11 px-3 rounded-xl bg-slate-950 border border-slate-700 text-sm text-slate-50 placeholder:text-slate-500 focus:outline-none focus:border-cyan-400 tabular-nums"
+                />
+              </div>
+
+              <div class="space-y-1">
+                <label for="trip-obs" class="block text-xs font-semibold text-slate-300">
+                  Observações
+                </label>
+                <input
+                  id="trip-obs"
+                  v-model="newObs"
+                  type="text"
+                  placeholder="Ex.: Bate-volta / Serra"
+                  class="w-full min-h-11 px-3 rounded-xl bg-slate-950 border border-slate-700 text-sm text-slate-50 placeholder:text-slate-500 focus:outline-none focus:border-cyan-400"
+                />
+              </div>
             </div>
 
             <label class="flex items-center gap-2.5 min-h-11 px-3 rounded-xl bg-slate-950 border border-slate-800 cursor-pointer">

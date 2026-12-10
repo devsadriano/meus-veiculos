@@ -7,12 +7,22 @@ import {
   type CalculatedFuelItem,
   type FuelEntryRecord,
 } from '~/utils/fuelCalculations'
+import {
+  calculateTripMetrics,
+  getTripStatusLabel,
+  type TripExpenseRecord,
+  type TripRecord,
+  type TripStopRecord,
+} from '~/utils/tripHelpers'
 
 export type AssistantVehicleRow = Tables<'veiculos'>
 
 export interface AssistantDataContext {
   vehicles: AssistantVehicleRow[]
   entries: FuelEntryRecord[]
+  trips?: TripRecord[]
+  tripStops?: TripStopRecord[]
+  tripExpenses?: TripExpenseRecord[]
   activeVehicleId: string | null
   timeZone?: string
 }
@@ -564,7 +574,77 @@ export const ASSISTANT_TOOL_DECLARATIONS: FunctionDeclaration[] = [
       properties: {},
     },
   },
+  {
+    name: 'obter_resumo_viagens',
+    description:
+      'Retorna as viagens planejadas, em andamento ou concluídas de um veículo, com distância, consumo km/L, gastos de combustível e extras (pedágios, hotel, alimentação), paradas concluídas e autonomia segura do tanque.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        veiculo_apelido: {
+          type: Type.STRING,
+          description: 'Apelido ou modelo do veículo. Omita para usar o veículo ativo.',
+        },
+        titulo_viagem: {
+          type: Type.STRING,
+          description: 'Filtro opcional pelo título da viagem (ex.: Curitiba).',
+        },
+      },
+    },
+  },
 ]
+
+function toolObterResumoViagens(
+  ctx: AssistantDataContext,
+  args: { veiculo_apelido?: string | null; titulo_viagem?: string | null },
+): Record<string, unknown> {
+  const { vehicle, error } = resolveTargetVehicle(ctx, args.veiculo_apelido)
+  if (!vehicle) {
+    return { erro: error }
+  }
+
+  const allTrips = (ctx.trips ?? []).filter((t) => t.veiculo_id === vehicle.id)
+  const q = typeof args.titulo_viagem === 'string' ? args.titulo_viagem.trim().toLowerCase() : ''
+  const filteredTrips = q
+    ? allTrips.filter((t) => t.titulo.toLowerCase().includes(q))
+    : allTrips
+
+  const history = calculateFuelHistory(ctx.entries, vehicle.id)
+  const avg = history.summary.mediaGeralKmPorL
+  const usableLiters = Math.max(
+    1,
+    Number(vehicle.capacidade_tanque_litros) - Number(vehicle.reserva_litros ?? 0),
+  )
+  const safeAutonomyKm = avg && avg > 0 ? roundTo(usableLiters * avg, 0) : null
+
+  return {
+    veiculo: vehicle.apelido,
+    autonomia_segura_estimada_km: safeAutonomyKm,
+    total_viagens: filteredTrips.length,
+    viagens: filteredTrips.slice(0, 10).map((trip) => {
+      const linkedEntries = ctx.entries.filter((e) => e.viagem_id === trip.id)
+      const stops = (ctx.tripStops ?? []).filter((s) => s.viagem_id === trip.id)
+      const expenses = (ctx.tripExpenses ?? []).filter((g) => g.viagem_id === trip.id)
+      const metrics = calculateTripMetrics(trip, linkedEntries, stops, [], expenses)
+
+      return {
+        titulo: trip.titulo,
+        status: getTripStatusLabel(trip.status),
+        origem: trip.origem,
+        destino: trip.destino,
+        distancia_km: metrics.distanciaKm ?? trip.km_estimado,
+        abastecimentos: metrics.totalAbastecimentos,
+        litros: roundTo(metrics.totalLitros, 2),
+        media_km_por_l: roundTo(metrics.mediaKmPorL, 2),
+        gasto_combustivel: roundTo(metrics.totalGasto, 2),
+        gastos_extras: roundTo(metrics.totalGastosExtras, 2),
+        gasto_total_geral: roundTo(metrics.totalGastoGeral, 2),
+        paradas_concluidas: metrics.paradasConcluidas,
+        total_paradas: metrics.totalParadas,
+      }
+    }),
+  }
+}
 
 export function executeAssistantTool(
   name: string,
@@ -597,6 +677,12 @@ export function executeAssistantTool(
   }
   if (name === 'comparar_veiculos') {
     return toolCompararVeiculos(ctx)
+  }
+  if (name === 'obter_resumo_viagens') {
+    return toolObterResumoViagens(ctx, {
+      veiculo_apelido: typeof args.veiculo_apelido === 'string' ? args.veiculo_apelido : null,
+      titulo_viagem: typeof args.titulo_viagem === 'string' ? args.titulo_viagem : null,
+    })
   }
   return { erro: `Ferramenta desconhecida: ${name}` }
 }

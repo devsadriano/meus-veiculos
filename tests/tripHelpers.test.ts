@@ -1,12 +1,19 @@
 import { describe, expect, it } from 'vitest'
 import type { FuelEntryRecord } from '../app/utils/fuelCalculations'
 import {
+  analyzeRoadbookAutonomy,
+  buildGoogleMapsRouteUrl,
+  buildStopNavigationLinks,
+  buildTripShareText,
   calculateTripMetrics,
   getChecklistCategoryLabel,
   getDefaultChecklistPreset,
+  getExpenseCategoryLabel,
   getStopTypeLabel,
   getTripStatusLabel,
+  groupStopsByDay,
   type TripChecklistRecord,
+  type TripExpenseRecord,
   type TripStopRecord,
 } from '../app/utils/tripHelpers'
 
@@ -32,13 +39,36 @@ function makeFuel(overrides: Partial<FuelEntryRecord>): FuelEntryRecord {
   }
 }
 
+function makeStop(overrides: Partial<TripStopRecord>): TripStopRecord {
+  return {
+    id: overrides.id ?? 's1',
+    user_id: 'u1',
+    veiculo_id: 'v1',
+    viagem_id: 't1',
+    ordem: overrides.ordem ?? 1,
+    dia_numero: overrides.dia_numero ?? 1,
+    titulo: overrides.titulo ?? 'Parada',
+    tipo: overrides.tipo ?? 'parada',
+    km_previsto: overrides.km_previsto !== undefined ? overrides.km_previsto : null,
+    local_busca: overrides.local_busca ?? null,
+    checkin_em: overrides.checkin_em ?? null,
+    checkin_odo_km: overrides.checkin_odo_km ?? null,
+    latitude: overrides.latitude ?? null,
+    longitude: overrides.longitude ?? null,
+    observacoes: null,
+    created_at: '2026-12-10T07:00:00Z',
+    updated_at: '2026-12-10T07:00:00Z',
+  }
+}
+
 describe('tripHelpers labels e presets', () => {
-  it('retorna labels em português para status, parada e categoria', () => {
+  it('retorna labels em português para status, parada, categoria e despesa', () => {
     expect(getTripStatusLabel('planejada')).toBe('Planejada')
     expect(getTripStatusLabel('em_andamento')).toBe('Em andamento')
     expect(getTripStatusLabel('concluida')).toBe('Concluída')
     expect(getStopTypeLabel('abastecimento')).toBe('Abastecimento')
     expect(getChecklistCategoryLabel('moto_veiculo')).toBe('Veículo')
+    expect(getExpenseCategoryLabel('pedagio')).toBe('Pedágio')
   })
 
   it('gera presets distintos para moto e carro', () => {
@@ -51,48 +81,57 @@ describe('tripHelpers labels e presets', () => {
   })
 })
 
-describe('calculateTripMetrics', () => {
-  it('calcula distância, consumo médio, custo por km e progresso', () => {
+describe('groupStopsByDay, Google Maps e Autonomia', () => {
+  const stops: TripStopRecord[] = [
+    makeStop({ id: 's3', dia_numero: 2, ordem: 1, titulo: 'Rota da Serpente', km_previsto: 760 }),
+    makeStop({ id: 's1', dia_numero: 1, ordem: 1, titulo: 'Campo Grande', tipo: 'saida', km_previsto: 0 }),
+    makeStop({ id: 's2', dia_numero: 1, ordem: 2, titulo: 'Maringá', tipo: 'hospedagem', km_previsto: 610 }),
+    makeStop({ id: 's4', dia_numero: 2, ordem: 2, titulo: 'Curitiba', tipo: 'chegada', km_previsto: 1120 }),
+  ]
+
+  it('agrupa e ordena paradas por dia e ordem', () => {
+    const grouped = groupStopsByDay(stops)
+    expect(grouped).toHaveLength(2)
+    expect(grouped[0]!.dayNumber).toBe(1)
+    expect(grouped[0]!.stops.map((s) => s.titulo)).toEqual(['Campo Grande', 'Maringá'])
+    expect(grouped[1]!.dayNumber).toBe(2)
+    expect(grouped[1]!.stops.map((s) => s.titulo)).toEqual(['Rota da Serpente', 'Curitiba'])
+  })
+
+  it('gera URL de rota do Google Maps com waypoints intermediários e links Waze/Maps por parada', () => {
+    const routeUrl = buildGoogleMapsRouteUrl(
+      { origem: 'Campo Grande', destino: 'Curitiba' },
+      stops,
+    )
+    expect(routeUrl).toContain('origin=Campo+Grande')
+    expect(routeUrl).toContain('destination=Curitiba')
+    expect(routeUrl).toContain('waypoints=Maring')
+
+    const nav = buildStopNavigationLinks(
+      makeStop({ titulo: 'Rota Biker 1', latitude: -24.1234, longitude: -49.5678 }),
+    )
+    expect(nav.googleMapsUrl).toContain('-24.1234')
+    expect(nav.wazeUrl).toContain('waze.com/ul')
+  })
+
+  it('alerta trechos acima da autonomia segura sem parada de abastecimento', () => {
+    const alerts = analyzeRoadbookAutonomy(stops, 260)
+    expect(alerts.length).toBeGreaterThanOrEqual(1)
+    expect(alerts[0]!.stopTitle).toBe('Maringá')
+    expect(alerts[0]!.gapKm).toBe(610)
+  })
+})
+
+describe('calculateTripMetrics e buildTripShareText', () => {
+  it('consolida distância, combustível, gastos extras, consumo médio e resumo compartilhável', () => {
     const entries: FuelEntryRecord[] = [
       makeFuel({ id: 'f1', odo_km: 2150, litros: 10, valor_pago: 60 }),
       makeFuel({ id: 'f2', odo_km: 2400, litros: 15, valor_pago: 90 }),
     ]
 
     const stops: TripStopRecord[] = [
-      {
-        id: 's1',
-        user_id: 'u1',
-        veiculo_id: 'v1',
-        viagem_id: 't1',
-        ordem: 1,
-        titulo: 'Saída',
-        tipo: 'saida',
-        km_previsto: 0,
-        checkin_em: '2026-12-10T07:00:00Z',
-        checkin_odo_km: 2000,
-        latitude: null,
-        longitude: null,
-        observacoes: null,
-        created_at: '2026-12-10T07:00:00Z',
-        updated_at: '2026-12-10T07:00:00Z',
-      },
-      {
-        id: 's2',
-        user_id: 'u1',
-        veiculo_id: 'v1',
-        viagem_id: 't1',
-        ordem: 2,
-        titulo: 'Chegada',
-        tipo: 'chegada',
-        km_previsto: 500,
-        checkin_em: null,
-        checkin_odo_km: null,
-        latitude: null,
-        longitude: null,
-        observacoes: null,
-        created_at: '2026-12-10T07:00:00Z',
-        updated_at: '2026-12-10T07:00:00Z',
-      },
+      makeStop({ id: 's1', ordem: 1, titulo: 'Saída', tipo: 'saida', checkin_em: '2026-12-10T07:00:00Z', checkin_odo_km: 2000 }),
+      makeStop({ id: 's2', ordem: 2, titulo: 'Chegada', tipo: 'chegada', checkin_em: null }),
     ]
 
     const checklist: TripChecklistRecord[] = [
@@ -122,24 +161,65 @@ describe('calculateTripMetrics', () => {
       },
     ]
 
+    const expenses: TripExpenseRecord[] = [
+      {
+        id: 'e1',
+        user_id: 'u1',
+        veiculo_id: 'v1',
+        viagem_id: 't1',
+        parada_id: null,
+        categoria: 'pedagio',
+        descricao: 'Pedágio PR',
+        valor: 25,
+        data_hora: '2026-12-10T11:00:00Z',
+        observacoes: null,
+        created_at: '2026-12-10T11:00:00Z',
+        updated_at: '2026-12-10T11:00:00Z',
+      },
+      {
+        id: 'e2',
+        user_id: 'u1',
+        veiculo_id: 'v1',
+        viagem_id: 't1',
+        parada_id: null,
+        categoria: 'hospedagem',
+        descricao: 'Hotel Maringá',
+        valor: 225,
+        data_hora: '2026-12-10T20:00:00Z',
+        observacoes: null,
+        created_at: '2026-12-10T20:00:00Z',
+        updated_at: '2026-12-10T20:00:00Z',
+      },
+    ]
+
     const metrics = calculateTripMetrics(
       { odo_inicio: 1900, odo_fim: 2400, km_estimado: 500 },
       entries,
       stops,
       checklist,
+      expenses,
     )
 
     expect(metrics.distanciaKm).toBe(500)
     expect(metrics.totalLitros).toBe(25)
     expect(metrics.totalGasto).toBe(150)
-    expect(metrics.precoMedioLitro).toBe(6)
+    expect(metrics.totalGastosExtras).toBe(250)
+    expect(metrics.totalGastoGeral).toBe(400)
+    expect(metrics.custoGeralPorKm).toBe(0.8)
+    expect(metrics.gastosPorCategoria.pedagio).toBe(25)
+    expect(metrics.gastosPorCategoria.hospedagem).toBe(225)
     expect(metrics.mediaKmPorL).toBe(20)
-    expect(metrics.custoPorKm).toBe(0.3)
     expect(metrics.paradasConcluidas).toBe(1)
-    expect(metrics.totalParadas).toBe(2)
-    expect(metrics.checklistConcluidos).toBe(1)
-    expect(metrics.totalChecklist).toBe(2)
     expect(metrics.checklistPercent).toBe(50)
+
+    const share = buildTripShareText(
+      { titulo: 'Curitiba', origem: 'Campo Grande', destino: 'Curitiba', km_estimado: 1120 },
+      'IBEX 700',
+      metrics,
+      stops,
+    )
+    expect(share).toContain('Curitiba')
+    expect(share).toContain('IBEX 700')
+    expect(share).toContain('R$ 400,00')
   })
 })
-

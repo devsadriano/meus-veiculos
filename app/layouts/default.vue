@@ -19,6 +19,7 @@ const { isOnline, pendingSyncCount } = useNetworkStatus()
 const { refreshQueue, syncPendingEntries } = useFuelQueue()
 const { hydrateEntriesFromCache, fetchEntries } = useFuelStats()
 const { fetchTrips } = useTrips()
+const { pendingTripCount, refreshTripQueue, syncPendingTripActions } = useTripQueue()
 const { profile, isDeactivated, fetchProfile, signOutAccount } = useUserProfile()
 
 const isMenuOpen = ref(false)
@@ -48,6 +49,7 @@ async function initUserSessionData(uid: string | null) {
   if (!isOnline.value) {
     await Promise.all([
       refreshQueue(),
+      refreshTripQueue(),
       prefVehicleId ? fetchEntries(prefVehicleId) : Promise.resolve([]),
     ])
     return
@@ -58,6 +60,7 @@ async function initUserSessionData(uid: string | null) {
     fetchProfile(),
     fetchVehicles(true),
     refreshQueue(),
+    refreshTripQueue(),
     prefVehicleId ? fetchEntries(prefVehicleId) : Promise.resolve([]),
     prefVehicleId ? fetchTrips(prefVehicleId, true) : Promise.resolve([]),
   ])
@@ -74,10 +77,16 @@ async function initUserSessionData(uid: string | null) {
     ])
   }
 
-  if (isOnline.value && pendingSyncCount.value > 0) {
-    await syncPendingEntries()
+  if (isOnline.value && (pendingSyncCount.value > 0 || pendingTripCount.value > 0)) {
+    await Promise.all([
+      pendingSyncCount.value > 0 ? syncPendingEntries() : Promise.resolve(),
+      pendingTripCount.value > 0 ? syncPendingTripActions() : Promise.resolve(),
+    ])
     if (activeVehicle.value) {
-      await fetchEntries(activeVehicle.value.id)
+      await Promise.all([
+        fetchEntries(activeVehicle.value.id),
+        fetchTrips(activeVehicle.value.id, true),
+      ])
     }
   }
 }
@@ -126,6 +135,9 @@ watch(isOnline, async (online) => {
   await fetchVehicles(true)
   if (pendingSyncCount.value > 0) {
     await syncPendingEntries()
+  }
+  if (pendingTripCount.value > 0) {
+    await syncPendingTripActions()
   }
   if (activeVehicle.value) {
     await Promise.all([
