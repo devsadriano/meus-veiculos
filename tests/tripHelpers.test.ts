@@ -4,6 +4,8 @@ import {
   analyzeRoadbookAutonomy,
   buildGoogleMapsDayRouteUrl,
   buildGoogleMapsRouteUrl,
+  buildNextStopNavigation,
+  buildPrimaryGoogleMapsRoute,
   buildStopNavigationLinks,
   buildTripShareText,
   buildWazeTripNavigation,
@@ -129,8 +131,39 @@ describe('groupStopsByDay, Google Maps e Autonomia', () => {
     const nav = buildStopNavigationLinks(
       makeStop({ titulo: 'Rota Biker 1', latitude: -24.1234, longitude: -49.5678 }),
     )
-    expect(nav.googleMapsUrl).toContain('-24.1234')
+    expect(nav.googleMapsUrl).toContain('google.com/maps/dir/?api=1')
+    expect(nav.googleMapsUrl).toContain('destination=-24.1234%2C-49.5678')
+    expect(nav.googleMapsUrl).toContain('dir_action=navigate')
     expect(nav.wazeUrl).toContain('waze.com/ul')
+
+    const nextTextNav = buildNextStopNavigation(
+      { origem: 'Campo Grande', destino: 'Curitiba' },
+      stops,
+    )
+    expect(nextTextNav!.targetLabel).toBe('Maringá')
+    expect(nextTextNav!.activeDayNumber).toBe(1)
+    expect(nextTextNav!.googleMapsUrl).toContain('google.com/maps/dir/?api=1')
+    expect(nextTextNav!.googleMapsUrl).toContain('dir_action=navigate')
+    expect(nextTextNav!.wazeUrl).toContain('waze.com/ul')
+
+    const multiDayPrimary = buildPrimaryGoogleMapsRoute(
+      { origem: 'Campo Grande', destino: 'Curitiba' },
+      stops,
+    )
+    expect(multiDayPrimary!.isDayRoute).toBe(true)
+    expect(multiDayPrimary!.dayNumber).toBe(1)
+    expect(multiDayPrimary!.label).toBe('Rota completa · Dia 1 (Maps)')
+
+    const singleDayPrimary = buildPrimaryGoogleMapsRoute(
+      { origem: 'Campo Grande', destino: 'Curitiba' },
+      [
+        makeStop({ id: 'u1', dia_numero: 1, ordem: 1, titulo: 'Campo Grande', tipo: 'saida' }),
+        makeStop({ id: 'u2', dia_numero: 1, ordem: 2, titulo: 'Maringá', tipo: 'parada' }),
+        makeStop({ id: 'u3', dia_numero: 1, ordem: 3, titulo: 'Curitiba', tipo: 'chegada' }),
+      ],
+    )
+    expect(singleDayPrimary!.isDayRoute).toBe(false)
+    expect(singleDayPrimary!.label).toBe('Rota completa no Google Maps')
   })
 
   it('gera link do Waze apontando para a próxima parada pendente e avança até o destino final', () => {

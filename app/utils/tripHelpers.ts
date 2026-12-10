@@ -56,6 +56,21 @@ export interface WazeTripNavigationTarget {
   isIntermediateStop: boolean
 }
 
+export interface TripNextNavigationTarget {
+  googleMapsUrl: string
+  wazeUrl: string
+  targetLabel: string
+  isIntermediateStop: boolean
+  activeDayNumber: number | null
+}
+
+export interface PrimaryMapsRouteTarget {
+  url: string
+  label: string
+  isDayRoute: boolean
+  dayNumber: number | null
+}
+
 export interface TripSummaryMetrics {
   totalAbastecimentos: number
   totalLitros: number
@@ -293,22 +308,22 @@ export function buildStopNavigationLinks(
   if (hasCoords) {
     const ll = `${stop.latitude},${stop.longitude}`
     return {
-      googleMapsUrl: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(ll)}`,
+      googleMapsUrl: `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(ll)}&travelmode=driving&dir_action=navigate`,
       wazeUrl: `https://waze.com/ul?ll=${encodeURIComponent(ll)}&navigate=yes`,
     }
   }
 
   const query = (stop.local_busca?.trim() || stop.titulo.trim())
   return {
-    googleMapsUrl: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`,
+    googleMapsUrl: `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(query)}&travelmode=driving&dir_action=navigate`,
     wazeUrl: `https://waze.com/ul?q=${encodeURIComponent(query)}&navigate=yes`,
   }
 }
 
-export function buildWazeTripNavigation(
+export function buildNextStopNavigation(
   trip: Pick<TripRecord, 'origem' | 'destino'>,
   stops: readonly TripStopRecord[],
-): WazeTripNavigationTarget | null {
+): TripNextNavigationTarget | null {
   const ordered = groupStopsByDay(stops).flatMap((g) => g.stops)
   const pendingNonStart = ordered.filter((s) => !s.checkin_em && s.tipo !== 'saida')
   const nextStop = pendingNonStart[0] ?? null
@@ -322,7 +337,7 @@ export function buildWazeTripNavigation(
     const hasText = Boolean(nextStop.local_busca?.trim() || nextStop.titulo.trim())
 
     if (hasCoords || hasText) {
-      const { wazeUrl } = buildStopNavigationLinks(nextStop)
+      const { googleMapsUrl, wazeUrl } = buildStopNavigationLinks(nextStop)
       const destinoNorm = (trip.destino?.trim() ?? '').toLowerCase()
       const stopTitleNorm = nextStop.titulo.trim().toLowerCase()
       const stopQueryNorm = (nextStop.local_busca?.trim() || nextStop.titulo.trim()).toLowerCase()
@@ -332,9 +347,11 @@ export function buildWazeTripNavigation(
         nextStop.tipo === 'chegada' || (matchesDestino && pendingNonStart.length === 1)
 
       return {
-        url: wazeUrl,
+        googleMapsUrl,
+        wazeUrl,
         targetLabel: nextStop.titulo.trim() || trip.destino?.trim() || 'Próxima parada',
         isIntermediateStop: !isFinalDestination,
+        activeDayNumber: nextStop.dia_numero || 1,
       }
     }
   }
@@ -350,9 +367,59 @@ export function buildWazeTripNavigation(
   }
 
   return {
-    url: `https://waze.com/ul?q=${encodeURIComponent(fallbackDest)}&navigate=yes`,
+    googleMapsUrl: `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(fallbackDest)}&travelmode=driving&dir_action=navigate`,
+    wazeUrl: `https://waze.com/ul?q=${encodeURIComponent(fallbackDest)}&navigate=yes`,
     targetLabel: trip.destino?.trim() || fallbackDest,
     isIntermediateStop: false,
+    activeDayNumber: null,
+  }
+}
+
+export function buildWazeTripNavigation(
+  trip: Pick<TripRecord, 'origem' | 'destino'>,
+  stops: readonly TripStopRecord[],
+): WazeTripNavigationTarget | null {
+  const nextNav = buildNextStopNavigation(trip, stops)
+  if (!nextNav) {
+    return null
+  }
+  return {
+    url: nextNav.wazeUrl,
+    targetLabel: nextNav.targetLabel,
+    isIntermediateStop: nextNav.isIntermediateStop,
+  }
+}
+
+export function buildPrimaryGoogleMapsRoute(
+  trip: Pick<TripRecord, 'origem' | 'destino'>,
+  stops: readonly TripStopRecord[],
+): PrimaryMapsRouteTarget | null {
+  const grouped = groupStopsByDay(stops)
+
+  if (grouped.length > 1) {
+    const activeDayNum = buildNextStopNavigation(trip, stops)?.activeDayNumber ?? grouped[0]!.dayNumber
+    const activeGroup = grouped.find((g) => g.dayNumber === activeDayNum) ?? grouped[0]!
+    const dayUrl = buildGoogleMapsDayRouteUrl(activeGroup.stops)
+    if (dayUrl) {
+      return {
+        url: dayUrl,
+        label: `Rota completa · Dia ${activeGroup.dayNumber} (Maps)`,
+        isDayRoute: true,
+        dayNumber: activeGroup.dayNumber,
+      }
+    }
+  }
+
+  const fullUrl = buildGoogleMapsRouteUrl(trip, stops)
+  if (!fullUrl) {
+    return null
+  }
+
+  return {
+    url: fullUrl,
+    label: 'Rota completa no Google Maps',
+    isDayRoute: false,
+    dayNumber: null,
   }
 }
 

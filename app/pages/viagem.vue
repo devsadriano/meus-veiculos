@@ -40,9 +40,9 @@ import {
   TRIP_STOP_TYPE_OPTIONS,
   analyzeRoadbookAutonomy,
   buildGoogleMapsDayRouteUrl,
-  buildGoogleMapsRouteUrl,
+  buildNextStopNavigation,
+  buildPrimaryGoogleMapsRoute,
   buildStopNavigationLinks,
-  buildWazeTripNavigation,
   calculateTripMetrics,
   getChecklistCategoryLabel,
   getStopTypeLabel,
@@ -299,18 +299,18 @@ const autonomyAlerts = computed(() => {
   return analyzeRoadbookAutonomy(selectedTripStops.value, safeAutonomyKm.value)
 })
 
-const googleMapsRouteUrl = computed(() => {
+const primaryMapsRoute = computed(() => {
   if (!selectedTrip.value) {
     return null
   }
-  return buildGoogleMapsRouteUrl(selectedTrip.value, selectedTripStops.value)
+  return buildPrimaryGoogleMapsRoute(selectedTrip.value, selectedTripStops.value)
 })
 
-const wazeTripNavigation = computed(() => {
+const nextStopNav = computed(() => {
   if (!selectedTrip.value) {
     return null
   }
-  return buildWazeTripNavigation(selectedTrip.value, selectedTripStops.value)
+  return buildNextStopNavigation(selectedTrip.value, selectedTripStops.value)
 })
 
 const dateFormatter = new Intl.DateTimeFormat('pt-BR', {
@@ -827,26 +827,42 @@ useHead({
             </p>
           </div>
 
-          <div v-if="googleMapsRouteUrl || wazeTripNavigation" class="space-y-1.5">
+          <div v-if="primaryMapsRoute || nextStopNav" class="space-y-2">
+            <a
+              v-if="primaryMapsRoute"
+              :href="primaryMapsRoute.url"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="w-full min-h-11 px-3.5 rounded-xl bg-slate-950 border border-cyan-500/40 hover:border-cyan-400 text-cyan-300 text-xs font-bold flex items-center justify-center gap-2 transition"
+            >
+              <RouteIcon class="w-4 h-4 shrink-0" />
+              <span class="truncate">{{ primaryMapsRoute.label }}</span>
+              <ExternalLink class="w-3.5 h-3.5 shrink-0" />
+            </a>
+
             <div
-              class="grid gap-2"
-              :class="googleMapsRouteUrl && wazeTripNavigation ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'"
+              v-if="nextStopNav"
+              class="grid grid-cols-1 sm:grid-cols-2 gap-2"
             >
               <a
-                v-if="googleMapsRouteUrl"
-                :href="googleMapsRouteUrl"
+                :href="nextStopNav.googleMapsUrl"
                 target="_blank"
                 rel="noopener noreferrer"
                 class="min-h-11 px-3.5 rounded-xl bg-slate-950 border border-slate-700 hover:border-cyan-400/60 text-cyan-300 text-xs font-bold flex items-center justify-center gap-2 transition"
               >
                 <Navigation class="w-4 h-4 shrink-0" />
-                <span class="truncate">Abrir rota completa no Google Maps</span>
+                <span class="truncate">
+                  {{
+                    nextStopNav.isIntermediateStop
+                      ? `Ir no Maps · Próx.: ${nextStopNav.targetLabel}`
+                      : `Ir no Maps · ${nextStopNav.targetLabel}`
+                  }}
+                </span>
                 <ExternalLink class="w-3.5 h-3.5 shrink-0" />
               </a>
 
               <a
-                v-if="wazeTripNavigation"
-                :href="wazeTripNavigation.url"
+                :href="nextStopNav.wazeUrl"
                 target="_blank"
                 rel="noopener noreferrer"
                 class="min-h-11 px-3.5 rounded-xl bg-slate-950 border border-slate-700 hover:border-sky-400/60 text-sky-300 text-xs font-bold flex items-center justify-center gap-2 transition"
@@ -854,17 +870,17 @@ useHead({
                 <Compass class="w-4 h-4 shrink-0" />
                 <span class="truncate">
                   {{
-                    wazeTripNavigation.isIntermediateStop
-                      ? `Abrir no Waze · Próx.: ${wazeTripNavigation.targetLabel}`
-                      : `Abrir no Waze · ${wazeTripNavigation.targetLabel}`
+                    nextStopNav.isIntermediateStop
+                      ? `Ir no Waze · Próx.: ${nextStopNav.targetLabel}`
+                      : `Ir no Waze · ${nextStopNav.targetLabel}`
                   }}
                 </span>
                 <ExternalLink class="w-3.5 h-3.5 shrink-0" />
               </a>
             </div>
 
-            <p v-if="wazeTripNavigation?.isIntermediateStop" class="text-[11px] text-slate-400">
-              O Waze navega para 1 destino por vez — apontando para a próxima parada pendente.
+            <p class="text-[11px] text-slate-400">
+              Dica: abra a rota completa do dia enquanto houver sinal para mantê-la traçada mesmo offline.
             </p>
           </div>
 
@@ -1195,7 +1211,7 @@ useHead({
                     rel="noopener noreferrer"
                     class="px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-700 hover:border-cyan-400/60 text-[11px] font-bold text-cyan-300 inline-flex items-center gap-1 transition"
                   >
-                    Maps Dia {{ group.dayNumber }}
+                    Rota Dia {{ group.dayNumber }} (Maps)
                     <ExternalLink class="w-3 h-3" />
                   </a>
                 </div>
@@ -1383,7 +1399,7 @@ useHead({
                         rel="noopener noreferrer"
                         class="min-h-9 px-2.5 rounded-lg bg-slate-950 border border-slate-800 text-[11px] font-bold text-slate-300 hover:text-cyan-300 inline-flex items-center gap-1"
                       >
-                        Maps
+                        Rota Maps
                         <ExternalLink class="w-3 h-3" />
                       </a>
                       <a
