@@ -238,6 +238,156 @@ export type Database = {
           },
         ]
       }
+      componentes_veiculo: {
+        Row: {
+          created_at: string
+          data_instalacao: string
+          data_remocao: string | null
+          dot_codigo: string | null
+          especificacao: string | null
+          garantia_meses: number | null
+          id: string
+          marca: string
+          modelo: string | null
+          motivo_troca: string | null
+          observacoes: string | null
+          odo_instalacao: number
+          odo_remocao: number | null
+          posicao: string
+          severo_reduz_metade: boolean
+          status: string
+          sulco_atual_mm: number | null
+          tipo_componente: string
+          updated_at: string
+          user_id: string
+          valor_pago: number
+          veiculo_id: string
+          vida_util_km: number | null
+          vida_util_meses: number | null
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          data_instalacao: string
+          data_remocao?: string | null
+          dot_codigo?: string | null
+          especificacao?: string | null
+          garantia_meses?: number | null
+          id?: string
+          marca: string
+          modelo?: string | null
+          motivo_troca?: string | null
+          observacoes?: string | null
+          odo_instalacao: number
+          odo_remocao?: number | null
+          posicao?: string
+          severo_reduz_metade?: boolean
+          status?: string
+          sulco_atual_mm?: number | null
+          tipo_componente: string
+          updated_at?: string
+          user_id: string
+          valor_pago?: number
+          veiculo_id: string
+          vida_util_km?: number | null
+          vida_util_meses?: number | null
+        }
+        Update: {
+          created_at?: string
+          data_instalacao?: string
+          data_remocao?: string | null
+          dot_codigo?: string | null
+          especificacao?: string | null
+          garantia_meses?: number | null
+          id?: string
+          marca?: string
+          modelo?: string | null
+          motivo_troca?: string | null
+          observacoes?: string | null
+          odo_instalacao?: number
+          odo_remocao?: number | null
+          posicao?: string
+          severo_reduz_metade?: boolean
+          status?: string
+          sulco_atual_mm?: number | null
+          tipo_componente?: string
+          updated_at?: string
+          user_id?: string
+          valor_pago?: number
+          veiculo_id?: string
+          vida_util_km?: number | null
+          vida_util_meses?: number | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "componentes_veiculo_veiculo_id_fkey"
+            columns: ["veiculo_id"]
+            isOneToOne: false
+            referencedRelation: "veiculos"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      documentos_veiculo: {
+        Row: {
+          created_at: string
+          data_inicio: string | null
+          data_vencimento: string | null
+          entidade: string | null
+          id: string
+          numero_documento: string | null
+          observacoes: string | null
+          telefone_emergencia: string | null
+          tipo: string
+          titulo: string
+          updated_at: string
+          user_id: string
+          valor: number | null
+          veiculo_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          data_inicio?: string | null
+          data_vencimento?: string | null
+          entidade?: string | null
+          id?: string
+          numero_documento?: string | null
+          observacoes?: string | null
+          telefone_emergencia?: string | null
+          tipo: string
+          titulo: string
+          updated_at?: string
+          user_id: string
+          valor?: number | null
+          veiculo_id: string
+        }
+        Update: {
+          created_at?: string
+          data_inicio?: string | null
+          data_vencimento?: string | null
+          entidade?: string | null
+          id?: string
+          numero_documento?: string | null
+          observacoes?: string | null
+          telefone_emergencia?: string | null
+          tipo?: string
+          titulo?: string
+          updated_at?: string
+          user_id?: string
+          valor?: number | null
+          veiculo_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "documentos_veiculo_veiculo_id_fkey"
+            columns: ["veiculo_id"]
+            isOneToOne: false
+            referencedRelation: "veiculos"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       fotos_viagem: {
         Row: {
           capturada_em: string

@@ -26,8 +26,12 @@ import {
 import {
   computeCurrentVehicleOdometer,
   evaluateAllMaintenancePlans,
-  summarizeMaintenance,
 } from '~/utils/maintenanceCalculations'
+import {
+  buildUnifiedGarageAlerts,
+  evaluateVehicleComponent,
+  evaluateVehicleDocument,
+} from '~/utils/vehicleLifecycle'
 
 const {
   vehicles,
@@ -47,6 +51,11 @@ const router = useRouter()
 const { isOnline } = useNetworkStatus()
 const { combinedEntries } = useFuelStats()
 const { plans: maintPlans, maintenances, fetchMaintenance } = useMaintenance()
+const {
+  components: vehicleComponents,
+  documents: vehicleDocuments,
+  fetchLifecycle,
+} = useVehicleLifecycle()
 
 const activeGarageTab = ref<'veiculos' | 'manutencao'>(
   route.query.tab === 'manutencao' ? 'manutencao' : 'veiculos',
@@ -79,6 +88,7 @@ watch(
   (vid) => {
     if (vid) {
       void fetchMaintenance(vid)
+      void fetchLifecycle(vid)
     }
   },
   { immediate: true },
@@ -91,15 +101,23 @@ const activeAlertCount = computed(() => {
   }
   const odo = computeCurrentVehicleOdometer(
     combinedEntries.value.filter((e) => e.veiculo_id === vehicle.id).map((e) => e.odo_km),
-    maintenances.value.map((m) => m.odo_km),
+    [
+      ...maintenances.value.map((m) => m.odo_km),
+      ...vehicleComponents.value.flatMap((c) => [c.odo_instalacao, c.odo_remocao]),
+    ],
   )
-  const evaluated = evaluateAllMaintenancePlans(
+  const evaluatedPlans = evaluateAllMaintenancePlans(
     maintPlans.value,
     vehicle,
     maintenances.value,
     odo,
   )
-  return summarizeMaintenance(evaluated, maintenances.value, odo).totalAlertasAtivos
+  const evaluatedComps = vehicleComponents.value
+    .filter((c) => c.status === 'ativo')
+    .map((c) => evaluateVehicleComponent(c, vehicle, odo))
+  const evaluatedDocs = vehicleDocuments.value.map((d) => evaluateVehicleDocument(d))
+  const unified = buildUnifiedGarageAlerts(evaluatedPlans, evaluatedComps, evaluatedDocs)
+  return unified.filter((a) => a.status === 'vencido' || a.status === 'atencao').length
 })
 
 const showForm = ref(false)

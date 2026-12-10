@@ -1,13 +1,18 @@
 <script setup lang="ts">
 import {
   AlertTriangle,
+  BatteryCharging,
   Calendar,
   CheckCircle2,
+  CircleDot,
+  Cog,
   FileText,
-  Gauge,
   LoaderCircle,
   Pencil,
+  Phone,
   Plus,
+  RefreshCw,
+  Settings,
   ShieldCheck,
   Sparkles,
   Trash2,
@@ -19,6 +24,8 @@ import MaintenanceEntryModal, {
   type MaintenanceEntryPrefill,
 } from '~/components/garage/MaintenanceEntryModal.vue'
 import MaintenancePlanModal from '~/components/garage/MaintenancePlanModal.vue'
+import VehicleComponentModal from '~/components/garage/VehicleComponentModal.vue'
+import VehicleDocumentModal from '~/components/garage/VehicleDocumentModal.vue'
 import {
   computeCurrentVehicleOdometer,
   evaluateAllMaintenancePlans,
@@ -31,6 +38,19 @@ import {
   type MaintenancePlanRecord,
   type MaintenanceRecord,
 } from '~/utils/maintenanceCalculations'
+import {
+  buildUnifiedGarageAlerts,
+  computeRetiredComponentStats,
+  evaluateVehicleComponent,
+  evaluateVehicleDocument,
+  getComponentPositionLabel,
+  getComponentTypeLabel,
+  getDocumentTypeLabel,
+  type UnifiedAlertSource,
+  type VehicleComponentRecord,
+  type VehicleComponentType,
+  type VehicleDocumentRecord,
+} from '~/utils/vehicleLifecycle'
 
 const props = defineProps<{
   vehicle: Tables<'veiculos'>
@@ -42,8 +62,8 @@ const { combinedEntries, fetchEntries } = useFuelStats()
 const {
   plans,
   maintenances,
-  loading,
-  error,
+  loading: loadingMaint,
+  error: maintError,
   fetchMaintenance,
   applyDefaultMaintenancePlan,
   updatePlan,
@@ -51,8 +71,20 @@ const {
   deleteMaintenance,
   getReceiptUrl,
 } = useMaintenance()
+const {
+  components,
+  documents,
+  loading: loadingLifecycle,
+  error: lifecycleError,
+  fetchLifecycle,
+  deleteComponent,
+  deleteDocument,
+} = useVehicleLifecycle()
 
-const subTab = ref<'alertas' | 'historico' | 'plano'>('alertas')
+type PanelTab = 'resumo' | 'pneus' | 'pecas' | 'garantia' | 'docs' | 'historico'
+
+const subTab = ref<PanelTab>('resumo')
+const showPlanRulesEditor = ref(false)
 const applyingPreset = ref(false)
 const togglingSevere = ref(false)
 const feedbackMsg = ref<string | null>(null)
@@ -65,10 +97,22 @@ const entryPrefill = ref<MaintenanceEntryPrefill | null>(null)
 const showPlanModal = ref(false)
 const editingPlan = ref<MaintenancePlanRecord | null>(null)
 
+const showComponentModal = ref(false)
+const componentModalMode = ref<'create' | 'edit' | 'replace'>('create')
+const targetComponent = ref<VehicleComponentRecord | null>(null)
+const defaultComponentType = ref<VehicleComponentType>('pneu')
+
+const showDocModal = ref(false)
+const editingDoc = ref<VehicleDocumentRecord | null>(null)
+
 const confirmDeleteEntryId = ref<string | null>(null)
 const deletingEntryId = ref<string | null>(null)
 const confirmDeletePlanId = ref<string | null>(null)
 const deletingPlanId = ref<string | null>(null)
+const confirmDeleteCompId = ref<string | null>(null)
+const deletingCompId = ref<string | null>(null)
+const confirmDeleteDocId = ref<string | null>(null)
+const deletingDocId = ref<string | null>(null)
 const openingReceiptId = ref<string | null>(null)
 
 watch(
@@ -76,9 +120,15 @@ watch(
   async (vid) => {
     confirmDeleteEntryId.value = null
     confirmDeletePlanId.value = null
+    confirmDeleteCompId.value = null
+    confirmDeleteDocId.value = null
     actionError.value = null
     if (vid) {
-      await Promise.all([fetchMaintenance(vid, true), fetchEntries(vid)])
+      await Promise.all([
+        fetchMaintenance(vid, true),
+        fetchLifecycle(vid, true),
+        fetchEntries(vid),
+      ])
     }
   },
   { immediate: true },
@@ -89,7 +139,17 @@ const currentOdoKm = computed(() => {
     .filter((e) => e.veiculo_id === props.vehicle.id)
     .map((e) => e.odo_km)
   const maintOdos = maintenances.value.map((m) => m.odo_km)
-  return computeCurrentVehicleOdometer(fuelOdos, maintOdos)
+  const compOdos = components.value.flatMap((c) => [c.odo_instalacao, c.odo_remocao])
+  return computeCurrentVehicleOdometer(fuelOdos, [...maintOdos, ...compOdos])
+})
+
+const latestBatteryVolts = computed<number | null>(() => {
+  const withVolts = combinedEntries.value
+    .filter((e) => e.veiculo_id === props.vehicle.id && e.bateria_volts !== null)
+    .slice()
+    .sort((a, b) => b.data_hora.localeCompare(a.data_hora))
+  const val = withVolts[0]?.bateria_volts
+  return val !== null && val !== undefined && Number.isFinite(Number(val)) ? Number(val) : null
 })
 
 const evaluatedPlans = computed(() => {
@@ -104,6 +164,74 @@ const evaluatedPlans = computed(() => {
 const maintenanceSummary = computed(() => {
   return summarizeMaintenance(evaluatedPlans.value, maintenances.value, currentOdoKm.value)
 })
+
+const activeTires = computed(() => {
+  return components.value
+    .filter((c) => c.status === 'ativo' && c.tipo_componente === 'pneu')
+    .map((c) => evaluateVehicleComponent(c, props.vehicle, currentOdoKm.value))
+})
+
+const retiredTires = computed(() => {
+  return components.value
+    .filter((c) => c.status === 'substituido' && c.tipo_componente === 'pneu')
+    .map((c) => ({
+      component: c,
+      stats: computeRetiredComponentStats(c),
+    }))
+})
+
+const activeOtherParts = computed(() => {
+  return components.value
+    .filter((c) => c.status === 'ativo' && c.tipo_componente !== 'pneu')
+    .map((c) =>
+      evaluateVehicleComponent(c, props.vehicle, currentOdoKm.value, {
+        latestBatteryVolts: latestBatteryVolts.value,
+      }),
+    )
+})
+
+const retiredOtherParts = computed(() => {
+  return components.value
+    .filter((c) => c.status === 'substituido' && c.tipo_componente !== 'pneu')
+    .map((c) => ({
+      component: c,
+      stats: computeRetiredComponentStats(c),
+    }))
+})
+
+const evaluatedDocs = computed(() => {
+  return documents.value.map((d) => evaluateVehicleDocument(d))
+})
+
+const unifiedAlerts = computed(() => {
+  return buildUnifiedGarageAlerts(
+    evaluatedPlans.value,
+    [...activeTires.value, ...activeOtherParts.value],
+    evaluatedDocs.value,
+  )
+})
+
+const urgentAlerts = computed(() => {
+  return unifiedAlerts.value.filter((a) => a.status === 'vencido' || a.status === 'atencao')
+})
+
+const vencidosCount = computed(() => unifiedAlerts.value.filter((a) => a.status === 'vencido').length)
+const atencaoCount = computed(() => unifiedAlerts.value.filter((a) => a.status === 'atencao').length)
+const topAlert = computed(() => urgentAlerts.value[0] ?? unifiedAlerts.value[0] ?? null)
+
+const tireAlertCount = computed(
+  () => activeTires.value.filter((t) => t.status === 'vencido' || t.status === 'atencao').length,
+)
+const partsAlertCount = computed(
+  () =>
+    activeOtherParts.value.filter((p) => p.status === 'vencido' || p.status === 'atencao').length,
+)
+const docsAlertCount = computed(
+  () => evaluatedDocs.value.filter((d) => d.status === 'vencido' || d.status === 'atencao').length,
+)
+const warrantyAlertCount = computed(
+  () => evaluatedPlans.value.filter((p) => p.status === 'vencido' || p.status === 'atencao').length,
+)
 
 const isCfmotoPreset = computed(() => {
   const txt = `${props.vehicle.marca} ${props.vehicle.modelo} ${props.vehicle.apelido}`.toLowerCase()
@@ -154,10 +282,35 @@ function getCardBorderClass(status: string): string {
       return 'border-red-500/50'
     case 'atencao':
       return 'border-amber-500/45'
-    case 'em_dia':
-      return 'border-slate-800'
     default:
       return 'border-slate-800'
+  }
+}
+
+function getBarColorClass(status: string): string {
+  switch (status) {
+    case 'vencido':
+      return 'bg-red-400'
+    case 'atencao':
+      return 'bg-amber-400'
+    default:
+      return 'bg-emerald-400'
+  }
+}
+
+function sanitizeTelHref(phone: string): string {
+  return `tel:${phone.replace(/[^\d+]/g, '')}`
+}
+
+function goToAlertSource(source: UnifiedAlertSource) {
+  if (source === 'pneu') {
+    subTab.value = 'pneus'
+  } else if (source === 'peca') {
+    subTab.value = 'pecas'
+  } else if (source === 'documento') {
+    subTab.value = 'docs'
+  } else {
+    subTab.value = 'garantia'
   }
 }
 
@@ -233,6 +386,35 @@ function openEditPlan(plan: MaintenancePlanRecord) {
   showPlanModal.value = true
 }
 
+function openCreateComponent(type: VehicleComponentType) {
+  componentModalMode.value = 'create'
+  targetComponent.value = null
+  defaultComponentType.value = type
+  showComponentModal.value = true
+}
+
+function openEditComponent(comp: VehicleComponentRecord) {
+  componentModalMode.value = 'edit'
+  targetComponent.value = comp
+  showComponentModal.value = true
+}
+
+function openReplaceComponent(comp: VehicleComponentRecord) {
+  componentModalMode.value = 'replace'
+  targetComponent.value = comp
+  showComponentModal.value = true
+}
+
+function openCreateDoc() {
+  editingDoc.value = null
+  showDocModal.value = true
+}
+
+function openEditDoc(doc: VehicleDocumentRecord) {
+  editingDoc.value = doc
+  showDocModal.value = true
+}
+
 async function handleTogglePlanActive(plan: MaintenancePlanRecord) {
   if (!props.isOnline) {
     return
@@ -270,6 +452,34 @@ async function handleDeletePlan(plan: MaintenancePlanRecord) {
     actionError.value = err instanceof Error ? err.message : 'Erro ao remover regra.'
   } finally {
     deletingPlanId.value = null
+  }
+}
+
+async function handleDeleteComponent(comp: VehicleComponentRecord) {
+  deletingCompId.value = comp.id
+  actionError.value = null
+  try {
+    await deleteComponent(comp)
+    confirmDeleteCompId.value = null
+    feedbackMsg.value = `${comp.marca} removido.`
+  } catch (err) {
+    actionError.value = err instanceof Error ? err.message : 'Erro ao remover componente.'
+  } finally {
+    deletingCompId.value = null
+  }
+}
+
+async function handleDeleteDoc(doc: VehicleDocumentRecord) {
+  deletingDocId.value = doc.id
+  actionError.value = null
+  try {
+    await deleteDocument(doc)
+    confirmDeleteDocId.value = null
+    feedbackMsg.value = `Documento "${doc.titulo}" excluído.`
+  } catch (err) {
+    actionError.value = err instanceof Error ? err.message : 'Erro ao excluir documento.'
+  } finally {
+    deletingDocId.value = null
   }
 }
 
@@ -311,15 +521,15 @@ async function handleOpenReceipt(entry: MaintenanceRecord) {
     </div>
 
     <div
-      v-if="actionError || error"
+      v-if="actionError || maintError || lifecycleError"
       class="rounded-xl bg-red-500/15 border border-red-500/40 px-3.5 py-2.5 text-xs text-red-200 flex items-center gap-2"
       role="alert"
     >
       <AlertTriangle class="w-4 h-4 text-red-300 shrink-0" />
-      <span>{{ actionError || error }}</span>
+      <span>{{ actionError || maintError || lifecycleError }}</span>
     </div>
 
-    <!-- 4 KPIs de Manutenção & Garantia -->
+    <!-- 4 KPIs CONSOLIDADOS (Garantia + Pneus + Peças + Docs) -->
     <section class="grid grid-cols-2 gap-2.5 tabular-nums">
       <div class="rounded-2xl bg-slate-900 border border-slate-800 p-3.5">
         <span class="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
@@ -328,65 +538,53 @@ async function handleOpenReceipt(entry: MaintenanceRecord) {
         <p class="mt-0.5 text-lg font-extrabold text-slate-50">
           {{ currentOdoKm !== null ? `${currentOdoKm.toLocaleString('pt-BR')} km` : '—' }}
         </p>
-        <span class="text-[11px] text-slate-500">Abastec. + Manutenções</span>
+        <span class="text-[11px] text-slate-500">Unificado no veículo</span>
       </div>
 
       <div class="rounded-2xl bg-slate-900 border border-slate-800 p-3.5">
         <span class="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
-          Saúde do Plano
+          Saúde Geral
         </span>
         <p
           class="mt-0.5 text-lg font-extrabold"
           :class="
-            maintenanceSummary.vencidos > 0
+            vencidosCount > 0
               ? 'text-red-300'
-              : maintenanceSummary.atencao > 0
+              : atencaoCount > 0
                 ? 'text-amber-300'
                 : 'text-emerald-300'
           "
         >
           {{
-            maintenanceSummary.vencidos > 0
-              ? `${maintenanceSummary.vencidos} vencido(s)`
-              : maintenanceSummary.atencao > 0
-                ? `${maintenanceSummary.atencao} atenção`
-                : evaluatedPlans.length > 0
-                  ? 'Em dia'
-                  : 'Sem plano'
+            vencidosCount > 0
+              ? `${vencidosCount} vencido(s)`
+              : atencaoCount > 0
+                ? `${atencaoCount} atenção`
+                : unifiedAlerts.length > 0
+                  ? 'Tudo em dia'
+                  : 'Sem itens'
           }}
         </p>
         <span class="text-[11px] text-slate-500">
-          {{ evaluatedPlans.length }} regra(s) ativa(s)
+          {{ unifiedAlerts.length }} item(ns) monitorado(s)
         </span>
       </div>
 
       <div class="rounded-2xl bg-slate-900 border border-slate-800 p-3.5">
         <span class="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
-          Próximo Marco
+          Mais Urgente
         </span>
         <p class="mt-0.5 text-sm font-extrabold text-cyan-300 truncate">
-          {{ maintenanceSummary.proximoAlerta?.plan.nome ?? '—' }}
+          {{ topAlert?.title ?? '—' }}
         </p>
         <span class="text-[11px] text-slate-400 truncate block">
-          <template v-if="maintenanceSummary.proximoAlerta?.kmRestantes !== null && maintenanceSummary.proximoAlerta?.kmRestantes !== undefined">
-            {{
-              maintenanceSummary.proximoAlerta.kmRestantes >= 0
-                ? `Em ${maintenanceSummary.proximoAlerta.kmRestantes.toLocaleString('pt-BR')} km`
-                : `${Math.abs(maintenanceSummary.proximoAlerta.kmRestantes).toLocaleString('pt-BR')} km além`
-            }}
-          </template>
-          <template v-else-if="maintenanceSummary.proximoAlerta?.proximaDataIso">
-            Até {{ formatIsoDateBr(maintenanceSummary.proximoAlerta.proximaDataIso) }}
-          </template>
-          <template v-else>
-            Configure seu plano
-          </template>
+          {{ topAlert ? `${topAlert.sourceLabel} · ${topAlert.statusLabel}` : 'Cadastre planos ou pneus' }}
         </span>
       </div>
 
       <div class="rounded-2xl bg-slate-900 border border-slate-800 p-3.5">
         <span class="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
-          Investido
+          Manutenções
         </span>
         <p class="mt-0.5 text-lg font-extrabold text-slate-50">
           {{ currencyFormatter.format(maintenanceSummary.totalGasto) }}
@@ -400,7 +598,7 @@ async function handleOpenReceipt(entry: MaintenanceRecord) {
       </div>
     </section>
 
-    <!-- Barra de ação rápida: Modo Uso Severo + Botão Registrar -->
+    <!-- Barra rápida: Modo Severo + Ação principal -->
     <section class="rounded-2xl bg-slate-900 border border-slate-800 p-3.5 space-y-2.5">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <button
@@ -415,10 +613,13 @@ async function handleOpenReceipt(entry: MaintenanceRecord) {
           @click="handleToggleSevereMode"
         >
           <ShieldCheck class="w-4 h-4" />
-          Uso Severo (▲ -50%): {{ vehicle.modo_uso_severo ? 'ATIVADO' : 'Desativado' }}
+          Uso Severo (-50%): {{ vehicle.modo_uso_severo ? 'ATIVADO' : 'Desativado' }}
         </button>
 
-        <span v-if="vehicle.data_entrega || vehicle.data_emissao_nf" class="text-[11px] text-slate-400 flex items-center gap-1">
+        <span
+          v-if="vehicle.data_entrega || vehicle.data_emissao_nf"
+          class="text-[11px] text-slate-400 flex items-center gap-1"
+        >
           <Calendar class="w-3.5 h-3.5 text-cyan-400" />
           Entrega/NF: {{ formatIsoDateBr(vehicle.data_entrega || vehicle.data_emissao_nf) }}
         </span>
@@ -427,96 +628,263 @@ async function handleOpenReceipt(entry: MaintenanceRecord) {
       <button
         type="button"
         :disabled="!isOnline"
-        class="w-full min-h-13 px-4 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-extrabold text-sm flex items-center justify-center gap-2 transition disabled:opacity-45"
+        class="w-full min-h-12 px-4 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-extrabold text-sm flex items-center justify-center gap-2 transition disabled:opacity-45"
         @click="openNewEntry()"
       >
         <Plus class="w-4 h-4" />
-        Registrar Revisão / Manutenção
+        Registrar Revisão / Serviço
       </button>
-
-      <p
-        v-if="!vehicle.data_entrega && !vehicle.data_emissao_nf"
-        class="text-[11px] text-slate-400 leading-relaxed"
-      >
-        Dica: edite {{ vehicle.apelido }} na aba Meus Veículos para informar a <strong>Data de entrega</strong> e ativar alertas de prazo em meses da garantia.
-      </p>
     </section>
 
-    <!-- Sub-abas: Alertas | Histórico | Configurar Plano -->
-    <div class="grid grid-cols-3 gap-1 p-1 rounded-2xl bg-slate-900 border border-slate-800">
+    <!-- Navegação limpa 3x2 -->
+    <div class="grid grid-cols-3 gap-1.5 p-1.5 rounded-2xl bg-slate-900 border border-slate-800">
       <button
         type="button"
-        class="min-h-11 rounded-xl text-xs font-bold transition"
-        :class="subTab === 'alertas' ? 'bg-cyan-400 text-slate-950 font-extrabold' : 'text-slate-300'"
-        @click="subTab = 'alertas'"
+        class="min-h-10 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1"
+        :class="subTab === 'resumo' ? 'bg-cyan-400 text-slate-950 font-extrabold' : 'text-slate-300'"
+        @click="subTab = 'resumo'"
       >
-        Alertas ({{ evaluatedPlans.length }})
+        <span>Resumo</span>
+        <span
+          v-if="urgentAlerts.length > 0"
+          class="px-1.5 py-0.5 rounded-full text-[9px] font-extrabold leading-none"
+          :class="subTab === 'resumo' ? 'bg-slate-950 text-amber-300' : 'bg-amber-400 text-slate-950'"
+        >
+          {{ urgentAlerts.length }}
+        </span>
       </button>
+
       <button
         type="button"
-        class="min-h-11 rounded-xl text-xs font-bold transition"
+        class="min-h-10 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1"
+        :class="subTab === 'pneus' ? 'bg-cyan-400 text-slate-950 font-extrabold' : 'text-slate-300'"
+        @click="subTab = 'pneus'"
+      >
+        <span>Pneus ({{ activeTires.length }})</span>
+      </button>
+
+      <button
+        type="button"
+        class="min-h-10 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1"
+        :class="subTab === 'pecas' ? 'bg-cyan-400 text-slate-950 font-extrabold' : 'text-slate-300'"
+        @click="subTab = 'pecas'"
+      >
+        <span>Peças ({{ activeOtherParts.length }})</span>
+      </button>
+
+      <button
+        type="button"
+        class="min-h-10 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1"
+        :class="subTab === 'garantia' ? 'bg-cyan-400 text-slate-950 font-extrabold' : 'text-slate-300'"
+        @click="subTab = 'garantia'"
+      >
+        <span>Garantia ({{ evaluatedPlans.length }})</span>
+      </button>
+
+      <button
+        type="button"
+        class="min-h-10 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1"
+        :class="subTab === 'docs' ? 'bg-cyan-400 text-slate-950 font-extrabold' : 'text-slate-300'"
+        @click="subTab = 'docs'"
+      >
+        <span>Docs ({{ evaluatedDocs.length }})</span>
+      </button>
+
+      <button
+        type="button"
+        class="min-h-10 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1"
         :class="subTab === 'historico' ? 'bg-cyan-400 text-slate-950 font-extrabold' : 'text-slate-300'"
         @click="subTab = 'historico'"
       >
-        Histórico ({{ maintenances.length }})
-      </button>
-      <button
-        type="button"
-        class="min-h-11 rounded-xl text-xs font-bold transition"
-        :class="subTab === 'plano' ? 'bg-cyan-400 text-slate-950 font-extrabold' : 'text-slate-300'"
-        @click="subTab = 'plano'"
-      >
-        Plano ({{ plans.length }})
+        <span>Histórico ({{ maintenances.length }})</span>
       </button>
     </div>
 
-    <div v-if="loading && plans.length === 0 && maintenances.length === 0" class="py-10 flex justify-center">
+    <div
+      v-if="(loadingMaint || loadingLifecycle) && plans.length === 0 && components.length === 0"
+      class="py-8 flex justify-center"
+    >
       <LoaderCircle class="w-6 h-6 text-cyan-400 animate-spin" />
     </div>
 
-    <!-- SUB-ABA 1: ALERTAS & GARANTIA -->
-    <section v-else-if="subTab === 'alertas'" class="space-y-3">
-      <div
-        v-if="plans.length === 0"
-        class="rounded-2xl bg-slate-900 border border-slate-800 p-5 text-center space-y-3"
-      >
-        <Wrench class="w-8 h-8 text-amber-400 mx-auto" />
-        <div class="space-y-1">
-          <h3 class="text-base font-extrabold text-slate-50">
-            Nenhum plano configurado para {{ vehicle.apelido }}
-          </h3>
-          <p class="text-xs text-slate-400 leading-relaxed max-w-sm mx-auto">
-            Carregue o plano pronto com marcos de garantia e itens de desgaste ou crie suas próprias regras personalizadas.
-          </p>
-        </div>
-        <div class="space-y-2 pt-1">
-          <button
-            type="button"
-            :disabled="applyingPreset || !isOnline"
-            class="w-full min-h-12 px-4 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold text-sm flex items-center justify-center gap-2 transition disabled:opacity-45"
-            @click="handleLoadPreset"
-          >
-            <LoaderCircle v-if="applyingPreset" class="w-4 h-4 animate-spin" />
-            <Sparkles v-else class="w-4 h-4" />
-            {{ applyingPreset ? 'Carregando plano...' : presetButtonLabel }}
-          </button>
+    <!-- ABA 1: RESUMO CONSOLIDADO -->
+    <section v-else-if="subTab === 'resumo'" class="space-y-3.5">
+      <!-- Alertas urgentes unificados -->
+      <div v-if="urgentAlerts.length > 0" class="space-y-2">
+        <h3 class="text-xs font-extrabold uppercase tracking-wider text-amber-300 px-1">
+          Requer Atenção ({{ urgentAlerts.length }})
+        </h3>
+        <div
+          v-for="alert in urgentAlerts"
+          :key="alert.id"
+          class="rounded-2xl bg-slate-900 border p-3.5 flex items-center justify-between gap-3"
+          :class="getCardBorderClass(alert.status)"
+        >
+          <div class="min-w-0 space-y-1">
+            <div class="flex items-center gap-1.5 flex-wrap">
+              <span
+                class="px-2 py-0.5 rounded border text-[10px] font-extrabold uppercase"
+                :class="getStatusBadgeClass(alert.status)"
+              >
+                {{ alert.statusLabel }}
+              </span>
+              <span class="px-2 py-0.5 rounded bg-slate-950 border border-slate-800 text-[10px] font-bold text-slate-300">
+                {{ alert.sourceLabel }}
+              </span>
+            </div>
+            <p class="text-sm font-extrabold text-slate-50 truncate">{{ alert.title }}</p>
+            <p class="text-xs text-slate-300 leading-relaxed">{{ alert.reason }}</p>
+          </div>
 
           <button
             type="button"
-            :disabled="!isOnline"
-            class="w-full min-h-11 px-4 rounded-xl bg-slate-950 border border-slate-700 text-slate-200 font-bold text-xs flex items-center justify-center gap-1.5"
-            @click="openNewPlan"
+            class="min-h-10 px-3 rounded-xl bg-slate-950 border border-slate-700 hover:border-cyan-400/60 text-cyan-300 text-xs font-bold shrink-0"
+            @click="goToAlertSource(alert.source)"
           >
-            <Plus class="w-4 h-4" />
-            Criar regra manual
+            Ver
           </button>
         </div>
       </div>
 
-      <ul v-else class="space-y-2.5">
+      <div
+        v-else-if="unifiedAlerts.length > 0"
+        class="rounded-2xl bg-emerald-500/10 border border-emerald-500/35 p-3.5 flex items-center gap-3 text-xs text-emerald-200"
+      >
+        <CheckCircle2 class="w-5 h-5 text-emerald-300 shrink-0" />
+        <span>Todos os marcos de garantia, pneus, componentes e documentos estão em dia.</span>
+      </div>
+
+      <!-- 4 Cards-resumo por módulo -->
+      <div class="grid grid-cols-2 gap-2.5">
+        <button
+          type="button"
+          class="text-left rounded-2xl bg-slate-900 border border-slate-800 hover:border-cyan-400/50 p-3.5 space-y-1.5 transition"
+          @click="subTab = 'pneus'"
+        >
+          <div class="flex items-center justify-between">
+            <CircleDot class="w-5 h-5 text-cyan-400" />
+            <span
+              v-if="tireAlertCount > 0"
+              class="px-1.5 py-0.5 rounded bg-amber-400 text-slate-950 text-[10px] font-extrabold"
+            >
+              {{ tireAlertCount }} alerta
+            </span>
+          </div>
+          <p class="text-sm font-extrabold text-slate-50">Pneus</p>
+          <p class="text-[11px] text-slate-400">
+            {{ activeTires.length }} ativo(s) · {{ retiredTires.length }} trocado(s)
+          </p>
+        </button>
+
+        <button
+          type="button"
+          class="text-left rounded-2xl bg-slate-900 border border-slate-800 hover:border-cyan-400/50 p-3.5 space-y-1.5 transition"
+          @click="subTab = 'pecas'"
+        >
+          <div class="flex items-center justify-between">
+            <Cog class="w-5 h-5 text-amber-400" />
+            <span
+              v-if="partsAlertCount > 0"
+              class="px-1.5 py-0.5 rounded bg-amber-400 text-slate-950 text-[10px] font-extrabold"
+            >
+              {{ partsAlertCount }} alerta
+            </span>
+          </div>
+          <p class="text-sm font-extrabold text-slate-50">Bateria &amp; Peças</p>
+          <p class="text-[11px] text-slate-400">
+            {{ activeOtherParts.length }} monitorada(s)
+            <span v-if="latestBatteryVolts !== null"> · {{ latestBatteryVolts.toFixed(1).replace('.', ',') }}V</span>
+          </p>
+        </button>
+
+        <button
+          type="button"
+          class="text-left rounded-2xl bg-slate-900 border border-slate-800 hover:border-cyan-400/50 p-3.5 space-y-1.5 transition"
+          @click="subTab = 'garantia'"
+        >
+          <div class="flex items-center justify-between">
+            <Wrench class="w-5 h-5 text-emerald-400" />
+            <span
+              v-if="warrantyAlertCount > 0"
+              class="px-1.5 py-0.5 rounded bg-amber-400 text-slate-950 text-[10px] font-extrabold"
+            >
+              {{ warrantyAlertCount }} alerta
+            </span>
+          </div>
+          <p class="text-sm font-extrabold text-slate-50">Garantia &amp; Plano</p>
+          <p class="text-[11px] text-slate-400">
+            {{ evaluatedPlans.length }} regra(s) ativa(s)
+          </p>
+        </button>
+
+        <button
+          type="button"
+          class="text-left rounded-2xl bg-slate-900 border border-slate-800 hover:border-cyan-400/50 p-3.5 space-y-1.5 transition"
+          @click="subTab = 'docs'"
+        >
+          <div class="flex items-center justify-between">
+            <ShieldCheck class="w-5 h-5 text-sky-400" />
+            <span
+              v-if="docsAlertCount > 0"
+              class="px-1.5 py-0.5 rounded bg-amber-400 text-slate-950 text-[10px] font-extrabold"
+            >
+              {{ docsAlertCount }} alerta
+            </span>
+          </div>
+          <p class="text-sm font-extrabold text-slate-50">Seguro &amp; Docs</p>
+          <p class="text-[11px] text-slate-400">
+            {{ evaluatedDocs.length }} cadastro(s) offline
+          </p>
+        </button>
+      </div>
+
+      <div
+        v-if="plans.length === 0"
+        class="rounded-2xl bg-slate-900 border border-amber-500/40 p-4 space-y-2.5"
+      >
+        <p class="text-xs text-amber-200 font-bold">
+          Ative o plano de revisões e fluidos em 1 toque para {{ vehicle.apelido }}:
+        </p>
+        <button
+          type="button"
+          :disabled="applyingPreset || !isOnline"
+          class="w-full min-h-11 px-4 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold text-xs flex items-center justify-center gap-2 transition disabled:opacity-45"
+          @click="handleLoadPreset"
+        >
+          <LoaderCircle v-if="applyingPreset" class="w-4 h-4 animate-spin" />
+          <Sparkles v-else class="w-4 h-4" />
+          {{ applyingPreset ? 'Carregando...' : presetButtonLabel }}
+        </button>
+      </div>
+    </section>
+
+    <!-- ABA 2: PNEUS (Vida útil, DOT, TWI e comparativo de marcas) -->
+    <section v-else-if="subTab === 'pneus'" class="space-y-3.5">
+      <button
+        type="button"
+        :disabled="!isOnline"
+        class="w-full min-h-12 px-4 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-extrabold text-xs sm:text-sm flex items-center justify-center gap-2 disabled:opacity-45"
+        @click="openCreateComponent('pneu')"
+      >
+        <Plus class="w-4 h-4" />
+        Cadastrar Pneu (Dianteiro / Traseiro / Jogo)
+      </button>
+
+      <div
+        v-if="activeTires.length === 0 && retiredTires.length === 0"
+        class="rounded-2xl bg-slate-900 border border-slate-800 p-6 text-center space-y-1.5"
+      >
+        <CircleDot class="w-7 h-7 text-cyan-400 mx-auto" />
+        <p class="text-sm font-bold text-slate-100">Nenhum pneu cadastrado ainda</p>
+        <p class="text-xs text-slate-400">
+          Cadastre marca, medida, DOT e km de instalação para acompanhar vida útil, TWI e comparar marcas na troca.
+        </p>
+      </div>
+
+      <ul v-if="activeTires.length > 0" class="space-y-2.5">
         <li
-          v-for="item in evaluatedPlans"
-          :key="item.plan.id"
+          v-for="item in activeTires"
+          :key="item.component.id"
           class="rounded-2xl bg-slate-900 border p-3.5 space-y-2.5"
           :class="getCardBorderClass(item.status)"
         >
@@ -524,28 +892,498 @@ async function handleOpenReceipt(entry: MaintenanceRecord) {
             <div class="min-w-0 space-y-1">
               <div class="flex items-center gap-1.5 flex-wrap">
                 <span
-                  class="px-2 py-0.5 rounded-md border text-[10px] font-extrabold uppercase tracking-wider"
+                  class="px-2 py-0.5 rounded border text-[10px] font-extrabold uppercase"
                   :class="getStatusBadgeClass(item.status)"
                 >
                   {{ item.statusLabel }}
                 </span>
-                <span class="px-2 py-0.5 rounded-md bg-slate-950 border border-slate-800 text-[10px] font-bold text-slate-300">
-                  {{ item.plan.tipo_regra === 'marco_fixo' ? 'Garantia (Marco Fixo)' : 'Desgaste (Odo Real)' }}
+                <span class="px-2 py-0.5 rounded bg-slate-950 border border-slate-700 text-[10px] font-bold text-cyan-300">
+                  {{ getComponentPositionLabel(item.component.posicao) }}
                 </span>
                 <span
                   v-if="item.reducaoSeveraAtiva"
-                  class="px-2 py-0.5 rounded-md bg-amber-500/20 border border-amber-400/50 text-amber-200 text-[10px] font-extrabold"
+                  class="px-2 py-0.5 rounded bg-amber-500/20 border border-amber-400/50 text-amber-200 text-[10px] font-extrabold"
                 >
-                  ▲ -50% Severo
+                  -50% Severo
                 </span>
               </div>
               <h3 class="text-sm font-extrabold text-slate-50">
-                {{ item.plan.nome }}
+                {{ item.component.marca }} {{ item.component.modelo || '' }}
               </h3>
-              <p class="text-xs text-slate-300 leading-relaxed">
-                {{ item.reason }}
+              <p class="text-xs text-slate-300">{{ item.reason }}</p>
+            </div>
+          </div>
+
+          <div v-if="item.percentualRestante !== null" class="space-y-1">
+            <div class="flex justify-between text-[11px] tabular-nums text-slate-400">
+              <span>Vida útil restante</span>
+              <span class="font-bold text-slate-200">{{ item.percentualRestante }}%</span>
+            </div>
+            <div class="h-2 rounded-full bg-slate-950 border border-slate-800 overflow-hidden">
+              <div
+                class="h-full rounded-full transition-all"
+                :class="getBarColorClass(item.status)"
+                :style="{ width: `${item.percentualRestante}%` }"
+              />
+            </div>
+          </div>
+
+          <div class="grid grid-cols-2 gap-2 text-[11px] tabular-nums">
+            <div class="rounded-xl bg-slate-950 border border-slate-800 px-2.5 py-2">
+              <span class="text-slate-500 block">Uso até agora</span>
+              <strong class="text-slate-100">
+                {{ item.kmRodados !== null ? `${item.kmRodados.toLocaleString('pt-BR')} km` : '—' }}
+              </strong>
+              <span class="block text-[10px] text-slate-400">
+                Desde {{ item.component.odo_instalacao.toLocaleString('pt-BR') }} km ({{ formatIsoDateBr(item.component.data_instalacao) }})
+              </span>
+            </div>
+
+            <div class="rounded-xl bg-slate-950 border border-slate-800 px-2.5 py-2">
+              <span class="text-slate-500 block">Especificações</span>
+              <strong class="text-slate-100 truncate block">
+                {{ item.component.especificacao || 'Medida não inf.' }}
+              </strong>
+              <span class="block text-[10px] text-slate-400">
+                <template v-if="item.component.sulco_atual_mm !== null">
+                  Sulco {{ Number(item.component.sulco_atual_mm).toFixed(1).replace('.', ',') }} mm
+                </template>
+                <template v-else-if="item.dotFabricacaoIso">
+                  DOT {{ item.component.dot_codigo }} · Vál. {{ formatIsoDateBr(item.dataValidadeIso) }}
+                </template>
+                <template v-else-if="item.dataValidadeIso">
+                  Validade {{ formatIsoDateBr(item.dataValidadeIso) }}
+                </template>
+                <template v-else>—</template>
+              </span>
+            </div>
+          </div>
+
+          <div
+            v-if="confirmDeleteCompId === item.component.id"
+            class="rounded-xl bg-red-500/15 border border-red-500/40 p-2.5 flex items-center justify-between gap-2"
+          >
+            <span class="text-xs text-red-200 font-semibold">Remover este pneu?</span>
+            <div class="flex gap-1.5">
+              <button
+                type="button"
+                class="px-2.5 py-1 rounded bg-slate-900 text-xs font-bold text-slate-200"
+                @click="confirmDeleteCompId = null"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                :disabled="deletingCompId === item.component.id"
+                class="px-2.5 py-1 rounded bg-red-500 text-xs font-extrabold text-slate-950"
+                @click="handleDeleteComponent(item.component)"
+              >
+                Confirmar
+              </button>
+            </div>
+          </div>
+
+          <div v-else class="flex items-center justify-between gap-2 pt-0.5">
+            <div class="flex items-center gap-1.5">
+              <button
+                type="button"
+                class="min-h-9 px-2.5 rounded-lg bg-slate-950 border border-slate-700 text-slate-200 text-xs font-bold inline-flex items-center gap-1"
+                @click="openEditComponent(item.component)"
+              >
+                <Pencil class="w-3.5 h-3.5" />
+                Editar
+              </button>
+              <button
+                type="button"
+                class="min-h-9 px-2 rounded-lg bg-red-500/10 border border-red-500/30 text-red-300"
+                aria-label="Excluir pneu"
+                @click="confirmDeleteCompId = item.component.id"
+              >
+                <Trash2 class="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            <button
+              type="button"
+              :disabled="!isOnline"
+              class="min-h-10 px-3 rounded-xl bg-amber-400/15 border border-amber-400/50 hover:bg-amber-400/25 text-amber-200 text-xs font-extrabold inline-flex items-center gap-1.5 disabled:opacity-45"
+              @click="openReplaceComponent(item.component)"
+            >
+              <RefreshCw class="w-3.5 h-3.5" />
+              Trocar pneu
+            </button>
+          </div>
+        </li>
+      </ul>
+
+      <!-- Comparativo de durabilidade (Pneus anteriores) -->
+      <div v-if="retiredTires.length > 0" class="space-y-2 pt-1">
+        <h3 class="text-xs font-extrabold uppercase tracking-wider text-slate-400 px-1">
+          Histórico &amp; Durabilidade de Pneus ({{ retiredTires.length }})
+        </h3>
+        <div
+          v-for="ret in retiredTires"
+          :key="ret.component.id"
+          class="rounded-2xl bg-slate-900/70 border border-slate-800 p-3.5 space-y-1.5 tabular-nums"
+        >
+          <div class="flex items-center justify-between gap-2">
+            <p class="text-sm font-bold text-slate-100">
+              {{ ret.component.marca }} {{ ret.component.modelo || '' }}
+              <span class="text-xs font-normal text-slate-400">
+                ({{ getComponentPositionLabel(ret.component.posicao) }})
+              </span>
+            </p>
+            <button
+              type="button"
+              class="text-slate-500 hover:text-red-400 p-1"
+              aria-label="Excluir histórico de pneu"
+              @click="handleDeleteComponent(ret.component)"
+            >
+              <Trash2 class="w-3.5 h-3.5" />
+            </button>
+          </div>
+          <p class="text-xs font-extrabold text-emerald-300">
+            Durou {{ ret.stats.kmDuracao !== null ? `${ret.stats.kmDuracao.toLocaleString('pt-BR')} km` : '—' }}
+            <span v-if="ret.stats.mesesDuracao !== null">
+              · {{ String(ret.stats.mesesDuracao).replace('.', ',') }} meses
+            </span>
+            <span v-if="ret.stats.custoPorKm !== null" class="text-cyan-300">
+              · R$ {{ ret.stats.custoPorKm.toFixed(3).replace('.', ',') }}/km
+            </span>
+          </p>
+          <p class="text-[11px] text-slate-400">
+            {{ formatIsoDateBr(ret.component.data_instalacao) }} ({{ ret.component.odo_instalacao.toLocaleString('pt-BR') }} km)
+            → {{ formatIsoDateBr(ret.component.data_remocao) }} ({{ ret.component.odo_remocao?.toLocaleString('pt-BR') ?? '—' }} km)
+            <span v-if="ret.component.motivo_troca"> · {{ ret.component.motivo_troca }}</span>
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ABA 3: PEÇAS (Bateria, Relação/Correia, Pastilhas) -->
+    <section v-else-if="subTab === 'pecas'" class="space-y-3.5">
+      <div class="grid grid-cols-3 gap-2">
+        <button
+          type="button"
+          :disabled="!isOnline"
+          class="min-h-11 px-2 rounded-xl bg-slate-900 border border-slate-700 hover:border-cyan-400/60 text-cyan-300 text-xs font-bold flex items-center justify-center gap-1 disabled:opacity-45"
+          @click="openCreateComponent('bateria')"
+        >
+          <Plus class="w-3.5 h-3.5" />
+          Bateria
+        </button>
+        <button
+          type="button"
+          :disabled="!isOnline"
+          class="min-h-11 px-2 rounded-xl bg-slate-900 border border-slate-700 hover:border-cyan-400/60 text-cyan-300 text-xs font-bold flex items-center justify-center gap-1 disabled:opacity-45"
+          @click="openCreateComponent('transmissao')"
+        >
+          <Plus class="w-3.5 h-3.5" />
+          Relação
+        </button>
+        <button
+          type="button"
+          :disabled="!isOnline"
+          class="min-h-11 px-2 rounded-xl bg-slate-900 border border-slate-700 hover:border-cyan-400/60 text-cyan-300 text-xs font-bold flex items-center justify-center gap-1 disabled:opacity-45"
+          @click="openCreateComponent('pastilha_freio')"
+        >
+          <Plus class="w-3.5 h-3.5" />
+          Pastilha
+        </button>
+      </div>
+
+      <!-- Leitura OCR de Bateria se disponível -->
+      <div
+        v-if="latestBatteryVolts !== null"
+        class="rounded-2xl bg-slate-900 border border-slate-800 px-3.5 py-2.5 flex items-center justify-between text-xs"
+      >
+        <span class="flex items-center gap-2 text-slate-300">
+          <BatteryCharging class="w-4 h-4 text-emerald-400" />
+          Última tensão lida no painel (OCR):
+        </span>
+        <strong
+          class="tabular-nums font-extrabold"
+          :class="latestBatteryVolts < 12.0 ? 'text-amber-300' : 'text-emerald-300'"
+        >
+          {{ latestBatteryVolts.toFixed(1).replace('.', ',') }}V
+        </strong>
+      </div>
+
+      <div
+        v-if="activeOtherParts.length === 0 && retiredOtherParts.length === 0"
+        class="rounded-2xl bg-slate-900 border border-slate-800 p-6 text-center space-y-1.5"
+      >
+        <Cog class="w-7 h-7 text-amber-400 mx-auto" />
+        <p class="text-sm font-bold text-slate-100">Nenhum componente de desgaste cadastrado</p>
+        <p class="text-xs text-slate-400">
+          Controle Bateria (com garantia e leitura de volts), Kit Relação/Correia e Pastilhas de Freio para medir durabilidade real por marca.
+        </p>
+      </div>
+
+      <ul v-if="activeOtherParts.length > 0" class="space-y-2.5">
+        <li
+          v-for="item in activeOtherParts"
+          :key="item.component.id"
+          class="rounded-2xl bg-slate-900 border p-3.5 space-y-2.5"
+          :class="getCardBorderClass(item.status)"
+        >
+          <div class="flex items-start justify-between gap-2">
+            <div class="min-w-0 space-y-1">
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <span
+                  class="px-2 py-0.5 rounded border text-[10px] font-extrabold uppercase"
+                  :class="getStatusBadgeClass(item.status)"
+                >
+                  {{ item.statusLabel }}
+                </span>
+                <span class="px-2 py-0.5 rounded bg-slate-950 border border-slate-700 text-[10px] font-bold text-cyan-300">
+                  {{ getComponentTypeLabel(item.component.tipo_componente) }}
+                  <template v-if="item.component.posicao !== 'unico'">
+                    · {{ getComponentPositionLabel(item.component.posicao) }}
+                  </template>
+                </span>
+                <span
+                  v-if="item.emGarantia"
+                  class="px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/50 text-emerald-300 text-[10px] font-bold"
+                >
+                  Garantia até {{ formatIsoDateBr(item.garantiaAteIso) }}
+                </span>
+              </div>
+              <h3 class="text-sm font-extrabold text-slate-50">
+                {{ item.component.marca }} {{ item.component.modelo || '' }}
+              </h3>
+              <p class="text-xs text-slate-300">{{ item.reason }}</p>
+            </div>
+          </div>
+
+          <div v-if="item.percentualRestante !== null" class="space-y-1">
+            <div class="flex justify-between text-[11px] tabular-nums text-slate-400">
+              <span>Vida útil restante</span>
+              <span class="font-bold text-slate-200">{{ item.percentualRestante }}%</span>
+            </div>
+            <div class="h-2 rounded-full bg-slate-950 border border-slate-800 overflow-hidden">
+              <div
+                class="h-full rounded-full transition-all"
+                :class="getBarColorClass(item.status)"
+                :style="{ width: `${item.percentualRestante}%` }"
+              />
+            </div>
+          </div>
+
+          <p class="text-[11px] text-slate-400 tabular-nums">
+            Instalado em {{ formatIsoDateBr(item.component.data_instalacao) }} ·
+            {{ item.component.odo_instalacao.toLocaleString('pt-BR') }} km
+            <span v-if="item.kmRodados !== null"> ({{ item.kmRodados.toLocaleString('pt-BR') }} km rodados)</span>
+            <span v-if="item.component.especificacao"> · {{ item.component.especificacao }}</span>
+          </p>
+
+          <div class="flex items-center justify-between gap-2 pt-0.5">
+            <div class="flex items-center gap-1.5">
+              <button
+                type="button"
+                class="min-h-9 px-2.5 rounded-lg bg-slate-950 border border-slate-700 text-slate-200 text-xs font-bold inline-flex items-center gap-1"
+                @click="openEditComponent(item.component)"
+              >
+                <Pencil class="w-3.5 h-3.5" />
+                Editar
+              </button>
+              <button
+                type="button"
+                class="min-h-9 px-2 rounded-lg bg-red-500/10 border border-red-500/30 text-red-300"
+                aria-label="Excluir componente"
+                @click="handleDeleteComponent(item.component)"
+              >
+                <Trash2 class="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            <button
+              type="button"
+              :disabled="!isOnline"
+              class="min-h-10 px-3 rounded-xl bg-amber-400/15 border border-amber-400/50 hover:bg-amber-400/25 text-amber-200 text-xs font-extrabold inline-flex items-center gap-1.5 disabled:opacity-45"
+              @click="openReplaceComponent(item.component)"
+            >
+              <RefreshCw class="w-3.5 h-3.5" />
+              Trocar peça
+            </button>
+          </div>
+        </li>
+      </ul>
+
+      <div v-if="retiredOtherParts.length > 0" class="space-y-2 pt-1">
+        <h3 class="text-xs font-extrabold uppercase tracking-wider text-slate-400 px-1">
+          Histórico de Durabilidade ({{ retiredOtherParts.length }})
+        </h3>
+        <div
+          v-for="ret in retiredOtherParts"
+          :key="ret.component.id"
+          class="rounded-2xl bg-slate-900/70 border border-slate-800 p-3.5 space-y-1 tabular-nums"
+        >
+          <p class="text-sm font-bold text-slate-100">
+            {{ getComponentTypeLabel(ret.component.tipo_componente) }} · {{ ret.component.marca }} {{ ret.component.modelo || '' }}
+          </p>
+          <p class="text-xs font-extrabold text-emerald-300">
+            Durou {{ ret.stats.kmDuracao !== null ? `${ret.stats.kmDuracao.toLocaleString('pt-BR')} km` : '—' }}
+            <span v-if="ret.stats.mesesDuracao !== null">
+              · {{ String(ret.stats.mesesDuracao).replace('.', ',') }} meses
+            </span>
+            <span v-if="ret.stats.custoPorKm !== null" class="text-cyan-300">
+              · R$ {{ ret.stats.custoPorKm.toFixed(3).replace('.', ',') }}/km
+            </span>
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ABA 4: GARANTIA & PLANO GERAL (Regras + Edição) -->
+    <section v-else-if="subTab === 'garantia'" class="space-y-3">
+      <div class="flex items-center justify-between gap-2">
+        <button
+          type="button"
+          class="min-h-10 px-3 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 transition"
+          :class="
+            showPlanRulesEditor
+              ? 'bg-cyan-500/15 border-cyan-400 text-cyan-200'
+              : 'bg-slate-900 border-slate-700 text-slate-200'
+          "
+          @click="showPlanRulesEditor = !showPlanRulesEditor"
+        >
+          <Settings class="w-3.5 h-3.5" />
+          {{ showPlanRulesEditor ? 'Voltar para Alertas' : 'Configurar Regras do Plano' }}
+        </button>
+
+        <button
+          type="button"
+          :disabled="!isOnline"
+          class="min-h-10 px-3 rounded-xl bg-cyan-400 text-slate-950 font-extrabold text-xs inline-flex items-center gap-1 disabled:opacity-45"
+          @click="openNewPlan"
+        >
+          <Plus class="w-3.5 h-3.5" />
+          Nova Regra
+        </button>
+      </div>
+
+      <div
+        v-if="plans.length === 0"
+        class="rounded-2xl bg-slate-900 border border-slate-800 p-5 text-center space-y-3"
+      >
+        <Wrench class="w-8 h-8 text-amber-400 mx-auto" />
+        <p class="text-sm font-bold text-slate-100">Nenhum plano configurado para {{ vehicle.apelido }}</p>
+        <button
+          type="button"
+          :disabled="applyingPreset || !isOnline"
+          class="w-full min-h-12 px-4 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold text-sm flex items-center justify-center gap-2 transition disabled:opacity-45"
+          @click="handleLoadPreset"
+        >
+          <LoaderCircle v-if="applyingPreset" class="w-4 h-4 animate-spin" />
+          <Sparkles v-else class="w-4 h-4" />
+          {{ applyingPreset ? 'Carregando plano...' : presetButtonLabel }}
+        </button>
+      </div>
+
+      <!-- Modo edição de regras -->
+      <ul v-else-if="showPlanRulesEditor" class="space-y-2.5">
+        <li
+          v-for="plan in plans"
+          :key="plan.id"
+          class="rounded-2xl bg-slate-900 border border-slate-800 p-3.5 space-y-2"
+          :class="!plan.ativo ? 'opacity-60' : ''"
+        >
+          <div class="flex items-start justify-between gap-2">
+            <div class="min-w-0 space-y-0.5">
+              <p class="text-sm font-extrabold text-slate-100">{{ plan.nome }}</p>
+              <p class="text-[11px] text-slate-400">
+                {{ plan.tipo_regra === 'marco_fixo' ? 'Marco Fixo' : 'Odômetro Real' }}
+                <span v-if="plan.intervalo_km"> · {{ plan.intervalo_km.toLocaleString('pt-BR') }} km</span>
+                <span v-if="plan.intervalo_meses"> · {{ plan.intervalo_meses }} mês(es)</span>
+                <span v-if="plan.severo_reduz_metade" class="text-amber-300"> · ▲ -50% severo</span>
               </p>
             </div>
+
+            <div class="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                class="min-h-9 px-2.5 rounded-lg border text-[11px] font-bold"
+                :class="
+                  plan.ativo
+                    ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-300'
+                    : 'bg-slate-950 border-slate-700 text-slate-400'
+                "
+                @click="handleTogglePlanActive(plan)"
+              >
+                {{ plan.ativo ? 'Ativo' : 'Pausado' }}
+              </button>
+              <button
+                type="button"
+                class="min-h-9 min-w-9 rounded-lg bg-slate-950 border border-slate-700 text-slate-300 flex items-center justify-center"
+                @click="openEditPlan(plan)"
+              >
+                <Pencil class="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                class="min-h-9 min-w-9 rounded-lg bg-red-500/10 border border-red-500/30 text-red-300 flex items-center justify-center"
+                @click="confirmDeletePlanId = confirmDeletePlanId === plan.id ? null : plan.id"
+              >
+                <Trash2 class="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+
+          <div
+            v-if="confirmDeletePlanId === plan.id"
+            class="rounded-xl bg-red-500/15 border border-red-500/40 p-2.5 flex items-center justify-between gap-2"
+          >
+            <span class="text-[11px] text-red-200 font-semibold">Excluir esta regra?</span>
+            <div class="flex gap-1.5">
+              <button
+                type="button"
+                class="px-2.5 py-1 rounded bg-slate-900 text-[11px] font-bold text-slate-200"
+                @click="confirmDeletePlanId = null"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                :disabled="deletingPlanId === plan.id"
+                class="px-2.5 py-1 rounded bg-red-500 text-[11px] font-extrabold text-slate-950"
+                @click="handleDeletePlan(plan)"
+              >
+                Excluir
+              </button>
+            </div>
+          </div>
+        </li>
+      </ul>
+
+      <!-- Alertas do plano (Garantia + Fluidos/Motor) -->
+      <ul v-else class="space-y-2.5">
+        <li
+          v-for="item in evaluatedPlans"
+          :key="item.plan.id"
+          class="rounded-2xl bg-slate-900 border p-3.5 space-y-2.5"
+          :class="getCardBorderClass(item.status)"
+        >
+          <div class="min-w-0 space-y-1">
+            <div class="flex items-center gap-1.5 flex-wrap">
+              <span
+                class="px-2 py-0.5 rounded-md border text-[10px] font-extrabold uppercase"
+                :class="getStatusBadgeClass(item.status)"
+              >
+                {{ item.statusLabel }}
+              </span>
+              <span class="px-2 py-0.5 rounded-md bg-slate-950 border border-slate-800 text-[10px] font-bold text-slate-300">
+                {{ item.plan.tipo_regra === 'marco_fixo' ? 'Garantia (Marco Fixo)' : 'Desgaste (Odo Real)' }}
+              </span>
+              <span
+                v-if="item.reducaoSeveraAtiva"
+                class="px-2 py-0.5 rounded-md bg-amber-500/20 border border-amber-400/50 text-amber-200 text-[10px] font-extrabold"
+              >
+                ▲ -50% Severo
+              </span>
+            </div>
+            <h3 class="text-sm font-extrabold text-slate-50">{{ item.plan.nome }}</h3>
+            <p class="text-xs text-slate-300 leading-relaxed">{{ item.reason }}</p>
           </div>
 
           <div class="grid grid-cols-2 gap-2 text-[11px] tabular-nums">
@@ -564,9 +1402,7 @@ async function handleOpenReceipt(entry: MaintenanceRecord) {
 
             <div class="rounded-xl bg-slate-950 border border-slate-800 px-2.5 py-2">
               <span class="text-slate-500 block">Alvo Prazo</span>
-              <strong class="text-slate-100">
-                {{ formatIsoDateBr(item.proximaDataIso) }}
-              </strong>
+              <strong class="text-slate-100">{{ formatIsoDateBr(item.proximaDataIso) }}</strong>
               <span
                 v-if="item.janelaDataMinIso && item.janelaDataMaxIso"
                 class="block text-[10px] text-slate-400"
@@ -576,24 +1412,18 @@ async function handleOpenReceipt(entry: MaintenanceRecord) {
             </div>
           </div>
 
-          <p v-if="item.plan.especificacao" class="text-[11px] text-slate-400 leading-relaxed">
-            {{ item.plan.especificacao }}
-          </p>
-
           <div class="flex items-center justify-between gap-2 pt-0.5">
             <span class="text-[11px] text-slate-400 truncate tabular-nums">
               <template v-if="item.lastExecution">
                 Último: {{ formatIsoDateBr(item.lastExecution.data_realizacao) }} ({{ item.lastExecution.odo_km.toLocaleString('pt-BR') }} km)
               </template>
-              <template v-else>
-                Nenhuma execução registrada
-              </template>
+              <template v-else>Nenhuma execução registrada</template>
             </span>
 
             <button
               type="button"
               :disabled="!isOnline"
-              class="min-h-10 px-3 rounded-xl bg-cyan-500/15 border border-cyan-400/60 hover:bg-cyan-500/25 text-cyan-200 text-xs font-extrabold shrink-0 transition disabled:opacity-45"
+              class="min-h-10 px-3 rounded-xl bg-cyan-500/15 border border-cyan-400/60 text-cyan-200 text-xs font-extrabold shrink-0 disabled:opacity-45"
               @click="openNewEntry(item)"
             >
               Registrar agora
@@ -603,8 +1433,129 @@ async function handleOpenReceipt(entry: MaintenanceRecord) {
       </ul>
     </section>
 
-    <!-- SUB-ABA 2: HISTÓRICO -->
-    <section v-else-if="subTab === 'historico'" class="space-y-2.5">
+    <!-- ABA 5: SEGURO, ASSISTÊNCIA 24H & DOCUMENTOS -->
+    <section v-else-if="subTab === 'docs'" class="space-y-3">
+      <button
+        type="button"
+        :disabled="!isOnline"
+        class="w-full min-h-12 px-4 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-extrabold text-xs sm:text-sm flex items-center justify-center gap-2 disabled:opacity-45"
+        @click="openCreateDoc"
+      >
+        <Plus class="w-4 h-4" />
+        Adicionar Seguro / Documento
+      </button>
+
+      <div
+        v-if="evaluatedDocs.length === 0"
+        class="rounded-2xl bg-slate-900 border border-slate-800 p-6 text-center space-y-1.5"
+      >
+        <ShieldCheck class="w-7 h-7 text-sky-400 mx-auto" />
+        <p class="text-sm font-bold text-slate-100">Nenhum documento ou seguro salvo</p>
+        <p class="text-xs text-slate-400">
+          Salve sua apólice, telefone do guincho 24h (acessível offline na estrada!), IPVA, Licenciamento e vencimento da garantia.
+        </p>
+      </div>
+
+      <ul v-else class="space-y-2.5">
+        <li
+          v-for="item in evaluatedDocs"
+          :key="item.document.id"
+          class="rounded-2xl bg-slate-900 border p-3.5 space-y-2.5"
+          :class="getCardBorderClass(item.status)"
+        >
+          <div class="flex items-start justify-between gap-2">
+            <div class="min-w-0 space-y-1">
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <span
+                  class="px-2 py-0.5 rounded border text-[10px] font-extrabold uppercase"
+                  :class="getStatusBadgeClass(item.status)"
+                >
+                  {{ item.statusLabel }}
+                </span>
+                <span class="px-2 py-0.5 rounded bg-slate-950 border border-slate-700 text-[10px] font-bold text-sky-300">
+                  {{ getDocumentTypeLabel(item.document.tipo) }}
+                </span>
+              </div>
+              <h3 class="text-sm font-extrabold text-slate-50">{{ item.document.titulo }}</h3>
+              <p class="text-xs text-slate-300">{{ item.reason }}</p>
+            </div>
+
+            <span v-if="item.document.valor !== null" class="text-xs font-extrabold text-cyan-300 tabular-nums shrink-0">
+              {{ currencyFormatter.format(Number(item.document.valor)) }}
+            </span>
+          </div>
+
+          <div class="text-[11px] text-slate-400 space-y-0.5 tabular-nums">
+            <p v-if="item.document.entidade || item.document.numero_documento">
+              {{ item.document.entidade || '—' }}
+              <span v-if="item.document.numero_documento"> · Nº {{ item.document.numero_documento }}</span>
+            </p>
+            <p v-if="item.document.data_vencimento">
+              Vencimento: <strong class="text-slate-200">{{ formatIsoDateBr(item.document.data_vencimento) }}</strong>
+            </p>
+            <p v-if="item.document.observacoes" class="text-slate-300">{{ item.document.observacoes }}</p>
+          </div>
+
+          <div
+            v-if="confirmDeleteDocId === item.document.id"
+            class="rounded-xl bg-red-500/15 border border-red-500/40 p-2.5 flex items-center justify-between gap-2"
+          >
+            <span class="text-xs text-red-200 font-semibold">Excluir este documento?</span>
+            <div class="flex gap-1.5">
+              <button
+                type="button"
+                class="px-2.5 py-1 rounded bg-slate-900 text-xs font-bold text-slate-200"
+                @click="confirmDeleteDocId = null"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                :disabled="deletingDocId === item.document.id"
+                class="px-2.5 py-1 rounded bg-red-500 text-xs font-extrabold text-slate-950"
+                @click="handleDeleteDoc(item.document)"
+              >
+                Confirmar
+              </button>
+            </div>
+          </div>
+
+          <div v-else class="flex items-center justify-between gap-2 pt-0.5">
+            <a
+              v-if="item.document.telefone_emergencia"
+              :href="sanitizeTelHref(item.document.telefone_emergencia)"
+              class="min-h-10 px-3 rounded-xl bg-emerald-500/15 border border-emerald-400/50 text-emerald-200 text-xs font-extrabold inline-flex items-center gap-1.5"
+            >
+              <Phone class="w-3.5 h-3.5" />
+              Ligar 24h ({{ item.document.telefone_emergencia }})
+            </a>
+            <span v-else />
+
+            <div class="flex items-center gap-1.5">
+              <button
+                type="button"
+                class="min-h-9 px-2.5 rounded-lg bg-slate-950 border border-slate-700 text-slate-200 text-xs font-bold inline-flex items-center gap-1"
+                @click="openEditDoc(item.document)"
+              >
+                <Pencil class="w-3.5 h-3.5" />
+                Editar
+              </button>
+              <button
+                type="button"
+                class="min-h-9 px-2 rounded-lg bg-red-500/10 border border-red-500/30 text-red-300"
+                aria-label="Excluir documento"
+                @click="confirmDeleteDocId = item.document.id"
+              >
+                <Trash2 class="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        </li>
+      </ul>
+    </section>
+
+    <!-- ABA 6: HISTÓRICO DE MANUTENÇÕES -->
+    <section v-else class="space-y-2.5">
       <div
         v-if="maintenances.length === 0"
         class="rounded-2xl bg-slate-900 border border-slate-800 p-6 text-center text-xs text-slate-400"
@@ -631,9 +1582,7 @@ async function handleOpenReceipt(entry: MaintenanceRecord) {
                   Garantia Carimbada
                 </span>
               </div>
-              <h3 class="text-sm font-extrabold text-slate-50">
-                {{ entry.titulo }}
-              </h3>
+              <h3 class="text-sm font-extrabold text-slate-50">{{ entry.titulo }}</h3>
               <p class="text-[11px] text-slate-400">
                 {{ getMaintenanceTypeLabel(entry.tipo) }} · {{ getMaintenanceCategoryLabel(entry.categoria) }}
                 <span v-if="entry.marco_km"> · Marco {{ entry.marco_km.toLocaleString('pt-BR') }} km</span>
@@ -671,7 +1620,7 @@ async function handleOpenReceipt(entry: MaintenanceRecord) {
                 class="min-h-10 rounded-lg bg-red-500 text-slate-950 text-xs font-extrabold"
                 @click="handleDeleteEntry(entry)"
               >
-                {{ deletingEntryId === entry.id ? 'Excluindo...' : 'Confirmar' }}
+                Confirmar
               </button>
             </div>
           </div>
@@ -714,111 +1663,6 @@ async function handleOpenReceipt(entry: MaintenanceRecord) {
       </ul>
     </section>
 
-    <!-- SUB-ABA 3: CONFIGURAR PLANO -->
-    <section v-else class="space-y-3">
-      <div class="flex gap-2">
-        <button
-          type="button"
-          :disabled="!isOnline"
-          class="flex-1 min-h-11 px-3 rounded-xl bg-slate-900 border border-dashed border-slate-700 hover:border-cyan-400 text-cyan-300 font-bold text-xs flex items-center justify-center gap-1.5 disabled:opacity-45"
-          @click="openNewPlan"
-        >
-          <Plus class="w-4 h-4" />
-          Nova Regra no Plano
-        </button>
-
-        <button
-          v-if="plans.length === 0"
-          type="button"
-          :disabled="applyingPreset || !isOnline"
-          class="min-h-11 px-3 rounded-xl bg-amber-400 text-slate-950 font-extrabold text-xs inline-flex items-center gap-1.5 disabled:opacity-45"
-          @click="handleLoadPreset"
-        >
-          <Sparkles class="w-3.5 h-3.5" />
-          Plano padrão
-        </button>
-      </div>
-
-      <ul v-if="plans.length > 0" class="space-y-2.5">
-        <li
-          v-for="plan in plans"
-          :key="plan.id"
-          class="rounded-2xl bg-slate-900 border border-slate-800 p-3.5 space-y-2"
-          :class="!plan.ativo ? 'opacity-60' : ''"
-        >
-          <div class="flex items-start justify-between gap-2">
-            <div class="min-w-0 space-y-0.5">
-              <p class="text-sm font-extrabold text-slate-100">{{ plan.nome }}</p>
-              <p class="text-[11px] text-slate-400">
-                {{ plan.tipo_regra === 'marco_fixo' ? 'Marco Fixo' : 'Odômetro Real' }}
-                <span v-if="plan.intervalo_km"> · {{ plan.intervalo_km.toLocaleString('pt-BR') }} km</span>
-                <span v-if="plan.intervalo_meses"> · {{ plan.intervalo_meses }} mês(es)</span>
-                <span v-if="plan.severo_reduz_metade" class="text-amber-300"> · ▲ -50% severo</span>
-              </p>
-              <p v-if="plan.especificacao" class="text-[11px] text-slate-500">
-                {{ plan.especificacao }}
-              </p>
-            </div>
-
-            <div class="flex items-center gap-1 shrink-0">
-              <button
-                type="button"
-                class="min-h-9 px-2.5 rounded-lg border text-[11px] font-bold"
-                :class="
-                  plan.ativo
-                    ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-300'
-                    : 'bg-slate-950 border-slate-700 text-slate-400'
-                "
-                @click="handleTogglePlanActive(plan)"
-              >
-                {{ plan.ativo ? 'Ativo' : 'Pausado' }}
-              </button>
-              <button
-                type="button"
-                class="min-h-9 min-w-9 rounded-lg bg-slate-950 border border-slate-700 text-slate-300 flex items-center justify-center"
-                aria-label="Editar regra"
-                @click="openEditPlan(plan)"
-              >
-                <Pencil class="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                class="min-h-9 min-w-9 rounded-lg bg-red-500/10 border border-red-500/30 text-red-300 flex items-center justify-center"
-                aria-label="Excluir regra"
-                @click="confirmDeletePlanId = confirmDeletePlanId === plan.id ? null : plan.id"
-              >
-                <Trash2 class="w-3.5 h-3.5" />
-              </button>
-            </div>
-          </div>
-
-          <div
-            v-if="confirmDeletePlanId === plan.id"
-            class="rounded-xl bg-red-500/15 border border-red-500/40 p-2.5 flex items-center justify-between gap-2"
-          >
-            <span class="text-[11px] text-red-200 font-semibold">Excluir esta regra?</span>
-            <div class="flex gap-1.5">
-              <button
-                type="button"
-                class="px-2.5 py-1 rounded bg-slate-900 text-[11px] font-bold text-slate-200"
-                @click="confirmDeletePlanId = null"
-              >
-                Cancelar
-              </button>
-              <button
-                type="button"
-                :disabled="deletingPlanId === plan.id"
-                class="px-2.5 py-1 rounded bg-red-500 text-[11px] font-extrabold text-slate-950"
-                @click="handleDeletePlan(plan)"
-              >
-                {{ deletingPlanId === plan.id ? '...' : 'Excluir' }}
-              </button>
-            </div>
-          </div>
-        </li>
-      </ul>
-    </section>
-
     <MaintenanceEntryModal
       v-model="showEntryModal"
       :vehicle-id="vehicle.id"
@@ -837,6 +1681,25 @@ async function handleOpenReceipt(entry: MaintenanceRecord) {
       :is-online="isOnline"
       @saved="feedbackMsg = $event"
     />
+
+    <VehicleComponentModal
+      v-model="showComponentModal"
+      :vehicle-id="vehicle.id"
+      :vehicle-type="vehicle.tipo"
+      :mode="componentModalMode"
+      :target-component="targetComponent"
+      :default-type="defaultComponentType"
+      :current-odo-km="currentOdoKm"
+      :is-online="isOnline"
+      @saved="feedbackMsg = $event"
+    />
+
+    <VehicleDocumentModal
+      v-model="showDocModal"
+      :vehicle-id="vehicle.id"
+      :editing-doc="editingDoc"
+      :is-online="isOnline"
+      @saved="feedbackMsg = $event"
+    />
   </div>
 </template>
-

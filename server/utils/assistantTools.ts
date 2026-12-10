@@ -22,6 +22,17 @@ import {
   type MaintenancePlanRecord,
   type MaintenanceRecord,
 } from '~/utils/maintenanceCalculations'
+import {
+  buildUnifiedGarageAlerts,
+  computeRetiredComponentStats,
+  evaluateVehicleComponent,
+  evaluateVehicleDocument,
+  getComponentPositionLabel,
+  getComponentTypeLabel,
+  getDocumentTypeLabel,
+  type VehicleComponentRecord,
+  type VehicleDocumentRecord,
+} from '~/utils/vehicleLifecycle'
 
 export type AssistantVehicleRow = Tables<'veiculos'>
 
@@ -33,6 +44,8 @@ export interface AssistantDataContext {
   tripExpenses?: TripExpenseRecord[]
   maintenancePlans?: MaintenancePlanRecord[]
   maintenances?: MaintenanceRecord[]
+  vehicleComponents?: VehicleComponentRecord[]
+  vehicleDocuments?: VehicleDocumentRecord[]
   activeVehicleId: string | null
   timeZone?: string
 }
@@ -684,26 +697,52 @@ export function toolObterStatusManutencao(
     .filter((m) => m.veiculo_id === vehicle.id)
     .slice()
     .sort((a, b) => b.data_realizacao.localeCompare(a.data_realizacao) || b.odo_km - a.odo_km)
+  const vehicleComps = (ctx.vehicleComponents ?? []).filter((c) => c.veiculo_id === vehicle.id)
+  const vehicleDocs = (ctx.vehicleDocuments ?? []).filter((d) => d.veiculo_id === vehicle.id)
 
-  const fuelOdos = ctx.entries.filter((e) => e.veiculo_id === vehicle.id).map((e) => e.odo_km)
+  const vehicleEntries = ctx.entries.filter((e) => e.veiculo_id === vehicle.id)
+  const fuelOdos = vehicleEntries.map((e) => e.odo_km)
   const maintOdos = vehicleMaint.map((m) => m.odo_km)
-  const odoAtual = computeCurrentVehicleOdometer(fuelOdos, maintOdos)
+  const compOdos = vehicleComps.flatMap((c) => [c.odo_instalacao, c.odo_remocao])
+  const odoAtual = computeCurrentVehicleOdometer(fuelOdos, [...maintOdos, ...compOdos])
+
+  const latestVoltEntry = vehicleEntries
+    .filter((e) => e.bateria_volts !== null && e.bateria_volts !== undefined)
+    .slice()
+    .sort((a, b) => b.data_hora.localeCompare(a.data_hora))[0]
+  const latestBatteryVolts =
+    latestVoltEntry?.bateria_volts !== null && latestVoltEntry?.bateria_volts !== undefined
+      ? Number(latestVoltEntry.bateria_volts)
+      : null
 
   const evaluated = evaluateAllMaintenancePlans(vehiclePlans, vehicle, vehicleMaint, odoAtual)
   const summary = summarizeMaintenance(evaluated, vehicleMaint, odoAtual)
+
+  const activeComps = vehicleComps
+    .filter((c) => c.status === 'ativo')
+    .map((c) =>
+      evaluateVehicleComponent(c, vehicle, odoAtual, { latestBatteryVolts }),
+    )
+  const retiredComps = vehicleComps.filter((c) => c.status === 'substituido')
+  const evaluatedDocs = vehicleDocs.map((d) => evaluateVehicleDocument(d))
+  const unified = buildUnifiedGarageAlerts(evaluated, activeComps, evaluatedDocs)
+  const totalVencidos = unified.filter((a) => a.status === 'vencido').length
+  const totalAtencao = unified.filter((a) => a.status === 'atencao').length
+  const totalEmDia = unified.filter((a) => a.status === 'em_dia').length
 
   return {
     veiculo: vehicle.apelido,
     odometro_atual_km: odoAtual,
     modo_uso_severo: vehicle.modo_uso_severo,
     data_entrega: vehicle.data_entrega,
+    ultima_tensao_bateria_volts: latestBatteryVolts,
     resumo: {
       total_registros: summary.totalRegistros,
       total_gasto: roundTo(summary.totalGasto, 2),
       custo_por_km: roundTo(summary.custoPorKm, 3),
-      vencidos: summary.vencidos,
-      atencao: summary.atencao,
-      em_dia: summary.emDia,
+      vencidos: totalVencidos,
+      atencao: totalAtencao,
+      em_dia: totalEmDia,
     },
     alertas_plano: evaluated.map((item) => ({
       nome: item.plan.nome,
@@ -715,6 +754,44 @@ export function toolObterStatusManutencao(
       proxima_data: item.proximaDataIso,
       dias_restantes: item.diasRestantes,
       reducao_severa_ativa: item.reducaoSeveraAtiva,
+    })),
+    pneus_e_componentes_ativos: activeComps.map((item) => ({
+      tipo: getComponentTypeLabel(item.component.tipo_componente),
+      posicao: getComponentPositionLabel(item.component.posicao),
+      marca: item.component.marca,
+      modelo: item.component.modelo,
+      especificacao: item.component.especificacao,
+      status: item.statusLabel,
+      motivo: item.reason,
+      km_rodados: item.kmRodados,
+      km_restantes: item.kmRestantes,
+      percentual_restante: item.percentualRestante,
+      sulco_mm: item.component.sulco_atual_mm,
+      dot: item.component.dot_codigo,
+      validade_data: item.dataValidadeIso,
+      em_garantia: item.emGarantia,
+    })),
+    historico_durabilidade_componentes: retiredComps.map((c) => {
+      const stats = computeRetiredComponentStats(c)
+      return {
+        tipo: getComponentTypeLabel(c.tipo_componente),
+        posicao: getComponentPositionLabel(c.posicao),
+        marca: c.marca,
+        modelo: c.modelo,
+        km_duracao: stats.kmDuracao,
+        meses_duracao: stats.mesesDuracao,
+        custo_por_km: roundTo(stats.custoPorKm, 3),
+        motivo_troca: c.motivo_troca,
+      }
+    }),
+    seguro_e_documentos: evaluatedDocs.map((d) => ({
+      tipo: getDocumentTypeLabel(d.document.tipo),
+      titulo: d.document.titulo,
+      entidade: d.document.entidade,
+      telefone_emergencia: d.document.telefone_emergencia,
+      status: d.statusLabel,
+      vencimento: d.document.data_vencimento,
+      dias_restantes: d.diasRestantes,
     })),
     ultimas_manutencoes: vehicleMaint.slice(0, 5).map((m) => ({
       data: m.data_realizacao,

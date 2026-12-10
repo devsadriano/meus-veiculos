@@ -29,13 +29,22 @@ import {
 import {
   computeCurrentVehicleOdometer,
   evaluateAllMaintenancePlans,
-  summarizeMaintenance,
 } from '~/utils/maintenanceCalculations'
+import {
+  buildUnifiedGarageAlerts,
+  evaluateVehicleComponent,
+  evaluateVehicleDocument,
+} from '~/utils/vehicleLifecycle'
 
 const { activeVehicle, initialized: vehiclesInitialized } = useActiveVehicle()
 const { isAdmin } = useUserProfile()
 const { trips, activeTrip, fetchTrips } = useTrips()
 const { plans: maintPlans, maintenances, fetchMaintenance } = useMaintenance()
+const {
+  components: vehicleComponents,
+  documents: vehicleDocuments,
+  fetchLifecycle,
+} = useVehicleLifecycle()
 
 function getTripTitleById(tripId: string | null | undefined): string | null {
   if (!tripId) {
@@ -60,20 +69,35 @@ const {
 const unifiedCurrentOdoKm = computed(() => {
   const fuelOdos = combinedEntries.value.map((e) => e.odo_km)
   const maintOdos = maintenances.value.map((m) => m.odo_km)
-  return computeCurrentVehicleOdometer(fuelOdos, maintOdos) ?? summary.value.ultimoOdoKm
+  const compOdos = vehicleComponents.value.flatMap((c) => [c.odo_instalacao, c.odo_remocao])
+  return computeCurrentVehicleOdometer(fuelOdos, [...maintOdos, ...compOdos]) ?? summary.value.ultimoOdoKm
 })
 
 const maintenanceAlertSummary = computed(() => {
-  if (!activeVehicle.value || maintPlans.value.length === 0) {
+  const vehicle = activeVehicle.value
+  if (!vehicle) {
     return null
   }
-  const evaluated = evaluateAllMaintenancePlans(
+  const evaluatedPlans = evaluateAllMaintenancePlans(
     maintPlans.value,
-    activeVehicle.value,
+    vehicle,
     maintenances.value,
     unifiedCurrentOdoKm.value,
   )
-  return summarizeMaintenance(evaluated, maintenances.value, unifiedCurrentOdoKm.value)
+  const evaluatedComps = vehicleComponents.value
+    .filter((c) => c.status === 'ativo')
+    .map((c) => evaluateVehicleComponent(c, vehicle, unifiedCurrentOdoKm.value))
+  const evaluatedDocs = vehicleDocuments.value.map((d) => evaluateVehicleDocument(d))
+  const unified = buildUnifiedGarageAlerts(evaluatedPlans, evaluatedComps, evaluatedDocs)
+  const vencidos = unified.filter((a) => a.status === 'vencido').length
+  const atencao = unified.filter((a) => a.status === 'atencao').length
+  const proximoAlerta = unified.find((a) => a.status === 'vencido' || a.status === 'atencao') ?? null
+  return {
+    vencidos,
+    atencao,
+    totalAlertasAtivos: vencidos + atencao,
+    proximoAlerta,
+  }
 })
 
 const isInitialPageLoading = computed(() => {
@@ -129,6 +153,7 @@ watch(
     void fetchEntries(vehicleId)
     void fetchTrips(vehicleId)
     void fetchMaintenance(vehicleId)
+    void fetchLifecycle(vehicleId)
   },
   { immediate: true },
 )
@@ -384,7 +409,7 @@ async function handleSyncNow() {
               }}
             </span>
             <span class="block text-sm font-extrabold text-slate-50 truncate">
-              {{ maintenanceAlertSummary.proximoAlerta?.plan.nome }}
+              {{ maintenanceAlertSummary.proximoAlerta?.title }}
             </span>
           </div>
         </div>

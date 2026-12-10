@@ -318,6 +318,78 @@ describe('assistantTools', () => {
           updated_at: '2026-02-12T10:00:00Z',
         },
       ],
+      vehicleComponents: [
+        {
+          id: 'c-ativo',
+          user_id: 'u-1',
+          veiculo_id: 'v-ibex',
+          tipo_componente: 'pneu',
+          posicao: 'traseiro',
+          status: 'ativo',
+          marca: 'Michelin',
+          modelo: 'Anakee Adventure',
+          especificacao: '150/70 R17',
+          dot_codigo: '1026',
+          data_instalacao: '2026-02-12',
+          odo_instalacao: 1020,
+          vida_util_km: 12000,
+          vida_util_meses: 60,
+          garantia_meses: null,
+          sulco_atual_mm: 5.5,
+          severo_reduz_metade: false,
+          valor_pago: 1200,
+          data_remocao: null,
+          odo_remocao: null,
+          motivo_troca: null,
+          observacoes: null,
+          created_at: '2026-02-12T10:00:00Z',
+          updated_at: '2026-02-12T10:00:00Z',
+        },
+        {
+          id: 'c-antigo',
+          user_id: 'u-1',
+          veiculo_id: 'v-ibex',
+          tipo_componente: 'pneu',
+          posicao: 'traseiro',
+          status: 'substituido',
+          marca: 'CST',
+          modelo: 'Original',
+          especificacao: '150/70 R17',
+          dot_codigo: null,
+          data_instalacao: '2026-01-01',
+          odo_instalacao: 0,
+          vida_util_km: 10000,
+          vida_util_meses: 60,
+          garantia_meses: null,
+          sulco_atual_mm: 1.5,
+          severo_reduz_metade: false,
+          valor_pago: 900,
+          data_remocao: '2026-02-12',
+          odo_remocao: 1020,
+          motivo_troca: 'Upgrade Michelin',
+          observacoes: null,
+          created_at: '2026-01-01T10:00:00Z',
+          updated_at: '2026-02-12T10:00:00Z',
+        },
+      ],
+      vehicleDocuments: [
+        {
+          id: 'd-seg',
+          user_id: 'u-1',
+          veiculo_id: 'v-ibex',
+          tipo: 'seguro',
+          titulo: 'Seguro Suhai',
+          entidade: 'Suhai',
+          numero_documento: 'AP-999',
+          telefone_emergencia: '0800 727 0800',
+          data_inicio: '2026-01-01',
+          data_vencimento: '2027-01-01',
+          valor: 1500,
+          observacoes: null,
+          created_at: '2026-01-01T10:00:00Z',
+          updated_at: '2026-01-01T10:00:00Z',
+        },
+      ],
     }
 
     const res = executeAssistantTool('obter_status_manutencao', {}, ctx) as {
@@ -325,6 +397,9 @@ describe('assistantTools', () => {
       odometro_atual_km: number
       resumo: { total_registros: number; total_gasto: number }
       alertas_plano: Array<{ proximo_marco_km: number }>
+      pneus_e_componentes_ativos: Array<{ marca: string; km_rodados: number }>
+      historico_durabilidade_componentes: Array<{ marca: string; km_duracao: number }>
+      seguro_e_documentos: Array<{ titulo: string; telefone_emergencia: string }>
     }
 
     expect(res.veiculo).toBe('IBEX 700')
@@ -332,6 +407,10 @@ describe('assistantTools', () => {
     expect(res.resumo.total_registros).toBe(1)
     expect(res.resumo.total_gasto).toBe(400)
     expect(res.alertas_plano[0]?.proximo_marco_km).toBe(5000)
+    expect(res.pneus_e_componentes_ativos[0]?.marca).toBe('Michelin')
+    expect(res.historico_durabilidade_componentes[0]?.marca).toBe('CST')
+    expect(res.historico_durabilidade_componentes[0]?.km_duracao).toBe(1020)
+    expect(res.seguro_e_documentos[0]?.telefone_emergencia).toBe('0800 727 0800')
   })
 })
 
