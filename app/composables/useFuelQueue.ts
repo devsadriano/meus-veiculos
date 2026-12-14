@@ -44,6 +44,7 @@ export function useFuelQueue() {
   const supabase = useSupabaseClient<Database>()
   const { effectiveUserId: userId } = useOfflineUserId()
   const { isOnline, setPendingSyncCount } = useNetworkStatus()
+  const { triggerVehicleAlertCheck } = usePushNotifications()
 
   const pendingItems = useState<PendingFuelQueueItem[]>('fuel-queue:items', () => [])
   const syncing = useState<boolean>('fuel-queue:syncing', () => false)
@@ -154,6 +155,10 @@ export function useFuelQueue() {
 
         if (error) {
           throw error
+        }
+
+        if (basePayload.odo_km !== null || basePayload.bateria_volts !== null) {
+          void triggerVehicleAlertCheck(basePayload.veiculo_id)
         }
 
         return { id, status: 'synced' }
@@ -390,6 +395,9 @@ export function useFuelQueue() {
 
           await removeItemLocally(item.id)
           synced += 1
+          if (item.payload.odo_km !== null || item.payload.bateria_volts !== null) {
+            void triggerVehicleAlertCheck(item.payload.veiculo_id)
+          }
         } catch (err) {
           failed += 1
           const message = err instanceof Error ? err.message : 'Erro ao sincronizar item.'

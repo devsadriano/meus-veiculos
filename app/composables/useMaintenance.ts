@@ -89,6 +89,7 @@ export function useMaintenance() {
   const supabase = useSupabaseClient<Database>()
   const { effectiveUserId: userId } = useOfflineUserId()
   const { activeVehicle } = useActiveVehicle()
+  const { triggerVehicleAlertCheck } = usePushNotifications()
 
   const plans = useState<MaintenancePlanRecord[]>('maintenance:plans', () => [])
   const maintenances = useState<MaintenanceRecord[]>('maintenance:entries', () => [])
@@ -285,6 +286,7 @@ export function useMaintenance() {
     }
 
     await fetchMaintenance(vehicleId, true)
+    void triggerVehicleAlertCheck(vehicleId)
     return data
   }
 
@@ -319,6 +321,7 @@ export function useMaintenance() {
     }
 
     await fetchMaintenance(vehicleId, true)
+    void triggerVehicleAlertCheck(vehicleId)
     return data
   }
 
@@ -417,6 +420,7 @@ export function useMaintenance() {
     }
 
     await fetchMaintenance(vehicleId, true)
+    void triggerVehicleAlertCheck(vehicleId)
     return data
   }
 

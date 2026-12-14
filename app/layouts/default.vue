@@ -21,8 +21,10 @@ const { hydrateEntriesFromCache, fetchEntries } = useFuelStats()
 const { fetchTrips } = useTrips()
 const { pendingTripCount, refreshTripQueue, syncPendingTripActions } = useTripQueue()
 const { profile, isDeactivated, fetchProfile, signOutAccount } = useUserProfile()
+const { initPushState, fetchPreferences, fetchNotifications } = usePushNotifications()
 
 const isMenuOpen = ref(false)
+const isNotificationsOpen = ref(false)
 const lastBootUid = ref<string | null>(null)
 
 async function initUserSessionData(uid: string | null) {
@@ -61,6 +63,7 @@ async function initUserSessionData(uid: string | null) {
     fetchVehicles(true),
     refreshQueue(),
     refreshTripQueue(),
+    initPushState(),
     prefVehicleId ? fetchEntries(prefVehicleId) : Promise.resolve([]),
     prefVehicleId ? fetchTrips(prefVehicleId, true) : Promise.resolve([]),
   ])
@@ -132,7 +135,11 @@ watch(isOnline, async (online) => {
   if (isDeactivated.value) {
     return
   }
-  await fetchVehicles(true)
+  await Promise.all([
+    fetchVehicles(true),
+    fetchPreferences(),
+    fetchNotifications(),
+  ])
   if (pendingSyncCount.value > 0) {
     await syncPendingEntries()
   }
@@ -191,7 +198,10 @@ const deactivatedAtLabel = computed(() => {
   </div>
 
   <div v-else class="min-h-dvh bg-slate-950 text-slate-50 flex flex-col">
-    <AppHeader @open-menu="isMenuOpen = true" />
+    <AppHeader
+      @open-menu="isMenuOpen = true"
+      @open-notifications="isNotificationsOpen = true"
+    />
 
     <main class="flex-1 w-full max-w-lg mx-auto px-4 pt-4 pb-28">
       <slot />
@@ -199,5 +209,6 @@ const deactivatedAtLabel = computed(() => {
 
     <BottomNav />
     <AccountDrawer v-model="isMenuOpen" />
+    <NotificationsModal v-model="isNotificationsOpen" />
   </div>
 </template>

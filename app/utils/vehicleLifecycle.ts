@@ -6,6 +6,7 @@ import {
   type MaintenanceAlertStatus,
   type MaintenanceVehicleContext,
 } from './maintenanceCalculations'
+import type { EvaluatedVehicleRoutine } from './routineAlerts'
 
 export type VehicleComponentType = 'pneu' | 'bateria' | 'transmissao' | 'pastilha_freio'
 export type VehicleComponentPosition = 'dianteiro' | 'traseiro' | 'jogo_completo' | 'unico'
@@ -66,7 +67,7 @@ export interface EvaluatedVehicleDocument {
   diasRestantes: number | null
 }
 
-export type UnifiedAlertSource = 'plano' | 'pneu' | 'peca' | 'documento'
+export type UnifiedAlertSource = 'rotina' | 'plano' | 'pneu' | 'peca' | 'documento'
 
 export interface UnifiedGarageAlert {
   id: string
@@ -430,8 +431,23 @@ export function buildUnifiedGarageAlerts(
   evaluatedPlans: readonly EvaluatedMaintenancePlan[],
   evaluatedComponents: readonly EvaluatedVehicleComponent[],
   evaluatedDocuments: readonly EvaluatedVehicleDocument[],
+  evaluatedRoutines: readonly EvaluatedVehicleRoutine[] = [],
 ): UnifiedGarageAlert[] {
   const alerts: UnifiedGarageAlert[] = []
+
+  for (const item of evaluatedRoutines) {
+    alerts.push({
+      id: `routine:${item.routine.id}`,
+      source: 'rotina',
+      sourceLabel: 'Rotina',
+      title: item.routine.titulo,
+      subtitle: `A cada ${item.routine.intervalo_dias} dia(s)`,
+      status: item.status,
+      statusLabel: item.statusLabel,
+      reason: item.reason,
+      urgencyScore: item.diasRestantes ?? 99999,
+    })
+  }
 
   for (const item of evaluatedPlans) {
     alerts.push({

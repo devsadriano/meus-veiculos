@@ -27,6 +27,7 @@ import {
   computeCurrentVehicleOdometer,
   evaluateAllMaintenancePlans,
 } from '~/utils/maintenanceCalculations'
+import { evaluateAllVehicleRoutines } from '~/utils/routineAlerts'
 import {
   buildUnifiedGarageAlerts,
   evaluateVehicleComponent,
@@ -56,6 +57,7 @@ const {
   documents: vehicleDocuments,
   fetchLifecycle,
 } = useVehicleLifecycle()
+const { routines: vehicleRoutines, fetchRoutines } = useVehicleRoutines()
 
 const activeGarageTab = ref<'veiculos' | 'manutencao'>(
   route.query.tab === 'manutencao' ? 'manutencao' : 'veiculos',
@@ -89,6 +91,7 @@ watch(
     if (vid) {
       void fetchMaintenance(vid)
       void fetchLifecycle(vid)
+      void fetchRoutines(vid)
     }
   },
   { immediate: true },
@@ -116,7 +119,13 @@ const activeAlertCount = computed(() => {
     .filter((c) => c.status === 'ativo')
     .map((c) => evaluateVehicleComponent(c, vehicle, odo))
   const evaluatedDocs = vehicleDocuments.value.map((d) => evaluateVehicleDocument(d))
-  const unified = buildUnifiedGarageAlerts(evaluatedPlans, evaluatedComps, evaluatedDocs)
+  const evaluatedRoutines = evaluateAllVehicleRoutines(vehicleRoutines.value)
+  const unified = buildUnifiedGarageAlerts(
+    evaluatedPlans,
+    evaluatedComps,
+    evaluatedDocs,
+    evaluatedRoutines,
+  )
   return unified.filter((a) => a.status === 'vencido' || a.status === 'atencao').length
 })
 

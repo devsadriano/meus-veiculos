@@ -2,7 +2,9 @@
 import {
   AlertTriangle,
   BatteryCharging,
+  Bell,
   Calendar,
+  Check,
   CheckCircle2,
   CircleDot,
   Cog,
@@ -24,6 +26,7 @@ import MaintenanceEntryModal, {
   type MaintenanceEntryPrefill,
 } from '~/components/garage/MaintenanceEntryModal.vue'
 import MaintenancePlanModal from '~/components/garage/MaintenancePlanModal.vue'
+import RoutineModal from '~/components/garage/RoutineModal.vue'
 import VehicleComponentModal from '~/components/garage/VehicleComponentModal.vue'
 import VehicleDocumentModal from '~/components/garage/VehicleDocumentModal.vue'
 import {
@@ -38,6 +41,10 @@ import {
   type MaintenancePlanRecord,
   type MaintenanceRecord,
 } from '~/utils/maintenanceCalculations'
+import {
+  evaluateAllVehicleRoutines,
+  type VehicleRoutineRecord,
+} from '~/utils/routineAlerts'
 import {
   buildUnifiedGarageAlerts,
   computeRetiredComponentStats,
@@ -80,12 +87,53 @@ const {
   deleteComponent,
   deleteDocument,
 } = useVehicleLifecycle()
+const {
+  routines,
+  loading: loadingRoutines,
+  error: routinesError,
+  fetchRoutines,
+  applyDefaultRoutines,
+  markRoutineCheckedToday,
+  updateRoutine,
+  deleteRoutine,
+} = useVehicleRoutines()
 
-type PanelTab = 'resumo' | 'pneus' | 'pecas' | 'garantia' | 'docs' | 'historico'
+const route = useRoute()
 
-const subTab = ref<PanelTab>('resumo')
+type PanelTab = 'resumo' | 'rotinas' | 'pneus' | 'pecas' | 'garantia' | 'docs' | 'historico'
+
+const VALID_SUB_TABS: readonly PanelTab[] = [
+  'resumo',
+  'rotinas',
+  'pneus',
+  'pecas',
+  'garantia',
+  'docs',
+  'historico',
+]
+
+function resolveSubTabFromQuery(raw: unknown): PanelTab {
+  if (typeof raw === 'string' && (VALID_SUB_TABS as readonly string[]).includes(raw)) {
+    return raw as PanelTab
+  }
+  return 'resumo'
+}
+
+const subTab = ref<PanelTab>(resolveSubTabFromQuery(route.query.sub))
+
+watch(
+  () => route.query.sub,
+  (nextSub) => {
+    if (typeof nextSub === 'string') {
+      subTab.value = resolveSubTabFromQuery(nextSub)
+    }
+  },
+)
+
 const showPlanRulesEditor = ref(false)
 const applyingPreset = ref(false)
+const applyingRoutinePreset = ref(false)
+const checkingRoutineId = ref<string | null>(null)
 const togglingSevere = ref(false)
 const feedbackMsg = ref<string | null>(null)
 const actionError = ref<string | null>(null)
@@ -96,6 +144,9 @@ const entryPrefill = ref<MaintenanceEntryPrefill | null>(null)
 
 const showPlanModal = ref(false)
 const editingPlan = ref<MaintenancePlanRecord | null>(null)
+
+const showRoutineModal = ref(false)
+const editingRoutine = ref<VehicleRoutineRecord | null>(null)
 
 const showComponentModal = ref(false)
 const componentModalMode = ref<'create' | 'edit' | 'replace'>('create')
@@ -109,6 +160,8 @@ const confirmDeleteEntryId = ref<string | null>(null)
 const deletingEntryId = ref<string | null>(null)
 const confirmDeletePlanId = ref<string | null>(null)
 const deletingPlanId = ref<string | null>(null)
+const confirmDeleteRoutineId = ref<string | null>(null)
+const deletingRoutineId = ref<string | null>(null)
 const confirmDeleteCompId = ref<string | null>(null)
 const deletingCompId = ref<string | null>(null)
 const confirmDeleteDocId = ref<string | null>(null)
@@ -120,6 +173,7 @@ watch(
   async (vid) => {
     confirmDeleteEntryId.value = null
     confirmDeletePlanId.value = null
+    confirmDeleteRoutineId.value = null
     confirmDeleteCompId.value = null
     confirmDeleteDocId.value = null
     actionError.value = null
@@ -127,6 +181,7 @@ watch(
       await Promise.all([
         fetchMaintenance(vid, true),
         fetchLifecycle(vid, true),
+        fetchRoutines(vid, true),
         fetchEntries(vid),
       ])
     }
@@ -203,11 +258,18 @@ const evaluatedDocs = computed(() => {
   return documents.value.map((d) => evaluateVehicleDocument(d))
 })
 
+const evaluatedRoutines = computed(() => {
+  return evaluateAllVehicleRoutines(routines.value)
+})
+
+const inactiveRoutines = computed(() => routines.value.filter((r) => !r.ativo))
+
 const unifiedAlerts = computed(() => {
   return buildUnifiedGarageAlerts(
     evaluatedPlans.value,
     [...activeTires.value, ...activeOtherParts.value],
     evaluatedDocs.value,
+    evaluatedRoutines.value,
   )
 })
 
@@ -231,6 +293,9 @@ const docsAlertCount = computed(
 )
 const warrantyAlertCount = computed(
   () => evaluatedPlans.value.filter((p) => p.status === 'vencido' || p.status === 'atencao').length,
+)
+const routinesAlertCount = computed(
+  () => evaluatedRoutines.value.filter((r) => r.status === 'vencido' || r.status === 'atencao').length,
 )
 
 const isCfmotoPreset = computed(() => {
@@ -303,7 +368,9 @@ function sanitizeTelHref(phone: string): string {
 }
 
 function goToAlertSource(source: UnifiedAlertSource) {
-  if (source === 'pneu') {
+  if (source === 'rotina') {
+    subTab.value = 'rotinas'
+  } else if (source === 'pneu') {
     subTab.value = 'pneus'
   } else if (source === 'peca') {
     subTab.value = 'pecas'
@@ -311,6 +378,86 @@ function goToAlertSource(source: UnifiedAlertSource) {
     subTab.value = 'docs'
   } else {
     subTab.value = 'garantia'
+  }
+}
+
+async function handleLoadDefaultRoutines() {
+  if (!props.isOnline || applyingRoutinePreset.value) {
+    return
+  }
+  applyingRoutinePreset.value = true
+  actionError.value = null
+  try {
+    await applyDefaultRoutines(props.vehicle)
+    feedbackMsg.value = `Rotinas recomendadas ativadas para ${props.vehicle.apelido}.`
+  } catch (err) {
+    actionError.value = err instanceof Error ? err.message : 'Erro ao carregar rotinas recomendadas.'
+  } finally {
+    applyingRoutinePreset.value = false
+  }
+}
+
+async function handleMarkRoutineCheckedToday(routine: VehicleRoutineRecord) {
+  if (!props.isOnline || checkingRoutineId.value) {
+    return
+  }
+  checkingRoutineId.value = routine.id
+  actionError.value = null
+  try {
+    await markRoutineCheckedToday(routine.id, props.vehicle.id)
+    feedbackMsg.value = `"${routine.titulo}" marcada como verificada hoje! Próxima em ${routine.intervalo_dias} dia(s).`
+  } catch (err) {
+    actionError.value = err instanceof Error ? err.message : 'Erro ao registrar verificação.'
+  } finally {
+    checkingRoutineId.value = null
+  }
+}
+
+function openNewRoutine() {
+  editingRoutine.value = null
+  showRoutineModal.value = true
+}
+
+function openEditRoutine(routine: VehicleRoutineRecord) {
+  editingRoutine.value = routine
+  showRoutineModal.value = true
+}
+
+async function handleToggleRoutinePush(routine: VehicleRoutineRecord) {
+  if (!props.isOnline) {
+    return
+  }
+  actionError.value = null
+  try {
+    await updateRoutine(routine.id, props.vehicle.id, { notificar_push: !routine.notificar_push })
+  } catch (err) {
+    actionError.value = err instanceof Error ? err.message : 'Erro ao atualizar notificação da rotina.'
+  }
+}
+
+async function handleToggleRoutineActive(routine: VehicleRoutineRecord) {
+  if (!props.isOnline) {
+    return
+  }
+  actionError.value = null
+  try {
+    await updateRoutine(routine.id, props.vehicle.id, { ativo: !routine.ativo })
+  } catch (err) {
+    actionError.value = err instanceof Error ? err.message : 'Erro ao atualizar rotina.'
+  }
+}
+
+async function handleDeleteRoutine(routine: VehicleRoutineRecord) {
+  deletingRoutineId.value = routine.id
+  actionError.value = null
+  try {
+    await deleteRoutine(routine)
+    confirmDeleteRoutineId.value = null
+    feedbackMsg.value = `Rotina "${routine.titulo}" removida.`
+  } catch (err) {
+    actionError.value = err instanceof Error ? err.message : 'Erro ao excluir rotina.'
+  } finally {
+    deletingRoutineId.value = null
   }
 }
 
@@ -521,12 +668,12 @@ async function handleOpenReceipt(entry: MaintenanceRecord) {
     </div>
 
     <div
-      v-if="actionError || maintError || lifecycleError"
+      v-if="actionError || maintError || lifecycleError || routinesError"
       class="rounded-xl bg-red-500/15 border border-red-500/40 px-3.5 py-2.5 text-xs text-red-200 flex items-center gap-2"
       role="alert"
     >
       <AlertTriangle class="w-4 h-4 text-red-300 shrink-0" />
-      <span>{{ actionError || maintError || lifecycleError }}</span>
+      <span>{{ actionError || maintError || lifecycleError || routinesError }}</span>
     </div>
 
     <!-- 4 KPIs CONSOLIDADOS (Garantia + Pneus + Peças + Docs) -->
@@ -636,11 +783,11 @@ async function handleOpenReceipt(entry: MaintenanceRecord) {
       </button>
     </section>
 
-    <!-- Navegação limpa 3x2 -->
-    <div class="grid grid-cols-3 gap-1.5 p-1.5 rounded-2xl bg-slate-900 border border-slate-800">
+    <!-- Navegação limpa flex-wrap -->
+    <div class="flex flex-wrap gap-1.5 p-1.5 rounded-2xl bg-slate-900 border border-slate-800">
       <button
         type="button"
-        class="min-h-10 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1"
+        class="flex-1 min-w-[23%] min-h-10 px-2 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1"
         :class="subTab === 'resumo' ? 'bg-cyan-400 text-slate-950 font-extrabold' : 'text-slate-300'"
         @click="subTab = 'resumo'"
       >
@@ -656,7 +803,23 @@ async function handleOpenReceipt(entry: MaintenanceRecord) {
 
       <button
         type="button"
-        class="min-h-10 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1"
+        class="flex-1 min-w-[23%] min-h-10 px-2 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1"
+        :class="subTab === 'rotinas' ? 'bg-cyan-400 text-slate-950 font-extrabold' : 'text-slate-300'"
+        @click="subTab = 'rotinas'"
+      >
+        <span>Rotinas ({{ evaluatedRoutines.length }})</span>
+        <span
+          v-if="routinesAlertCount > 0"
+          class="px-1.5 py-0.5 rounded-full text-[9px] font-extrabold leading-none"
+          :class="subTab === 'rotinas' ? 'bg-slate-950 text-amber-300' : 'bg-amber-400 text-slate-950'"
+        >
+          {{ routinesAlertCount }}
+        </span>
+      </button>
+
+      <button
+        type="button"
+        class="flex-1 min-w-[23%] min-h-10 px-2 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1"
         :class="subTab === 'pneus' ? 'bg-cyan-400 text-slate-950 font-extrabold' : 'text-slate-300'"
         @click="subTab = 'pneus'"
       >
@@ -665,7 +828,7 @@ async function handleOpenReceipt(entry: MaintenanceRecord) {
 
       <button
         type="button"
-        class="min-h-10 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1"
+        class="flex-1 min-w-[23%] min-h-10 px-2 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1"
         :class="subTab === 'pecas' ? 'bg-cyan-400 text-slate-950 font-extrabold' : 'text-slate-300'"
         @click="subTab = 'pecas'"
       >
@@ -674,7 +837,7 @@ async function handleOpenReceipt(entry: MaintenanceRecord) {
 
       <button
         type="button"
-        class="min-h-10 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1"
+        class="flex-1 min-w-[30%] min-h-10 px-2 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1"
         :class="subTab === 'garantia' ? 'bg-cyan-400 text-slate-950 font-extrabold' : 'text-slate-300'"
         @click="subTab = 'garantia'"
       >
@@ -683,7 +846,7 @@ async function handleOpenReceipt(entry: MaintenanceRecord) {
 
       <button
         type="button"
-        class="min-h-10 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1"
+        class="flex-1 min-w-[30%] min-h-10 px-2 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1"
         :class="subTab === 'docs' ? 'bg-cyan-400 text-slate-950 font-extrabold' : 'text-slate-300'"
         @click="subTab = 'docs'"
       >
@@ -692,7 +855,7 @@ async function handleOpenReceipt(entry: MaintenanceRecord) {
 
       <button
         type="button"
-        class="min-h-10 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1"
+        class="flex-1 min-w-[30%] min-h-10 px-2 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1"
         :class="subTab === 'historico' ? 'bg-cyan-400 text-slate-950 font-extrabold' : 'text-slate-300'"
         @click="subTab = 'historico'"
       >
@@ -701,7 +864,7 @@ async function handleOpenReceipt(entry: MaintenanceRecord) {
     </div>
 
     <div
-      v-if="(loadingMaint || loadingLifecycle) && plans.length === 0 && components.length === 0"
+      v-if="(loadingMaint || loadingLifecycle || loadingRoutines) && plans.length === 0 && components.length === 0 && routines.length === 0"
       class="py-8 flex justify-center"
     >
       <LoaderCircle class="w-6 h-6 text-cyan-400 animate-spin" />
@@ -855,6 +1018,216 @@ async function handleOpenReceipt(entry: MaintenanceRecord) {
           <Sparkles v-else class="w-4 h-4" />
           {{ applyingPreset ? 'Carregando...' : presetButtonLabel }}
         </button>
+      </div>
+
+      <div
+        v-if="routines.length === 0"
+        class="rounded-2xl bg-slate-900 border border-cyan-500/40 p-4 space-y-2.5"
+      >
+        <p class="text-xs text-cyan-200 font-bold">
+          Ative alertas de rotina (calibragem, água/arrefecimento, corrente/óleo a cada 15 dias) para {{ vehicle.apelido }}:
+        </p>
+        <button
+          type="button"
+          :disabled="applyingRoutinePreset || !isOnline"
+          class="w-full min-h-11 px-4 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-extrabold text-xs flex items-center justify-center gap-2 transition disabled:opacity-45"
+          @click="handleLoadDefaultRoutines"
+        >
+          <LoaderCircle v-if="applyingRoutinePreset" class="w-4 h-4 animate-spin" />
+          <Bell v-else class="w-4 h-4" />
+          {{ applyingRoutinePreset ? 'Ativando...' : 'Ativar Rotinas Recomendadas (15d / 30d)' }}
+        </button>
+      </div>
+    </section>
+
+    <!-- ABA: ROTINAS PERIÓDICAS (Calibragem, Água, Corrente, Nível de Óleo) -->
+    <section v-else-if="subTab === 'rotinas'" class="space-y-3.5">
+      <div class="flex gap-2">
+        <button
+          type="button"
+          :disabled="!isOnline"
+          class="flex-1 min-h-12 px-4 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-extrabold text-xs sm:text-sm flex items-center justify-center gap-2 disabled:opacity-45"
+          @click="openNewRoutine()"
+        >
+          <Plus class="w-4 h-4" />
+          Nova Rotina
+        </button>
+
+        <button
+          v-if="routines.length === 0"
+          type="button"
+          :disabled="applyingRoutinePreset || !isOnline"
+          class="min-h-12 px-3.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold text-xs flex items-center justify-center gap-1.5 disabled:opacity-45"
+          @click="handleLoadDefaultRoutines"
+        >
+          <LoaderCircle v-if="applyingRoutinePreset" class="w-4 h-4 animate-spin" />
+          <Sparkles v-else class="w-4 h-4" />
+          Recomendadas
+        </button>
+      </div>
+
+      <div
+        v-if="routines.length === 0"
+        class="rounded-2xl bg-slate-900 border border-slate-800 p-6 text-center space-y-2"
+      >
+        <Bell class="w-7 h-7 text-cyan-400 mx-auto" />
+        <p class="text-sm font-bold text-slate-100">Nenhuma rotina periódica configurada</p>
+        <p class="text-xs text-slate-400 leading-relaxed">
+          Crie lembretes de calibragem de pneus, nível de água/arrefecimento e corrente com o intervalo de dias que preferir.
+        </p>
+        <button
+          type="button"
+          :disabled="applyingRoutinePreset || !isOnline"
+          class="mt-2 min-h-11 px-4 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-extrabold text-xs inline-flex items-center gap-2 disabled:opacity-45"
+          @click="handleLoadDefaultRoutines"
+        >
+          <LoaderCircle v-if="applyingRoutinePreset" class="w-4 h-4 animate-spin" />
+          <Sparkles v-else class="w-4 h-4" />
+          {{ applyingRoutinePreset ? 'Carregando...' : 'Carregar Rotinas Recomendadas' }}
+        </button>
+      </div>
+
+      <ul v-if="evaluatedRoutines.length > 0" class="space-y-2.5">
+        <li
+          v-for="item in evaluatedRoutines"
+          :key="item.routine.id"
+          class="rounded-2xl bg-slate-900 border p-3.5 space-y-2.5"
+          :class="getCardBorderClass(item.status)"
+        >
+          <div class="flex items-start justify-between gap-2">
+            <div class="min-w-0 space-y-1">
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <span
+                  class="px-2 py-0.5 rounded border text-[10px] font-extrabold uppercase"
+                  :class="getStatusBadgeClass(item.status)"
+                >
+                  {{ item.statusLabel }}
+                </span>
+                <span class="px-2 py-0.5 rounded bg-slate-950 border border-slate-700 text-[10px] font-bold text-cyan-300 tabular-nums">
+                  A cada {{ item.routine.intervalo_dias }}d
+                </span>
+                <span
+                  v-if="item.routine.intervalo_recomendado_dias && item.routine.intervalo_dias !== item.routine.intervalo_recomendado_dias"
+                  class="px-2 py-0.5 rounded bg-slate-950 border border-slate-800 text-[10px] text-slate-400 tabular-nums"
+                >
+                  Rec.: {{ item.routine.intervalo_recomendado_dias }}d
+                </span>
+              </div>
+              <p class="text-sm font-extrabold text-slate-50">{{ item.routine.titulo }}</p>
+              <p class="text-xs text-slate-300 leading-relaxed">{{ item.reason }}</p>
+              <p v-if="item.routine.descricao" class="text-[11px] text-slate-400">
+                {{ item.routine.descricao }}
+              </p>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-2 gap-2 text-[11px] text-slate-400 bg-slate-950 rounded-xl p-2.5 border border-slate-800/80 tabular-nums">
+            <div>
+              <span class="block text-[10px] uppercase text-slate-500">Última verificação</span>
+              <span class="font-bold text-slate-200">{{ formatIsoDateBr(item.routine.ultima_verificacao_em) }}</span>
+            </div>
+            <div>
+              <span class="block text-[10px] uppercase text-slate-500">Próxima prevista</span>
+              <span class="font-bold text-slate-200">{{ formatIsoDateBr(item.proximaDataIso) }}</span>
+            </div>
+          </div>
+
+          <div
+            v-if="confirmDeleteRoutineId === item.routine.id"
+            class="rounded-xl bg-red-500/10 border border-red-500/40 p-2.5 space-y-2"
+          >
+            <p class="text-xs text-red-200 font-semibold">Remover "{{ item.routine.titulo }}"?</p>
+            <div class="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                class="min-h-10 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-300 font-bold"
+                @click="confirmDeleteRoutineId = null"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                :disabled="deletingRoutineId === item.routine.id"
+                class="min-h-10 rounded-lg bg-red-500 text-slate-950 text-xs font-extrabold"
+                @click="handleDeleteRoutine(item.routine)"
+              >
+                Confirmar
+              </button>
+            </div>
+          </div>
+
+          <div v-else class="flex items-center gap-2">
+            <button
+              type="button"
+              :disabled="!isOnline || checkingRoutineId === item.routine.id"
+              class="flex-1 min-h-12 px-3 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/50 text-emerald-200 text-xs font-extrabold flex items-center justify-center gap-1.5 transition disabled:opacity-45"
+              @click="handleMarkRoutineCheckedToday(item.routine)"
+            >
+              <LoaderCircle v-if="checkingRoutineId === item.routine.id" class="w-4 h-4 animate-spin" />
+              <Check v-else class="w-4 h-4" />
+              Verificado hoje
+            </button>
+
+            <button
+              type="button"
+              :disabled="!isOnline"
+              class="min-h-12 px-3 rounded-xl border text-xs font-bold inline-flex items-center gap-1 transition"
+              :class="
+                item.routine.notificar_push
+                  ? 'bg-cyan-500/10 border-cyan-400/40 text-cyan-300'
+                  : 'bg-slate-950 border-slate-800 text-slate-500'
+              "
+              :title="item.routine.notificar_push ? 'Push ativo' : 'Push silenciado'"
+              @click="handleToggleRoutinePush(item.routine)"
+            >
+              <Bell class="w-4 h-4" />
+            </button>
+
+            <button
+              type="button"
+              :disabled="!isOnline"
+              class="min-h-12 px-3 rounded-xl bg-slate-950 border border-slate-700 text-slate-200 text-xs font-bold inline-flex items-center justify-center"
+              aria-label="Personalizar rotina"
+              @click="openEditRoutine(item.routine)"
+            >
+              <Pencil class="w-4 h-4" />
+            </button>
+
+            <button
+              type="button"
+              :disabled="!isOnline"
+              class="min-h-12 px-3 rounded-xl bg-red-500/10 border border-red-500/30 text-red-300 inline-flex items-center justify-center"
+              aria-label="Excluir rotina"
+              @click="confirmDeleteRoutineId = item.routine.id"
+            >
+              <Trash2 class="w-4 h-4" />
+            </button>
+          </div>
+        </li>
+      </ul>
+
+      <div v-if="inactiveRoutines.length > 0" class="space-y-2 pt-2">
+        <h3 class="text-xs font-extrabold uppercase tracking-wider text-slate-400 px-1">
+          Rotinas pausadas ({{ inactiveRoutines.length }})
+        </h3>
+        <div
+          v-for="r in inactiveRoutines"
+          :key="r.id"
+          class="rounded-2xl bg-slate-900/70 border border-slate-800 p-3 flex items-center justify-between gap-2"
+        >
+          <div class="min-w-0">
+            <p class="text-xs font-bold text-slate-300 truncate">{{ r.titulo }}</p>
+            <p class="text-[11px] text-slate-500">A cada {{ r.intervalo_dias }}d · Pausada</p>
+          </div>
+          <button
+            type="button"
+            :disabled="!isOnline"
+            class="min-h-9 px-3 rounded-lg bg-slate-950 border border-slate-700 text-cyan-300 text-xs font-bold shrink-0"
+            @click="handleToggleRoutineActive(r)"
+          >
+            Reativar
+          </button>
+        </div>
       </div>
     </section>
 
@@ -1678,6 +2051,14 @@ async function handleOpenReceipt(entry: MaintenanceRecord) {
       v-model="showPlanModal"
       :vehicle-id="vehicle.id"
       :editing-plan="editingPlan"
+      :is-online="isOnline"
+      @saved="feedbackMsg = $event"
+    />
+
+    <RoutineModal
+      v-model="showRoutineModal"
+      :vehicle-id="vehicle.id"
+      :editing-routine="editingRoutine"
       :is-online="isOnline"
       @saved="feedbackMsg = $event"
     />

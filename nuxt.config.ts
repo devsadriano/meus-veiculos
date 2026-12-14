@@ -1,3 +1,5 @@
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import tailwindcss from '@tailwindcss/vite'
 
 const nodeEnv = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env
@@ -24,6 +26,13 @@ export default defineNuxtConfig({
   },
   runtimeConfig: {
     geminiApiKey: nodeEnv?.GEMINI_API_KEY || '',
+    cronSecret: nodeEnv?.CRON_SECRET || '',
+    vapidPrivateKey: nodeEnv?.VAPID_PRIVATE_KEY || '',
+    vapidSubject: nodeEnv?.VAPID_SUBJECT || 'mailto:contato@meusveiculos.app',
+    public: {
+      vapidPublicKey:
+        nodeEnv?.NUXT_PUBLIC_VAPID_PUBLIC_KEY || nodeEnv?.VAPID_PUBLIC_KEY || '',
+    },
   },
   app: {
     head: {
@@ -119,6 +128,29 @@ export default defineNuxtConfig({
     },
     devOptions: {
       enabled: false,
+    },
+  },
+  hooks: {
+    'nitro:init'(nitro) {
+      nitro.hooks.hook('compiled', () => {
+        const publicDir = nitro.options.output.publicDir
+        const pushSwPath = resolve(nitro.options.rootDir, 'public/push-sw.js')
+        if (!existsSync(pushSwPath)) {
+          return
+        }
+        const pushSwContent = readFileSync(pushSwPath, 'utf-8')
+        const marker = '// [meus-veiculos:push-sw]'
+        for (const swFile of ['sw.js', 'sw-classic.js', 'sw-module.js']) {
+          const swPath = resolve(publicDir, swFile)
+          if (!existsSync(swPath)) {
+            continue
+          }
+          const current = readFileSync(swPath, 'utf-8')
+          if (!current.includes(marker)) {
+            writeFileSync(swPath, `${current}\n${marker}\n${pushSwContent}\n`, 'utf-8')
+          }
+        }
+      })
     },
   },
 })

@@ -576,6 +576,88 @@ export type Database = {
           },
         ]
       }
+      notification_dispatch_log: {
+        Row: {
+          category: string
+          dedupe_key: string
+          id: string
+          sent_at: string
+          user_id: string
+          veiculo_id: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          category: string
+          dedupe_key: string
+          id?: string
+          sent_at?: string
+          user_id: string
+          veiculo_id?: string | null
+        }
+        Update: {
+          category?: string
+          dedupe_key?: string
+          id?: string
+          sent_at?: string
+          user_id?: string
+          veiculo_id?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "notification_dispatch_log_veiculo_id_fkey"
+            columns: ["veiculo_id"]
+            isOneToOne: false
+            referencedRelation: "veiculos"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      notification_preferences: {
+        Row: {
+          antecedencia_docs_dias: number
+          antecedencia_km: number
+          componentes_pneus: boolean
+          created_at: string
+          documentos_vencimentos: boolean
+          fuso_horario: string
+          horario_preferido: number
+          manutencao_planos: boolean
+          push_enabled: boolean
+          rotinas_periodicas: boolean
+          updated_at: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          antecedencia_docs_dias?: number
+          antecedencia_km?: number
+          componentes_pneus?: boolean
+          created_at?: string
+          documentos_vencimentos?: boolean
+          fuso_horario?: string
+          horario_preferido?: number
+          manutencao_planos?: boolean
+          push_enabled?: boolean
+          rotinas_periodicas?: boolean
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          antecedencia_docs_dias?: number
+          antecedencia_km?: number
+          componentes_pneus?: boolean
+          created_at?: string
+          documentos_vencimentos?: boolean
+          fuso_horario?: string
+          horario_preferido?: number
+          manutencao_planos?: boolean
+          push_enabled?: boolean
+          rotinas_periodicas?: boolean
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
       paradas_viagem: {
         Row: {
           checkin_em: string | null
@@ -757,6 +839,157 @@ export type Database = {
         Relationships: [
           {
             foreignKeyName: "planos_manutencao_veiculo_id_fkey"
+            columns: ["veiculo_id"]
+            isOneToOne: false
+            referencedRelation: "veiculos"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      push_subscriptions: {
+        Row: {
+          auth: string
+          created_at: string
+          device_label: string | null
+          disabled_at: string | null
+          endpoint: string
+          id: string
+          last_used_at: string | null
+          p256dh: string
+          updated_at: string
+          user_agent: string | null
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          auth: string
+          created_at?: string
+          device_label?: string | null
+          disabled_at?: string | null
+          endpoint: string
+          id?: string
+          last_used_at?: string | null
+          p256dh: string
+          updated_at?: string
+          user_agent?: string | null
+          user_id: string
+        }
+        Update: {
+          auth?: string
+          created_at?: string
+          device_label?: string | null
+          disabled_at?: string | null
+          endpoint?: string
+          id?: string
+          last_used_at?: string | null
+          p256dh?: string
+          updated_at?: string
+          user_agent?: string | null
+          user_id?: string
+        }
+        Relationships: []
+      }
+      rotinas_veiculo: {
+        Row: {
+          ativo: boolean
+          codigo: string
+          created_at: string
+          descricao: string | null
+          dica_recomendacao: string | null
+          id: string
+          intervalo_dias: number
+          intervalo_recomendado_dias: number | null
+          notificar_push: boolean
+          ordem: number
+          titulo: string
+          ultima_verificacao_em: string
+          updated_at: string
+          user_id: string
+          veiculo_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          ativo?: boolean
+          codigo?: string
+          created_at?: string
+          descricao?: string | null
+          dica_recomendacao?: string | null
+          id?: string
+          intervalo_dias: number
+          intervalo_recomendado_dias?: number | null
+          notificar_push?: boolean
+          ordem?: number
+          titulo: string
+          ultima_verificacao_em?: string
+          updated_at?: string
+          user_id: string
+          veiculo_id: string
+        }
+        Update: {
+          ativo?: boolean
+          codigo?: string
+          created_at?: string
+          descricao?: string | null
+          dica_recomendacao?: string | null
+          id?: string
+          intervalo_dias?: number
+          intervalo_recomendado_dias?: number | null
+          notificar_push?: boolean
+          ordem?: number
+          titulo?: string
+          ultima_verificacao_em?: string
+          updated_at?: string
+          user_id?: string
+          veiculo_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "rotinas_veiculo_veiculo_id_fkey"
+            columns: ["veiculo_id"]
+            isOneToOne: false
+            referencedRelation: "veiculos"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      user_notifications: {
+        Row: {
+          category: string
+          created_at: string
+          id: string
+          message: string
+          read_at: string | null
+          title: string
+          url: string
+          user_id: string
+          veiculo_id: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          category?: string
+          created_at?: string
+          id?: string
+          message: string
+          read_at?: string | null
+          title: string
+          url?: string
+          user_id: string
+          veiculo_id?: string | null
+        }
+        Update: {
+          category?: string
+          created_at?: string
+          id?: string
+          message?: string
+          read_at?: string | null
+          title?: string
+          url?: string
+          user_id?: string
+          veiculo_id?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "user_notifications_veiculo_id_fkey"
             columns: ["veiculo_id"]
             isOneToOne: false
             referencedRelation: "veiculos"

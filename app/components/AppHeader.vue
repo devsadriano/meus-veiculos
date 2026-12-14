@@ -1,12 +1,14 @@
 <script setup lang="ts">
-import { Bike, Car, Check, ChevronDown, Menu, Plus, Wifi, WifiOff } from 'lucide-vue-next'
+import { Bell, Bike, Car, Check, ChevronDown, Menu, Plus, Wifi, WifiOff } from 'lucide-vue-next'
 
 const emit = defineEmits<{
   openMenu: []
+  openNotifications: []
 }>()
 
 const { vehicles, activeVehicle, loading, initialized, selectVehicle } = useActiveVehicle()
 const { isOnline, pendingSyncCount } = useNetworkStatus()
+const { unreadCount, isSubscribed, isSupported } = usePushNotifications()
 
 const isDropdownOpen = ref(false)
 
@@ -166,6 +168,26 @@ async function handleManageVehicles() {
           <Wifi class="w-3.5 h-3.5" />
           <span class="hidden sm:inline">Online</span>
         </span>
+
+        <button
+          type="button"
+          class="relative min-h-12 min-w-12 rounded-xl bg-slate-900 border border-slate-700 hover:border-cyan-400/60 active:scale-[0.98] flex items-center justify-center text-slate-200 transition"
+          aria-label="Abrir notificações"
+          @click="emit('openNotifications')"
+        >
+          <Bell class="w-5 h-5" />
+          <span
+            v-if="unreadCount > 0"
+            class="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-red-500 text-white text-[10px] font-extrabold flex items-center justify-center tabular-nums"
+          >
+            {{ unreadCount > 99 ? '99+' : unreadCount }}
+          </span>
+          <span
+            v-else-if="isSupported && !isSubscribed"
+            class="absolute top-2.5 right-2.5 w-2 h-2 rounded-full bg-amber-400"
+            title="Push não ativado neste aparelho"
+          />
+        </button>
 
         <button
           type="button"
