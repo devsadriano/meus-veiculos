@@ -217,7 +217,7 @@ async function handleDeactivate() {
     <div class="flex items-center gap-3">
       <NuxtLink
         to="/"
-        class="min-h-12 min-w-12 rounded-xl bg-slate-900 border border-slate-700 hover:border-cyan-400/60 flex items-center justify-center text-slate-200 shrink-0"
+        class="lg:hidden min-h-12 min-w-12 rounded-xl bg-slate-900 border border-slate-700 hover:border-cyan-400/60 flex items-center justify-center text-slate-200 shrink-0"
         aria-label="Voltar para Abastecer"
       >
         <ArrowLeft class="w-5 h-5" />
@@ -232,8 +232,10 @@ async function handleDeactivate() {
       </div>
     </div>
 
-    <!-- Cartão 0: Plano e Uso de IA -->
-    <section class="rounded-2xl bg-slate-900 border border-slate-800 p-4 space-y-3.5">
+    <!-- Grade principal 2 colunas no Desktop -->
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 lg:gap-5 items-start">
+      <!-- Cartão 0: Plano e Uso de IA -->
+      <section class="rounded-2xl bg-slate-900 border border-slate-800 p-4 space-y-3.5">
       <div class="flex items-center justify-between gap-2">
         <div class="flex items-center gap-2">
           <Sparkles class="w-4 h-4 text-cyan-400" />
@@ -521,43 +523,48 @@ async function handleDeactivate() {
         </button>
       </form>
     </section>
+    </div>
 
-    <!-- Cartão 4: Manual de Uso & PDF -->
-    <NuxtLink
-      to="/manual"
-      class="rounded-2xl bg-slate-900 border border-slate-800 hover:border-cyan-400/60 p-4 flex items-center justify-between gap-3 transition"
-    >
-      <div class="flex items-center gap-3 min-w-0">
-        <div class="w-10 h-10 rounded-xl bg-cyan-500/15 border border-cyan-400/35 flex items-center justify-center shrink-0">
-          <BookOpen class="w-5 h-5 text-cyan-400" />
-        </div>
-        <div class="min-w-0">
-          <p class="text-sm font-extrabold text-slate-50 truncate">
-            Manual de Uso &amp; PDF
-          </p>
-          <p class="text-xs text-slate-400 truncate">
-            Guia completo do sistema com download em PDF
-          </p>
-        </div>
+    <!-- Grade inferior: Manual + Logoff | Desativar Conta -->
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 lg:gap-5 items-start">
+      <div class="space-y-4">
+        <!-- Cartão 4: Manual de Uso & PDF -->
+        <NuxtLink
+          to="/manual"
+          class="rounded-2xl bg-slate-900 border border-slate-800 hover:border-cyan-400/60 p-4 flex items-center justify-between gap-3 transition"
+        >
+          <div class="flex items-center gap-3 min-w-0">
+            <div class="w-10 h-10 rounded-xl bg-cyan-500/15 border border-cyan-400/35 flex items-center justify-center shrink-0">
+              <BookOpen class="w-5 h-5 text-cyan-400" />
+            </div>
+            <div class="min-w-0">
+              <p class="text-sm font-extrabold text-slate-50 truncate">
+                Manual de Uso &amp; PDF
+              </p>
+              <p class="text-xs text-slate-400 truncate">
+                Guia completo do sistema com download em PDF
+              </p>
+            </div>
+          </div>
+          <ChevronRight class="w-4 h-4 text-cyan-400 shrink-0" />
+        </NuxtLink>
+
+        <!-- Cartão 5: Logoff -->
+        <section class="rounded-2xl bg-slate-900 border border-slate-800 p-4 space-y-3">
+          <button
+            type="button"
+            :disabled="signingOut"
+            class="w-full min-h-12 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-700 text-amber-300 font-bold text-sm flex items-center justify-center gap-2 transition disabled:opacity-50"
+            @click="handleSignOut"
+          >
+            <LogOut class="w-4 h-4" />
+            {{ signingOut ? 'Saindo...' : 'Sair da conta (Logoff)' }}
+          </button>
+        </section>
       </div>
-      <ChevronRight class="w-4 h-4 text-cyan-400 shrink-0" />
-    </NuxtLink>
 
-    <!-- Cartão 5: Logoff -->
-    <section class="rounded-2xl bg-slate-900 border border-slate-800 p-4 space-y-3">
-      <button
-        type="button"
-        :disabled="signingOut"
-        class="w-full min-h-12 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-700 text-amber-300 font-bold text-sm flex items-center justify-center gap-2 transition disabled:opacity-50"
-        @click="handleSignOut"
-      >
-        <LogOut class="w-4 h-4" />
-        {{ signingOut ? 'Saindo...' : 'Sair da conta (Logoff)' }}
-      </button>
-    </section>
-
-    <!-- Cartão 5: Zona de Perigo — Desativar Conta -->
-    <section class="rounded-2xl bg-red-950/20 border border-red-500/35 p-4 space-y-3.5">
+      <!-- Cartão 6: Zona de Perigo — Desativar Conta -->
+      <section class="rounded-2xl bg-red-950/20 border border-red-500/35 p-4 space-y-3.5">
       <div class="flex items-start gap-2.5">
         <ShieldAlert class="w-5 h-5 text-red-400 shrink-0 mt-0.5" />
         <div class="space-y-1">
@@ -620,7 +627,8 @@ async function handleDeactivate() {
           </button>
         </div>
       </div>
-    </section>
+      </section>
+    </div>
   </div>
 </template>
 

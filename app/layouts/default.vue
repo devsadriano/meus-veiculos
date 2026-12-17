@@ -197,17 +197,22 @@ const deactivatedAtLabel = computed(() => {
     </div>
   </div>
 
-  <div v-else class="min-h-dvh bg-slate-950 text-slate-50 flex flex-col">
-    <AppHeader
-      @open-menu="isMenuOpen = true"
-      @open-notifications="isNotificationsOpen = true"
-    />
+  <div v-else class="min-h-dvh bg-slate-950 text-slate-50 flex flex-col lg:flex-row">
+    <AppSidebar />
 
-    <main class="flex-1 w-full max-w-lg mx-auto px-4 pt-4 pb-28">
-      <slot />
-    </main>
+    <div class="flex-1 min-w-0 flex flex-col">
+      <AppHeader
+        @open-menu="isMenuOpen = true"
+        @open-notifications="isNotificationsOpen = true"
+      />
 
-    <BottomNav />
+      <main class="flex-1 w-full max-w-lg lg:max-w-6xl mx-auto px-4 lg:px-6 pt-4 lg:pt-6 pb-28 lg:pb-10">
+        <slot />
+      </main>
+
+      <BottomNav />
+    </div>
+
     <AccountDrawer v-model="isMenuOpen" />
     <NotificationsModal v-model="isNotificationsOpen" />
   </div>

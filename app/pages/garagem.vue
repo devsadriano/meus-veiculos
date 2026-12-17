@@ -389,7 +389,7 @@ async function handleDeleteVehicle(vehicle: GaragemVehicleItem) {
     <!-- Abas principais da Garagem: Meus Veículos | Manutenção & Garantia -->
     <div
       v-if="activeVehicle"
-      class="grid grid-cols-2 gap-1 p-1 rounded-2xl bg-slate-900 border border-slate-800"
+      class="grid grid-cols-2 gap-1 p-1 rounded-2xl bg-slate-900 border border-slate-800 lg:max-w-md"
     >
       <button
         type="button"
@@ -455,7 +455,7 @@ async function handleDeleteVehicle(vehicle: GaragemVehicleItem) {
     <!-- Formulário de cadastro / edição -->
     <section
       v-if="showForm"
-      class="rounded-2xl bg-slate-900 border border-slate-800 p-4 space-y-4"
+      class="rounded-2xl bg-slate-900 border border-slate-800 p-4 space-y-4 lg:max-w-3xl"
     >
       <div class="flex items-center justify-between gap-2">
         <h2 class="text-base font-bold text-slate-100">
@@ -701,7 +701,7 @@ async function handleDeleteVehicle(vehicle: GaragemVehicleItem) {
             </div>
           </div>
 
-          <div class="grid grid-cols-2 gap-2">
+          <div class="grid grid-cols-2 lg:grid-cols-4 gap-2">
             <button
               v-for="opt in FUEL_TYPE_OPTIONS"
               :key="opt.value"
@@ -772,7 +772,7 @@ async function handleDeleteVehicle(vehicle: GaragemVehicleItem) {
         Nenhum veículo cadastrado ainda. Use o formulário acima para adicionar o primeiro.
       </div>
 
-      <ul v-else class="space-y-3">
+      <ul v-else class="space-y-3 lg:space-y-0 lg:grid lg:grid-cols-2 lg:gap-4">
         <li
           v-for="vehicle in vehicles"
           :key="vehicle.id"
@@ -887,7 +887,7 @@ async function handleDeleteVehicle(vehicle: GaragemVehicleItem) {
               </span>
             </div>
 
-            <div class="grid grid-cols-2 gap-2">
+            <div class="grid grid-cols-2 lg:grid-cols-4 gap-2">
               <button
                 type="button"
                 :disabled="deletingId === vehicle.id"

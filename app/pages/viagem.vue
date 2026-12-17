@@ -999,7 +999,7 @@ useHead({
         </section>
 
         <!-- Grid de 4 KPIs da Viagem -->
-        <section class="grid grid-cols-2 gap-2.5 tabular-nums">
+        <section class="grid grid-cols-2 lg:grid-cols-4 gap-2.5 lg:gap-3 tabular-nums">
           <div class="rounded-2xl bg-slate-900 border border-slate-800 p-3.5">
             <span class="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Distância</span>
             <p class="mt-0.5 text-lg font-extrabold text-slate-50">
@@ -1048,7 +1048,7 @@ useHead({
         </section>
 
         <!-- 4 Abas internas: Roadbook | Álbum | Gastos | Checklist -->
-        <div class="grid grid-cols-4 gap-1 p-1 rounded-2xl bg-slate-900 border border-slate-800">
+        <div class="grid grid-cols-4 gap-1 p-1 rounded-2xl bg-slate-900 border border-slate-800 lg:max-w-xl">
           <button
             type="button"
             class="min-h-11 rounded-xl text-[11px] sm:text-xs font-bold transition"
@@ -1217,7 +1217,7 @@ useHead({
                 </div>
               </div>
 
-              <ul class="space-y-2.5">
+              <ul class="space-y-2.5 lg:space-y-0 lg:grid lg:grid-cols-2 lg:gap-3">
                 <li
                   v-for="(stop, idx) in group.stops"
                   :key="stop.id"
@@ -1529,7 +1529,7 @@ useHead({
             </button>
           </form>
 
-          <ul v-if="selectedTripChecklist.length > 0" class="space-y-2">
+          <ul v-if="selectedTripChecklist.length > 0" class="space-y-2 lg:space-y-0 lg:grid lg:grid-cols-2 lg:gap-2.5">
             <li
               v-for="item in selectedTripChecklist"
               :key="item.id"
@@ -1739,63 +1739,65 @@ useHead({
           <h2 class="text-xs font-bold uppercase tracking-wider text-slate-400">
             Planejadas ({{ plannedTrips.length }})
           </h2>
-          <div
-            v-for="trip in plannedTrips"
-            :key="trip.id"
-            class="rounded-2xl bg-slate-900 border border-slate-800 hover:border-cyan-400/40 p-4 space-y-2.5 transition"
-          >
-            <div class="flex items-center justify-between gap-2">
-              <button
-                type="button"
-                class="flex-1 min-w-0 text-left flex items-center justify-between gap-3"
-                @click="openTripDetail(trip.id)"
-              >
-                <div class="min-w-0 space-y-1">
-                  <span class="inline-block px-2 py-0.5 rounded-md border text-[10px] font-extrabold uppercase bg-amber-500/15 border-amber-400/40 text-amber-300">
-                    Planejada
-                  </span>
-                  <p class="text-sm font-extrabold text-slate-50 truncate">{{ trip.titulo }}</p>
-                  <p class="text-xs text-slate-400 truncate">
-                    {{ trip.origem || 'Origem' }} → {{ trip.destino || 'Destino' }}
-                    <span v-if="trip.km_estimado"> · ~{{ trip.km_estimado.toLocaleString('pt-BR') }} km</span>
-                  </p>
-                </div>
-                <ChevronRight class="w-4 h-4 text-slate-500 shrink-0" />
-              </button>
-
-              <button
-                type="button"
-                class="min-h-10 min-w-10 px-2.5 rounded-xl bg-red-500/10 border border-red-500/30 hover:bg-red-500/20 text-red-300 flex items-center justify-center shrink-0 transition"
-                :aria-label="`Excluir viagem ${trip.titulo}`"
-                @click="listDeleteTripId = listDeleteTripId === trip.id ? null : trip.id"
-              >
-                <Trash2 class="w-4 h-4" />
-              </button>
-            </div>
-
+          <div class="space-y-2.5 lg:space-y-0 lg:grid lg:grid-cols-2 lg:gap-3">
             <div
-              v-if="listDeleteTripId === trip.id"
-              class="rounded-xl bg-red-500/15 border border-red-500/40 p-3 space-y-2"
+              v-for="trip in plannedTrips"
+              :key="trip.id"
+              class="rounded-2xl bg-slate-900 border border-slate-800 hover:border-cyan-400/40 p-4 space-y-2.5 transition"
             >
-              <p class="text-xs text-red-200 font-semibold">
-                Excluir "{{ trip.titulo }}", paradas, fotos, gastos e checklist?
-              </p>
-              <div class="grid grid-cols-2 gap-2">
+              <div class="flex items-center justify-between gap-2">
                 <button
                   type="button"
-                  class="min-h-10 rounded-lg bg-slate-900 border border-slate-700 text-xs font-bold text-slate-200"
-                  @click="listDeleteTripId = null"
+                  class="flex-1 min-w-0 text-left flex items-center justify-between gap-3"
+                  @click="openTripDetail(trip.id)"
                 >
-                  Cancelar
+                  <div class="min-w-0 space-y-1">
+                    <span class="inline-block px-2 py-0.5 rounded-md border text-[10px] font-extrabold uppercase bg-amber-500/15 border-amber-400/40 text-amber-300">
+                      Planejada
+                    </span>
+                    <p class="text-sm font-extrabold text-slate-50 truncate">{{ trip.titulo }}</p>
+                    <p class="text-xs text-slate-400 truncate">
+                      {{ trip.origem || 'Origem' }} → {{ trip.destino || 'Destino' }}
+                      <span v-if="trip.km_estimado"> · ~{{ trip.km_estimado.toLocaleString('pt-BR') }} km</span>
+                    </p>
+                  </div>
+                  <ChevronRight class="w-4 h-4 text-slate-500 shrink-0" />
                 </button>
+
                 <button
                   type="button"
-                  :disabled="deletingListTripId === trip.id"
-                  class="min-h-10 rounded-lg bg-red-500 hover:bg-red-400 text-slate-950 text-xs font-extrabold"
-                  @click="handleDeleteTripFromList(trip)"
+                  class="min-h-10 min-w-10 px-2.5 rounded-xl bg-red-500/10 border border-red-500/30 hover:bg-red-500/20 text-red-300 flex items-center justify-center shrink-0 transition"
+                  :aria-label="`Excluir viagem ${trip.titulo}`"
+                  @click="listDeleteTripId = listDeleteTripId === trip.id ? null : trip.id"
                 >
-                  {{ deletingListTripId === trip.id ? 'Excluindo...' : 'Confirmar exclusão' }}
+                  <Trash2 class="w-4 h-4" />
                 </button>
+              </div>
+
+              <div
+                v-if="listDeleteTripId === trip.id"
+                class="rounded-xl bg-red-500/15 border border-red-500/40 p-3 space-y-2"
+              >
+                <p class="text-xs text-red-200 font-semibold">
+                  Excluir "{{ trip.titulo }}", paradas, fotos, gastos e checklist?
+                </p>
+                <div class="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    class="min-h-10 rounded-lg bg-slate-900 border border-slate-700 text-xs font-bold text-slate-200"
+                    @click="listDeleteTripId = null"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="button"
+                    :disabled="deletingListTripId === trip.id"
+                    class="min-h-10 rounded-lg bg-red-500 hover:bg-red-400 text-slate-950 text-xs font-extrabold"
+                    @click="handleDeleteTripFromList(trip)"
+                  >
+                    {{ deletingListTripId === trip.id ? 'Excluindo...' : 'Confirmar exclusão' }}
+                  </button>
+                </div>
               </div>
             </div>
           </div>
@@ -1806,63 +1808,65 @@ useHead({
           <h2 class="text-xs font-bold uppercase tracking-wider text-slate-400">
             Concluídas ({{ completedTrips.length }})
           </h2>
-          <div
-            v-for="trip in completedTrips"
-            :key="trip.id"
-            class="rounded-2xl bg-slate-900 border border-slate-800 hover:border-slate-600 p-4 space-y-2.5 transition"
-          >
-            <div class="flex items-center justify-between gap-2">
-              <button
-                type="button"
-                class="flex-1 min-w-0 text-left flex items-center justify-between gap-3"
-                @click="openTripDetail(trip.id)"
-              >
-                <div class="min-w-0 space-y-1">
-                  <span class="inline-block px-2 py-0.5 rounded-md border text-[10px] font-extrabold uppercase bg-emerald-500/15 border-emerald-400/40 text-emerald-300">
-                    Concluída
-                  </span>
-                  <p class="text-sm font-extrabold text-slate-50 truncate">{{ trip.titulo }}</p>
-                  <p class="text-xs text-slate-400 truncate tabular-nums">
-                    {{ trip.origem || 'Origem' }} → {{ trip.destino || 'Destino' }}
-                    · {{ entriesForTrip(trip.id).length }} abast.
-                  </p>
-                </div>
-                <ChevronRight class="w-4 h-4 text-slate-500 shrink-0" />
-              </button>
-
-              <button
-                type="button"
-                class="min-h-10 min-w-10 px-2.5 rounded-xl bg-red-500/10 border border-red-500/30 hover:bg-red-500/20 text-red-300 flex items-center justify-center shrink-0 transition"
-                :aria-label="`Excluir viagem ${trip.titulo}`"
-                @click="listDeleteTripId = listDeleteTripId === trip.id ? null : trip.id"
-              >
-                <Trash2 class="w-4 h-4" />
-              </button>
-            </div>
-
+          <div class="space-y-2.5 lg:space-y-0 lg:grid lg:grid-cols-2 lg:gap-3">
             <div
-              v-if="listDeleteTripId === trip.id"
-              class="rounded-xl bg-red-500/15 border border-red-500/40 p-3 space-y-2"
+              v-for="trip in completedTrips"
+              :key="trip.id"
+              class="rounded-2xl bg-slate-900 border border-slate-800 hover:border-slate-600 p-4 space-y-2.5 transition"
             >
-              <p class="text-xs text-red-200 font-semibold">
-                Excluir "{{ trip.titulo }}" e seus registros? Os abastecimentos vinculados permanecem no histórico.
-              </p>
-              <div class="grid grid-cols-2 gap-2">
+              <div class="flex items-center justify-between gap-2">
                 <button
                   type="button"
-                  class="min-h-10 rounded-lg bg-slate-900 border border-slate-700 text-xs font-bold text-slate-200"
-                  @click="listDeleteTripId = null"
+                  class="flex-1 min-w-0 text-left flex items-center justify-between gap-3"
+                  @click="openTripDetail(trip.id)"
                 >
-                  Cancelar
+                  <div class="min-w-0 space-y-1">
+                    <span class="inline-block px-2 py-0.5 rounded-md border text-[10px] font-extrabold uppercase bg-emerald-500/15 border-emerald-400/40 text-emerald-300">
+                      Concluída
+                    </span>
+                    <p class="text-sm font-extrabold text-slate-50 truncate">{{ trip.titulo }}</p>
+                    <p class="text-xs text-slate-400 truncate tabular-nums">
+                      {{ trip.origem || 'Origem' }} → {{ trip.destino || 'Destino' }}
+                      · {{ entriesForTrip(trip.id).length }} abast.
+                    </p>
+                  </div>
+                  <ChevronRight class="w-4 h-4 text-slate-500 shrink-0" />
                 </button>
+
                 <button
                   type="button"
-                  :disabled="deletingListTripId === trip.id"
-                  class="min-h-10 rounded-lg bg-red-500 hover:bg-red-400 text-slate-950 text-xs font-extrabold"
-                  @click="handleDeleteTripFromList(trip)"
+                  class="min-h-10 min-w-10 px-2.5 rounded-xl bg-red-500/10 border border-red-500/30 hover:bg-red-500/20 text-red-300 flex items-center justify-center shrink-0 transition"
+                  :aria-label="`Excluir viagem ${trip.titulo}`"
+                  @click="listDeleteTripId = listDeleteTripId === trip.id ? null : trip.id"
                 >
-                  {{ deletingListTripId === trip.id ? 'Excluindo...' : 'Confirmar exclusão' }}
+                  <Trash2 class="w-4 h-4" />
                 </button>
+              </div>
+
+              <div
+                v-if="listDeleteTripId === trip.id"
+                class="rounded-xl bg-red-500/15 border border-red-500/40 p-3 space-y-2"
+              >
+                <p class="text-xs text-red-200 font-semibold">
+                  Excluir "{{ trip.titulo }}" e seus registros? Os abastecimentos vinculados permanecem no histórico.
+                </p>
+                <div class="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    class="min-h-10 rounded-lg bg-slate-900 border border-slate-700 text-xs font-bold text-slate-200"
+                    @click="listDeleteTripId = null"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="button"
+                    :disabled="deletingListTripId === trip.id"
+                    class="min-h-10 rounded-lg bg-red-500 hover:bg-red-400 text-slate-950 text-xs font-extrabold"
+                    @click="handleDeleteTripFromList(trip)"
+                  >
+                    {{ deletingListTripId === trip.id ? 'Excluindo...' : 'Confirmar exclusão' }}
+                  </button>
+                </div>
               </div>
             </div>
           </div>

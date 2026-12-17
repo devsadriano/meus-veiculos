@@ -163,7 +163,7 @@ function formatBrl(val: number): string {
     <div class="flex items-center gap-3">
       <NuxtLink
         to="/"
-        class="min-h-12 min-w-12 rounded-xl bg-slate-900 border border-slate-700 hover:border-cyan-400/60 flex items-center justify-center text-slate-200 shrink-0"
+        class="lg:hidden min-h-12 min-w-12 rounded-xl bg-slate-900 border border-slate-700 hover:border-cyan-400/60 flex items-center justify-center text-slate-200 shrink-0"
         aria-label="Voltar para Abastecer"
       >
         <ArrowLeft class="w-5 h-5" />
@@ -212,8 +212,11 @@ function formatBrl(val: number): string {
       </div>
     </section>
 
-    <!-- Propósito e Transparência -->
-    <section class="rounded-2xl bg-slate-900 border border-slate-800 p-4 space-y-3">
+    <!-- Layout 2 colunas no Desktop (Propósito/Planos à esquerda + QR Pix sticky à direita) -->
+    <div class="space-y-4 lg:space-y-0 lg:grid lg:grid-cols-12 lg:gap-6 lg:items-start">
+      <div class="space-y-4 lg:col-span-7">
+        <!-- Propósito e Transparência -->
+        <section class="rounded-2xl bg-slate-900 border border-slate-800 p-4 space-y-3">
       <div class="flex items-start gap-3">
         <div class="w-10 h-10 rounded-xl bg-amber-500/15 border border-amber-400/40 flex items-center justify-center shrink-0">
           <Heart class="w-5 h-5 text-amber-300" />
@@ -351,9 +354,12 @@ function formatBrl(val: number): string {
         </div>
       </div>
     </section>
+      </div>
 
-    <!-- Bloco Pix QR Code + Copia e Cola -->
-    <section class="rounded-2xl bg-slate-900 border border-slate-800 p-4 space-y-3.5">
+      <!-- Coluna direita sticky no Desktop: QR Pix + Transparência -->
+      <div class="space-y-4 lg:col-span-5 lg:sticky lg:top-20">
+        <!-- Bloco Pix QR Code + Copia e Cola -->
+        <section class="rounded-2xl bg-slate-900 border border-slate-800 p-4 space-y-3.5">
       <div class="flex items-center gap-2">
         <Sparkles class="w-4 h-4 text-cyan-400" />
         <h2 class="text-sm font-extrabold text-slate-50">
@@ -434,6 +440,8 @@ function formatBrl(val: number): string {
     <p class="text-[11px] text-slate-500 leading-relaxed px-1 pb-2">
       * O selo Apoiador Oficial é concedido a partir de R$ 19. Contribuição voluntária destinada exclusivamente ao custeio de créditos de IA, servidores e manutenção do aplicativo. Não configura sociedade, investimento ou cessão de direitos sobre o sistema.
     </p>
+      </div>
+    </div>
   </div>
 </template>
 

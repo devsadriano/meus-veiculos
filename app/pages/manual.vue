@@ -104,7 +104,7 @@ async function handleDownloadPdf() {
       <div class="flex items-center gap-3 min-w-0">
         <NuxtLink
           to="/"
-          class="min-h-12 min-w-12 rounded-xl bg-slate-900 border border-slate-700 hover:border-cyan-400/60 flex items-center justify-center text-slate-200 shrink-0"
+          class="lg:hidden min-h-12 min-w-12 rounded-xl bg-slate-900 border border-slate-700 hover:border-cyan-400/60 flex items-center justify-center text-slate-200 shrink-0"
           aria-label="Voltar para Abastecer"
         >
           <ArrowLeft class="w-5 h-5" />
@@ -154,55 +154,87 @@ async function handleDownloadPdf() {
       <span>{{ pdfError }}</span>
     </div>
 
-    <!-- Card introdutório -->
-    <section class="rounded-2xl bg-slate-900 border border-slate-800 p-4 space-y-2.5">
-      <div class="flex items-start gap-3">
-        <div class="w-10 h-10 rounded-xl bg-cyan-500/15 border border-cyan-400/35 flex items-center justify-center shrink-0">
-          <BookOpen class="w-5 h-5 text-cyan-400" />
+    <!-- Layout 2 colunas no Desktop (Sumário/Busca sticky à esquerda + Capítulos à direita) -->
+    <div class="space-y-4 lg:space-y-0 lg:grid lg:grid-cols-12 lg:gap-6 lg:items-start">
+      <div class="space-y-3 lg:col-span-4 lg:sticky lg:top-20">
+        <!-- Card introdutório -->
+        <section class="rounded-2xl bg-slate-900 border border-slate-800 p-4 space-y-2.5">
+          <div class="flex items-start gap-3">
+            <div class="w-10 h-10 rounded-xl bg-cyan-500/15 border border-cyan-400/35 flex items-center justify-center shrink-0">
+              <BookOpen class="w-5 h-5 text-cyan-400" />
+            </div>
+            <div class="space-y-1">
+              <h2 class="text-sm font-extrabold text-slate-50">
+                Tudo o que você pode fazer no Meus Veículos
+              </h2>
+              <p class="text-xs text-slate-300 leading-relaxed">
+                Consulte qualquer recurso ao lado na hora que precisar — inclusive sem internet — ou baixe o manual completo em PDF para guardar e compartilhar.
+              </p>
+            </div>
+          </div>
+        </section>
+
+        <!-- Busca rápida -->
+        <div class="relative">
+          <Search class="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            v-model="searchQuery"
+            type="search"
+            placeholder="Buscar no manual (ex.: calibragem, iPhone, offline, óleo...)"
+            class="w-full min-h-12 pl-10 pr-10 rounded-xl bg-slate-900 border border-slate-700 text-sm text-slate-50 placeholder:text-slate-500 focus:outline-none focus:border-cyan-400"
+          />
+          <button
+            v-if="searchQuery"
+            type="button"
+            class="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-slate-400 hover:text-slate-100"
+            aria-label="Limpar busca"
+            @click="searchQuery = ''"
+          >
+            <X class="w-4 h-4" />
+          </button>
         </div>
-        <div class="space-y-1">
-          <h2 class="text-sm font-extrabold text-slate-50">
-            Tudo o que você pode fazer no Meus Veículos
-          </h2>
-          <p class="text-xs text-slate-300 leading-relaxed">
-            Consulte qualquer recurso abaixo na hora que precisar — inclusive sem internet — ou baixe o manual completo em PDF para guardar e compartilhar.
+
+        <!-- Sumário rápido em chips (Mobile) -->
+        <div v-if="!searchQuery.trim()" class="lg:hidden flex items-center gap-1.5 overflow-x-auto pb-1">
+          <button
+            v-for="sec in USER_MANUAL_SECTIONS"
+            :key="sec.id"
+            type="button"
+            class="min-h-9 px-3 rounded-xl bg-slate-900 border border-slate-800 hover:border-cyan-400/50 text-xs font-bold text-slate-200 whitespace-nowrap shrink-0 transition"
+            @click="jumpToSection(sec.id)"
+          >
+            <span class="text-cyan-400 mr-1">{{ sec.number }}.</span>{{ sec.shortTitle }}
+          </button>
+        </div>
+
+        <!-- Sumário vertical fixo (Desktop) -->
+        <nav
+          v-if="!searchQuery.trim()"
+          class="hidden lg:flex lg:flex-col gap-1 rounded-2xl bg-slate-900 border border-slate-800 p-3 max-h-[calc(100dvh-22rem)] overflow-y-auto"
+          aria-label="Sumário do manual"
+        >
+          <p class="px-2 pb-1 text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
+            Capítulos
           </p>
-        </div>
+          <button
+            v-for="sec in USER_MANUAL_SECTIONS"
+            :key="sec.id"
+            type="button"
+            class="min-h-9 px-2.5 py-1.5 rounded-xl text-left text-xs font-semibold transition flex items-center gap-2"
+            :class="
+              isExpanded(sec.id)
+                ? 'bg-cyan-500/10 text-cyan-200 border border-cyan-400/40'
+                : 'text-slate-300 hover:bg-slate-800/70 border border-transparent'
+            "
+            @click="jumpToSection(sec.id)"
+          >
+            <span class="text-cyan-400 font-extrabold tabular-nums shrink-0">{{ sec.number }}.</span>
+            <span class="truncate">{{ sec.shortTitle }}</span>
+          </button>
+        </nav>
       </div>
-    </section>
 
-    <!-- Busca rápida -->
-    <div class="relative">
-      <Search class="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-      <input
-        v-model="searchQuery"
-        type="search"
-        placeholder="Buscar no manual (ex.: calibragem, iPhone, offline, óleo...)"
-        class="w-full min-h-12 pl-10 pr-10 rounded-xl bg-slate-900 border border-slate-700 text-sm text-slate-50 placeholder:text-slate-500 focus:outline-none focus:border-cyan-400"
-      />
-      <button
-        v-if="searchQuery"
-        type="button"
-        class="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-slate-400 hover:text-slate-100"
-        aria-label="Limpar busca"
-        @click="searchQuery = ''"
-      >
-        <X class="w-4 h-4" />
-      </button>
-    </div>
-
-    <!-- Sumário rápido em chips -->
-    <div v-if="!searchQuery.trim()" class="flex items-center gap-1.5 overflow-x-auto pb-1">
-      <button
-        v-for="sec in USER_MANUAL_SECTIONS"
-        :key="sec.id"
-        type="button"
-        class="min-h-9 px-3 rounded-xl bg-slate-900 border border-slate-800 hover:border-cyan-400/50 text-xs font-bold text-slate-200 whitespace-nowrap shrink-0 transition"
-        @click="jumpToSection(sec.id)"
-      >
-        <span class="text-cyan-400 mr-1">{{ sec.number }}.</span>{{ sec.shortTitle }}
-      </button>
-    </div>
+      <div class="space-y-3 lg:col-span-8">
 
     <!-- Controle expandir/recolher -->
     <div class="flex items-center justify-between px-1">
@@ -357,6 +389,8 @@ async function handleDownloadPdf() {
       <Download v-else class="w-4 h-4" />
       {{ downloadingPdf ? 'Gerando PDF...' : 'Baixar Manual Completo em PDF' }}
     </button>
+      </div>
+    </div>
   </div>
 </template>
 

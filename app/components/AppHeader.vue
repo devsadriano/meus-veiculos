@@ -35,7 +35,7 @@ async function handleManageVehicles() {
 
 <template>
   <header class="sticky top-0 z-30 bg-slate-950/95 backdrop-blur border-b border-slate-800 pt-safe">
-    <div class="w-full max-w-lg mx-auto px-4 py-2.5 flex items-center justify-between gap-2">
+    <div class="w-full max-w-lg lg:max-w-6xl mx-auto px-4 lg:px-6 py-2.5 flex items-center justify-between gap-2">
       <!-- Seletor rápido de veículo ancorado no topo -->
       <div class="relative min-w-0">
         <button
@@ -52,6 +52,12 @@ async function handleManageVehicles() {
           />
           <span class="font-bold text-base text-slate-50 truncate">
             {{ vehicleLabel }}
+          </span>
+          <span
+            v-if="activeVehicle"
+            class="hidden lg:inline text-xs font-normal text-slate-400 truncate"
+          >
+            · {{ activeVehicle.marca }} {{ activeVehicle.modelo }}
           </span>
           <ChevronDown
             class="w-4 h-4 text-slate-400 shrink-0 transition-transform"
@@ -178,7 +184,7 @@ async function handleManageVehicles() {
           <Bell class="w-5 h-5" />
           <span
             v-if="unreadCount > 0"
-            class="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-red-500 text-white text-[10px] font-extrabold flex items-center justify-center tabular-nums"
+            class="absolute -top-1 -right-1 min-w-4.5 h-4.5 px-1 rounded-full bg-red-500 text-white text-[10px] font-extrabold flex items-center justify-center tabular-nums"
           >
             {{ unreadCount > 99 ? '99+' : unreadCount }}
           </span>
@@ -191,7 +197,7 @@ async function handleManageVehicles() {
 
         <button
           type="button"
-          class="min-h-12 min-w-12 rounded-xl bg-slate-900 border border-slate-700 hover:border-cyan-400/60 active:scale-[0.98] flex items-center justify-center text-slate-200 transition"
+          class="lg:hidden min-h-12 min-w-12 rounded-xl bg-slate-900 border border-slate-700 hover:border-cyan-400/60 active:scale-[0.98] flex items-center justify-center text-slate-200 transition"
           aria-label="Abrir menu da conta"
           @click="emit('openMenu')"
         >

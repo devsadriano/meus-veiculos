@@ -292,7 +292,7 @@ async function handleSyncNow() {
     <!-- Skeleton inicial unificado (evita mostrar KPIs zerados antes da lista carregar) -->
     <div v-if="isInitialPageLoading" class="space-y-3">
       <div class="h-36 rounded-2xl bg-slate-900 border border-slate-800 animate-pulse" />
-      <div class="grid grid-cols-2 gap-2.5">
+      <div class="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
         <div class="h-22 rounded-2xl bg-slate-900 border border-slate-800 animate-pulse" />
         <div class="h-22 rounded-2xl bg-slate-900 border border-slate-800 animate-pulse" />
         <div class="h-22 rounded-2xl bg-slate-900 border border-slate-800 animate-pulse" />
@@ -306,7 +306,7 @@ async function handleSyncNow() {
     <!-- Estado sem veículo -->
     <section
       v-else-if="!activeVehicle"
-      class="rounded-2xl bg-slate-900 border border-slate-800 p-5 space-y-4"
+      class="rounded-2xl bg-slate-900 border border-slate-800 p-5 space-y-4 lg:max-w-xl lg:mx-auto"
     >
       <div class="flex items-start gap-3">
         <div class="w-11 h-11 rounded-xl bg-cyan-500/15 border border-cyan-500/30 flex items-center justify-center shrink-0">
@@ -349,7 +349,7 @@ async function handleSyncNow() {
 
     <!-- Painel principal do veículo ativo -->
     <template v-else>
-      <section class="rounded-2xl bg-slate-900 border border-slate-800 p-4 space-y-3">
+      <section class="rounded-2xl bg-slate-900 border border-slate-800 p-4 space-y-3 lg:space-y-0 lg:flex lg:items-center lg:justify-between lg:gap-6">
         <div class="flex items-start justify-between gap-3">
           <div class="flex items-center gap-3 min-w-0">
             <div class="w-11 h-11 rounded-xl bg-cyan-500/15 border border-cyan-500/30 flex items-center justify-center shrink-0">
@@ -378,7 +378,7 @@ async function handleSyncNow() {
           </span>
         </div>
 
-        <div class="grid grid-cols-2 gap-2.5 pt-1">
+        <div class="grid grid-cols-2 gap-2.5 pt-1 lg:pt-0 lg:min-w-80 lg:shrink-0">
           <div class="rounded-xl bg-slate-950 border border-slate-800 px-3 py-2.5">
             <div class="flex items-center gap-1.5 text-[11px] text-slate-400 font-semibold uppercase tracking-wide">
               <Droplets class="w-3.5 h-3.5 text-cyan-400" />
@@ -458,7 +458,7 @@ async function handleSyncNow() {
           :class="maintenanceAlertSummary.vencidos > 0 ? 'text-red-300' : 'text-amber-300'"
         />
       </NuxtLink>
-      <section class="grid grid-cols-2 gap-2.5">
+      <section class="grid grid-cols-2 lg:grid-cols-4 gap-2.5 lg:gap-3">
         <div class="rounded-2xl bg-slate-900 border border-slate-800 p-3.5">
           <p class="text-[11px] font-bold uppercase tracking-wide text-slate-400">
             Último Odômetro
@@ -508,155 +508,159 @@ async function handleSyncNow() {
         </div>
       </section>
 
-      <!-- Banner de viagem ativa (Fase 2) -->
-      <NuxtLink
-        v-if="activeTrip"
-        :to="`/viagem?id=${activeTrip.id}`"
-        class="rounded-2xl bg-cyan-500/10 border border-cyan-400/50 hover:border-cyan-300 p-3.5 flex items-center justify-between gap-3 transition"
-      >
-        <div class="flex items-center gap-3 min-w-0">
-          <div class="w-10 h-10 rounded-xl bg-cyan-500/20 border border-cyan-400/40 flex items-center justify-center shrink-0">
-            <Compass class="w-5 h-5 text-cyan-300" />
-          </div>
-          <div class="min-w-0">
-            <span class="block text-[10px] font-extrabold uppercase tracking-wider text-cyan-300">
-              Viagem em andamento · vínculo automático ativo
-            </span>
-            <span class="block text-sm font-extrabold text-slate-50 truncate">
-              {{ activeTrip.titulo }}
-            </span>
-          </div>
-        </div>
-        <ChevronRight class="w-4 h-4 text-cyan-300 shrink-0" />
-      </NuxtLink>
-
-      <!-- Card-atalho para Gráficos & Relatórios completos -->
-      <NuxtLink
-        to="/relatorios"
-        class="min-h-14 rounded-2xl bg-slate-900 border border-slate-800 hover:border-cyan-400/60 active:scale-[0.99] px-4 py-3 flex items-center justify-between gap-3 transition"
-      >
-        <div class="flex items-center gap-3 min-w-0">
-          <div class="w-10 h-10 rounded-xl bg-cyan-500/15 border border-cyan-500/30 flex items-center justify-center shrink-0">
-            <BarChart3 class="w-5 h-5 text-cyan-400" />
-          </div>
-          <div class="min-w-0">
-            <p class="text-sm font-bold text-slate-100 truncate">
-              Gráficos &amp; Relatórios
-            </p>
-            <p class="text-[11px] text-slate-400 truncate">
-              Consumo, autonomia, recordes e ranking de postos
-            </p>
-          </div>
-        </div>
-
-        <div class="flex items-center gap-2 shrink-0">
-          <svg
-            v-if="sparklinePath"
-            viewBox="0 0 88 28"
-            class="w-20 h-7 overflow-visible"
-            aria-hidden="true"
+      <!-- Área operacional (esquerda no desktop) + Histórico (direita no desktop) -->
+      <div class="space-y-4 lg:space-y-0 lg:grid lg:grid-cols-12 lg:gap-6 lg:items-start">
+        <div class="space-y-4 lg:col-span-5 lg:sticky lg:top-20">
+          <!-- Banner de viagem ativa (Fase 2) -->
+          <NuxtLink
+            v-if="activeTrip"
+            :to="`/viagem?id=${activeTrip.id}`"
+            class="rounded-2xl bg-cyan-500/10 border border-cyan-400/50 hover:border-cyan-300 p-3.5 flex items-center justify-between gap-3 transition"
           >
-            <path
-              :d="sparklinePath"
-              fill="none"
-              stroke="#22d3ee"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            />
-          </svg>
-          <ChevronRight class="w-4 h-4 text-slate-400" />
-        </div>
-      </NuxtLink>
+            <div class="flex items-center gap-3 min-w-0">
+              <div class="w-10 h-10 rounded-xl bg-cyan-500/20 border border-cyan-400/40 flex items-center justify-center shrink-0">
+                <Compass class="w-5 h-5 text-cyan-300" />
+              </div>
+              <div class="min-w-0">
+                <span class="block text-[10px] font-extrabold uppercase tracking-wider text-cyan-300">
+                  Viagem em andamento · vínculo automático ativo
+                </span>
+                <span class="block text-sm font-extrabold text-slate-50 truncate">
+                  {{ activeTrip.titulo }}
+                </span>
+              </div>
+            </div>
+            <ChevronRight class="w-4 h-4 text-cyan-300 shrink-0" />
+          </NuxtLink>
 
-      <!-- Banner discreto e fechável de incentivo ao projeto (após 3+ registros no plano free) -->
-      <section
-        v-if="showSupportBanner"
-        class="rounded-2xl bg-slate-900 border border-amber-500/35 p-3.5 flex items-start justify-between gap-2.5"
-      >
-        <NuxtLink to="/apoiar" class="flex items-start gap-2.5 min-w-0 flex-1 group">
-          <div class="w-9 h-9 rounded-xl bg-amber-500/15 border border-amber-400/40 flex items-center justify-center shrink-0 mt-0.5">
-            <Heart class="w-4 h-4 text-amber-300" />
+          <!-- Card-atalho para Gráficos & Relatórios completos -->
+          <NuxtLink
+            to="/relatorios"
+            class="min-h-14 rounded-2xl bg-slate-900 border border-slate-800 hover:border-cyan-400/60 active:scale-[0.99] px-4 py-3 flex items-center justify-between gap-3 transition"
+          >
+            <div class="flex items-center gap-3 min-w-0">
+              <div class="w-10 h-10 rounded-xl bg-cyan-500/15 border border-cyan-500/30 flex items-center justify-center shrink-0">
+                <BarChart3 class="w-5 h-5 text-cyan-400" />
+              </div>
+              <div class="min-w-0">
+                <p class="text-sm font-bold text-slate-100 truncate">
+                  Gráficos &amp; Relatórios
+                </p>
+                <p class="text-[11px] text-slate-400 truncate">
+                  Consumo, autonomia, recordes e ranking de postos
+                </p>
+              </div>
+            </div>
+
+            <div class="flex items-center gap-2 shrink-0">
+              <svg
+                v-if="sparklinePath"
+                viewBox="0 0 88 28"
+                class="w-20 h-7 overflow-visible"
+                aria-hidden="true"
+              >
+                <path
+                  :d="sparklinePath"
+                  fill="none"
+                  stroke="#22d3ee"
+                  stroke-width="2"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                />
+              </svg>
+              <ChevronRight class="w-4 h-4 text-slate-400" />
+            </div>
+          </NuxtLink>
+
+          <!-- Banner discreto e fechável de incentivo ao projeto (após 3+ registros no plano free) -->
+          <section
+            v-if="showSupportBanner"
+            class="rounded-2xl bg-slate-900 border border-amber-500/35 p-3.5 flex items-start justify-between gap-2.5"
+          >
+            <NuxtLink to="/apoiar" class="flex items-start gap-2.5 min-w-0 flex-1 group">
+              <div class="w-9 h-9 rounded-xl bg-amber-500/15 border border-amber-400/40 flex items-center justify-center shrink-0 mt-0.5">
+                <Heart class="w-4 h-4 text-amber-300" />
+              </div>
+              <div class="min-w-0 space-y-0.5">
+                <p class="text-xs font-extrabold text-amber-200 group-hover:text-amber-100">
+                  O Meus Veículos está te ajudando na estrada?
+                </p>
+                <p class="text-[11px] text-slate-300 leading-snug">
+                  Projeto independente sem anúncios. Veja como apoiar os custos de IA e ganhar Plano Pro →
+                </p>
+              </div>
+            </NuxtLink>
+            <button
+              type="button"
+              class="p-1.5 text-slate-400 hover:text-slate-100 shrink-0"
+              aria-label="Dispensar aviso de apoio por 30 dias"
+              @click="dismissSupportBanner"
+            >
+              <X class="w-4 h-4" />
+            </button>
+          </section>
+
+          <!-- Banner de fila offline -->
+          <section
+            v-if="pendingSyncCount > 0"
+            class="rounded-2xl bg-amber-500/15 border border-amber-500/50 p-3.5 flex items-center justify-between gap-3"
+          >
+            <div class="space-y-0.5 min-w-0">
+              <p class="text-xs font-extrabold text-amber-200">
+                {{ pendingSyncCount }} abastecimento{{ pendingSyncCount > 1 ? 's' : '' }} na fila offline
+              </p>
+              <p v-if="lastSyncError" class="text-[11px] text-amber-300 truncate">
+                {{ lastSyncError }}
+              </p>
+              <p v-else class="text-[11px] text-amber-100">
+                {{ isOnline ? 'Pronto para enviar ao Supabase.' : 'Será enviado automaticamente ao reconectar.' }}
+              </p>
+            </div>
+
+            <button
+              v-if="isOnline"
+              type="button"
+              :disabled="syncing"
+              class="min-h-12 px-3.5 rounded-xl bg-amber-400 text-slate-950 font-extrabold text-xs flex items-center gap-1.5 shrink-0 disabled:opacity-50"
+              @click="handleSyncNow"
+            >
+              <RefreshCw class="w-4 h-4" :class="syncing ? 'animate-spin' : ''" />
+              {{ syncing ? 'Enviando...' : 'Sincronizar' }}
+            </button>
+          </section>
+
+          <!-- Feedback pós-salvamento -->
+          <div
+            v-if="feedbackBanner"
+            class="rounded-xl px-4 py-3 text-xs font-semibold flex items-center justify-between gap-2 border"
+            :class="
+              feedbackBanner.kind === 'success'
+                ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-200'
+                : 'bg-amber-500/15 border-amber-500/40 text-amber-200'
+            "
+          >
+            <span class="flex items-center gap-2">
+              <CheckCircle2 class="w-4 h-4 shrink-0" />
+              {{ feedbackBanner.text }}
+            </span>
+            <button type="button" class="underline text-[11px]" @click="feedbackBanner = null">
+              Fechar
+            </button>
           </div>
-          <div class="min-w-0 space-y-0.5">
-            <p class="text-xs font-extrabold text-amber-200 group-hover:text-amber-100">
-              O Meus Veículos está te ajudando na estrada?
-            </p>
-            <p class="text-[11px] text-slate-300 leading-snug">
-              Projeto independente sem anúncios. Veja como apoiar os custos de IA e ganhar Plano Pro →
-            </p>
-          </div>
-        </NuxtLink>
-        <button
-          type="button"
-          class="p-1.5 text-slate-400 hover:text-slate-100 shrink-0"
-          aria-label="Dispensar aviso de apoio por 30 dias"
-          @click="dismissSupportBanner"
-        >
-          <X class="w-4 h-4" />
-        </button>
-      </section>
 
-      <!-- Banner de fila offline -->
-      <section
-        v-if="pendingSyncCount > 0"
-        class="rounded-2xl bg-amber-500/15 border border-amber-500/50 p-3.5 flex items-center justify-between gap-3"
-      >
-        <div class="space-y-0.5 min-w-0">
-          <p class="text-xs font-extrabold text-amber-200">
-            {{ pendingSyncCount }} abastecimento{{ pendingSyncCount > 1 ? 's' : '' }} na fila offline
-          </p>
-          <p v-if="lastSyncError" class="text-[11px] text-amber-300 truncate">
-            {{ lastSyncError }}
-          </p>
-          <p v-else class="text-[11px] text-amber-100">
-            {{ isOnline ? 'Pronto para enviar ao Supabase.' : 'Será enviado automaticamente ao reconectar.' }}
-          </p>
+          <!-- Botão primário na estrada -->
+          <button
+            type="button"
+            class="w-full min-h-14 px-4 rounded-2xl bg-cyan-400 hover:bg-cyan-300 active:scale-[0.99] text-slate-950 font-extrabold text-base shadow-lg shadow-cyan-950/50 flex items-center justify-center gap-2.5 transition"
+            @click="openNewFuelModal"
+          >
+            <Camera class="w-5 h-5" />
+            Novo Abastecimento
+          </button>
         </div>
 
-        <button
-          v-if="isOnline"
-          type="button"
-          :disabled="syncing"
-          class="min-h-12 px-3.5 rounded-xl bg-amber-400 text-slate-950 font-extrabold text-xs flex items-center gap-1.5 shrink-0 disabled:opacity-50"
-          @click="handleSyncNow"
-        >
-          <RefreshCw class="w-4 h-4" :class="syncing ? 'animate-spin' : ''" />
-          {{ syncing ? 'Enviando...' : 'Sincronizar' }}
-        </button>
-      </section>
-
-      <!-- Feedback pós-salvamento -->
-      <div
-        v-if="feedbackBanner"
-        class="rounded-xl px-4 py-3 text-xs font-semibold flex items-center justify-between gap-2 border"
-        :class="
-          feedbackBanner.kind === 'success'
-            ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-200'
-            : 'bg-amber-500/15 border-amber-500/40 text-amber-200'
-        "
-      >
-        <span class="flex items-center gap-2">
-          <CheckCircle2 class="w-4 h-4 shrink-0" />
-          {{ feedbackBanner.text }}
-        </span>
-        <button type="button" class="underline text-[11px]" @click="feedbackBanner = null">
-          Fechar
-        </button>
-      </div>
-
-      <!-- Botão primário na estrada -->
-      <button
-        type="button"
-        class="w-full min-h-14 px-4 rounded-2xl bg-cyan-400 hover:bg-cyan-300 active:scale-[0.99] text-slate-950 font-extrabold text-base shadow-lg shadow-cyan-950/50 flex items-center justify-center gap-2.5 transition"
-        @click="openNewFuelModal"
-      >
-        <Camera class="w-5 h-5" />
-        Novo Abastecimento
-      </button>
-
-      <!-- Histórico completo desde 0 km -->
-      <section class="space-y-2.5">
+        <!-- Histórico completo desde 0 km -->
+        <section class="space-y-2.5 lg:col-span-7">
         <div class="flex items-center justify-between gap-2 px-1">
           <h2 class="text-sm font-bold uppercase tracking-wider text-slate-300 flex items-center gap-2 min-w-0">
             <Fuel class="w-4 h-4 text-cyan-400 shrink-0" />
@@ -750,8 +754,8 @@ async function handleSyncNow() {
 
             <!-- Abastecimentos: Grade fixa 2x2 + Faixa fixa de Painel (sempre na mesma ordem) -->
             <template v-else>
-              <!-- Linha 2: Grade fixa 2x2 -->
-              <div class="grid grid-cols-2 gap-x-3 gap-y-2 rounded-xl bg-slate-950/60 border border-slate-800/80 px-3 py-2 text-xs tabular-nums">
+              <!-- Linha 2: Grade fixa 2x2 (4 colunas no desktop) -->
+              <div class="grid grid-cols-2 lg:grid-cols-4 gap-x-3 gap-y-2 rounded-xl bg-slate-950/60 border border-slate-800/80 px-3 py-2 text-xs tabular-nums">
                 <div class="min-w-0">
                   <span class="block text-[10px] uppercase tracking-wider text-slate-500">Odômetro</span>
                   <span class="font-bold text-slate-100">
@@ -929,7 +933,8 @@ async function handleSyncNow() {
             </div>
           </li>
         </ul>
-      </section>
+        </section>
+      </div>
     </template>
 
     <FuelEntryModal

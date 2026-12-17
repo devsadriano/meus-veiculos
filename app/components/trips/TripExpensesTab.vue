@@ -121,8 +121,10 @@ async function handleDeleteExpense(expense: TripExpenseRecord) {
       </p>
     </div>
 
-    <!-- Outros gastos (pedágio, hotel, alimentação...) -->
-    <div class="space-y-2.5">
+    <!-- Gastos Extras + Abastecimentos em 2 colunas no Desktop -->
+    <div class="space-y-4 lg:space-y-0 lg:grid lg:grid-cols-2 lg:gap-5 lg:items-start">
+      <!-- Outros gastos (pedágio, hotel, alimentação...) -->
+      <div class="space-y-2.5">
       <div class="flex items-center justify-between gap-2">
         <h3 class="text-xs font-bold uppercase tracking-wider text-slate-400">
           Pedágios, Hotel & Extras ({{ expenses.length }})
@@ -302,6 +304,7 @@ async function handleDeleteExpense(expense: TripExpenseRecord) {
           </div>
         </li>
       </ul>
+      </div>
     </div>
   </div>
 </template>

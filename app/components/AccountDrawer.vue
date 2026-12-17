@@ -1,5 +1,12 @@
 <script setup lang="ts">
-import { Award, BarChart3, BookOpen, ChevronRight, Fuel, Heart, LogOut, ShieldCheck, Sparkles, User, UserCog, Warehouse, X } from 'lucide-vue-next'
+import { Award, ChevronRight, LogOut, User, X } from 'lucide-vue-next'
+import { APP_NAV_ICON_MAP } from '~/utils/appNavIcons'
+import {
+  ADMIN_NAV_ITEM,
+  SUPPORT_NAV_ITEM,
+  getMobileDrawerItems,
+  isNavRouteActive,
+} from '~/utils/appNavigation'
 
 const isOpen = defineModel<boolean>({ required: true })
 
@@ -8,6 +15,7 @@ const route = useRoute()
 const { displayName, isAdmin, apoiadorOficial, signOutAccount } = useUserProfile()
 
 const signingOut = ref(false)
+const navItems = getMobileDrawerItems()
 
 async function navigateAndClose(path: string) {
   isOpen.value = false
@@ -23,45 +31,6 @@ async function handleSignOut() {
     signingOut.value = false
   }
 }
-
-const navItems = [
-  {
-    label: 'Assistente IA',
-    subtitle: 'Pergunte e gere relatórios dos seus dados',
-    to: '/assistente',
-    icon: Sparkles,
-  },
-  {
-    label: 'Relatórios & Gráficos',
-    subtitle: 'Consumo, custos, autonomia e postos',
-    to: '/relatorios',
-    icon: BarChart3,
-  },
-  {
-    label: 'Minha Conta',
-    subtitle: 'Nome, e-mail, senha e desativação',
-    to: '/conta',
-    icon: UserCog,
-  },
-  {
-    label: 'Manual de Uso',
-    subtitle: 'Guia completo do app e PDF',
-    to: '/manual',
-    icon: BookOpen,
-  },
-  {
-    label: 'Garagem',
-    subtitle: 'Gerenciar motos e carros',
-    to: '/garagem',
-    icon: Warehouse,
-  },
-  {
-    label: 'Abastecer',
-    subtitle: 'Painel e histórico',
-    to: '/',
-    icon: Fuel,
-  },
-] as const
 </script>
 
 <template>
@@ -119,17 +88,17 @@ const navItems = [
             type="button"
             class="w-full min-h-14 px-3.5 py-2.5 rounded-xl border transition flex items-center justify-between gap-3 text-left"
             :class="
-              route.path === '/admin'
+              isNavRouteActive(route.path, ADMIN_NAV_ITEM.to)
                 ? 'bg-emerald-500/15 border-emerald-400/70 text-slate-50'
                 : 'bg-emerald-950/30 border-emerald-500/35 text-emerald-100 hover:border-emerald-400/70'
             "
-            @click="navigateAndClose('/admin')"
+            @click="navigateAndClose(ADMIN_NAV_ITEM.to)"
           >
             <div class="flex items-center gap-3 min-w-0">
-              <ShieldCheck class="w-5 h-5 shrink-0 text-emerald-400" />
+              <component :is="APP_NAV_ICON_MAP[ADMIN_NAV_ITEM.icon]" class="w-5 h-5 shrink-0 text-emerald-400" />
               <div class="min-w-0">
-                <span class="block font-bold text-sm truncate">Painel Admin</span>
-                <span class="block text-[11px] text-emerald-300/80 truncate">Usuários, planos e uso de IA</span>
+                <span class="block font-bold text-sm truncate">{{ ADMIN_NAV_ITEM.label }}</span>
+                <span class="block text-[11px] text-emerald-300/80 truncate">{{ ADMIN_NAV_ITEM.subtitle }}</span>
               </div>
             </div>
             <ChevronRight class="w-4 h-4 text-emerald-400 shrink-0" />
@@ -139,17 +108,17 @@ const navItems = [
             type="button"
             class="w-full min-h-14 px-3.5 py-2.5 rounded-xl border transition flex items-center justify-between gap-3 text-left"
             :class="
-              route.path === '/apoiar'
+              isNavRouteActive(route.path, SUPPORT_NAV_ITEM.to)
                 ? 'bg-amber-500/15 border-amber-400/70 text-slate-50'
                 : 'bg-amber-500/10 border-amber-500/35 text-amber-100 hover:border-amber-400/70'
             "
-            @click="navigateAndClose('/apoiar')"
+            @click="navigateAndClose(SUPPORT_NAV_ITEM.to)"
           >
             <div class="flex items-center gap-3 min-w-0">
-              <Heart class="w-5 h-5 shrink-0 text-amber-300" />
+              <component :is="APP_NAV_ICON_MAP[SUPPORT_NAV_ITEM.icon]" class="w-5 h-5 shrink-0 text-amber-300" />
               <div class="min-w-0">
-                <span class="block font-bold text-sm truncate">Apoiar o Projeto</span>
-                <span class="block text-[11px] text-amber-200/80 truncate">Mantenha a IA e o app evoluindo</span>
+                <span class="block font-bold text-sm truncate">{{ SUPPORT_NAV_ITEM.label }}</span>
+                <span class="block text-[11px] text-amber-200/80 truncate">{{ SUPPORT_NAV_ITEM.subtitle }}</span>
               </div>
             </div>
             <ChevronRight class="w-4 h-4 text-amber-300 shrink-0" />
@@ -161,7 +130,7 @@ const navItems = [
             type="button"
             class="w-full min-h-14 px-3.5 py-2.5 rounded-xl border transition flex items-center justify-between gap-3 text-left"
             :class="
-              route.path === item.to
+              isNavRouteActive(route.path, item.to)
                 ? 'bg-cyan-500/10 border-cyan-400/70 text-slate-50'
                 : 'bg-slate-950 border-slate-800 text-slate-200 hover:border-slate-600'
             "
@@ -169,9 +138,9 @@ const navItems = [
           >
             <div class="flex items-center gap-3 min-w-0">
               <component
-                :is="item.icon"
+                :is="APP_NAV_ICON_MAP[item.icon]"
                 class="w-5 h-5 shrink-0"
-                :class="route.path === item.to ? 'text-cyan-400' : 'text-slate-400'"
+                :class="isNavRouteActive(route.path, item.to) ? 'text-cyan-400' : 'text-slate-400'"
               />
               <div class="min-w-0">
                 <span class="block font-bold text-sm truncate">{{ item.label }}</span>

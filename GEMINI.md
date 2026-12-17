@@ -70,8 +70,10 @@ Aplicativo web instalável (PWA), mobile-first e offline-first para gestão pess
 
 ---
 
-## 5. Design System (Mobile-First na Estrada)
+## 5. Design System (Mobile-First na Estrada + Desktop Adaptativo)
 - **Tema:** Dark mode de alto contraste por padrão (legibilidade sob sol forte), com acento ciano/âmbar técnico.
-- **Ergonomia:** botões de ação primária com `min-h-[52px]`, seletor rápido de veículo no topo, navegação inferior fixa com 3 abas (`Abastecer`, `Viagem`, `Garagem` — Fases 2 e 3 sinalizadas como "Em breve" na Fase 1).
+- **Ergonomia Mobile (`< 1024px`):** layout focado em uma mão (`max-w-lg`), botões de ação primária com `min-h-[52px]`, seletor rápido de veículo no topo, `AccountDrawer` no canto superior direito e navegação inferior fixa (`BottomNav`) com 3 abas (`Abastecer`, `Viagem`, `Garagem`).
+- **Modo Desktop (`≥ 1024px` / breakpoint `lg:`):** barra lateral fixa à esquerda (`AppSidebar`), área principal expandida até `max-w-6xl` em grids multi-coluna (`lg:grid-cols-2`, `lg:grid-cols-4`, `lg:grid-cols-12`) e colunas auxiliares `lg:sticky`, ocultando `BottomNav` e o botão sanduíche no desktop sem alterar o comportamento mobile.
+- **Regra obrigatória de paridade (Mobile + Desktop):** toda nova funcionalidade, página ou item de menu **deve alimentar os dois modos** (Mobile e Desktop). Toda definição de rota/menu do app fica centralizada em `app/utils/appNavigation.ts` (fonte única consumida por `BottomNav.vue`, `AccountDrawer.vue` e `AppSidebar.vue`).
 - **Feedback imediato:** status online/offline visível e contador de pendências na fila do `IndexedDB`.
 

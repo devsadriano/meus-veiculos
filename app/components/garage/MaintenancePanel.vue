@@ -677,7 +677,7 @@ async function handleOpenReceipt(entry: MaintenanceRecord) {
     </div>
 
     <!-- 4 KPIs CONSOLIDADOS (Garantia + Pneus + Peças + Docs) -->
-    <section class="grid grid-cols-2 gap-2.5 tabular-nums">
+    <section class="grid grid-cols-2 lg:grid-cols-4 gap-2.5 lg:gap-3 tabular-nums">
       <div class="rounded-2xl bg-slate-900 border border-slate-800 p-3.5">
         <span class="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
           Odômetro Atual
@@ -746,7 +746,7 @@ async function handleOpenReceipt(entry: MaintenanceRecord) {
     </section>
 
     <!-- Barra rápida: Modo Severo + Ação principal -->
-    <section class="rounded-2xl bg-slate-900 border border-slate-800 p-3.5 space-y-2.5">
+    <section class="rounded-2xl bg-slate-900 border border-slate-800 p-3.5 space-y-2.5 lg:space-y-0 lg:flex lg:items-center lg:justify-between lg:gap-4">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <button
           type="button"
@@ -775,7 +775,7 @@ async function handleOpenReceipt(entry: MaintenanceRecord) {
       <button
         type="button"
         :disabled="!isOnline"
-        class="w-full min-h-12 px-4 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-extrabold text-sm flex items-center justify-center gap-2 transition disabled:opacity-45"
+        class="w-full lg:w-auto min-h-12 px-4 lg:px-5 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-extrabold text-sm flex items-center justify-center gap-2 transition shrink-0 disabled:opacity-45"
         @click="openNewEntry()"
       >
         <Plus class="w-4 h-4" />
@@ -783,11 +783,11 @@ async function handleOpenReceipt(entry: MaintenanceRecord) {
       </button>
     </section>
 
-    <!-- Navegação limpa flex-wrap -->
-    <div class="flex flex-wrap gap-1.5 p-1.5 rounded-2xl bg-slate-900 border border-slate-800">
+    <!-- Navegação limpa flex-wrap (1 linha no desktop) -->
+    <div class="flex flex-wrap lg:flex-nowrap gap-1.5 p-1.5 rounded-2xl bg-slate-900 border border-slate-800">
       <button
         type="button"
-        class="flex-1 min-w-[23%] min-h-10 px-2 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1"
+        class="flex-1 min-w-[23%] lg:min-w-0 min-h-10 px-2 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1"
         :class="subTab === 'resumo' ? 'bg-cyan-400 text-slate-950 font-extrabold' : 'text-slate-300'"
         @click="subTab = 'resumo'"
       >
@@ -803,7 +803,7 @@ async function handleOpenReceipt(entry: MaintenanceRecord) {
 
       <button
         type="button"
-        class="flex-1 min-w-[23%] min-h-10 px-2 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1"
+        class="flex-1 min-w-[23%] lg:min-w-0 min-h-10 px-2 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1"
         :class="subTab === 'rotinas' ? 'bg-cyan-400 text-slate-950 font-extrabold' : 'text-slate-300'"
         @click="subTab = 'rotinas'"
       >
@@ -819,7 +819,7 @@ async function handleOpenReceipt(entry: MaintenanceRecord) {
 
       <button
         type="button"
-        class="flex-1 min-w-[23%] min-h-10 px-2 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1"
+        class="flex-1 min-w-[23%] lg:min-w-0 min-h-10 px-2 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1"
         :class="subTab === 'pneus' ? 'bg-cyan-400 text-slate-950 font-extrabold' : 'text-slate-300'"
         @click="subTab = 'pneus'"
       >
@@ -828,7 +828,7 @@ async function handleOpenReceipt(entry: MaintenanceRecord) {
 
       <button
         type="button"
-        class="flex-1 min-w-[23%] min-h-10 px-2 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1"
+        class="flex-1 min-w-[23%] lg:min-w-0 min-h-10 px-2 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1"
         :class="subTab === 'pecas' ? 'bg-cyan-400 text-slate-950 font-extrabold' : 'text-slate-300'"
         @click="subTab = 'pecas'"
       >
@@ -837,7 +837,7 @@ async function handleOpenReceipt(entry: MaintenanceRecord) {
 
       <button
         type="button"
-        class="flex-1 min-w-[30%] min-h-10 px-2 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1"
+        class="flex-1 min-w-[30%] lg:min-w-0 min-h-10 px-2 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1"
         :class="subTab === 'garantia' ? 'bg-cyan-400 text-slate-950 font-extrabold' : 'text-slate-300'"
         @click="subTab = 'garantia'"
       >
@@ -846,7 +846,7 @@ async function handleOpenReceipt(entry: MaintenanceRecord) {
 
       <button
         type="button"
-        class="flex-1 min-w-[30%] min-h-10 px-2 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1"
+        class="flex-1 min-w-[30%] lg:min-w-0 min-h-10 px-2 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1"
         :class="subTab === 'docs' ? 'bg-cyan-400 text-slate-950 font-extrabold' : 'text-slate-300'"
         @click="subTab = 'docs'"
       >
@@ -855,7 +855,7 @@ async function handleOpenReceipt(entry: MaintenanceRecord) {
 
       <button
         type="button"
-        class="flex-1 min-w-[30%] min-h-10 px-2 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1"
+        class="flex-1 min-w-[30%] lg:min-w-0 min-h-10 px-2 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1"
         :class="subTab === 'historico' ? 'bg-cyan-400 text-slate-950 font-extrabold' : 'text-slate-300'"
         @click="subTab = 'historico'"
       >
@@ -877,35 +877,37 @@ async function handleOpenReceipt(entry: MaintenanceRecord) {
         <h3 class="text-xs font-extrabold uppercase tracking-wider text-amber-300 px-1">
           Requer Atenção ({{ urgentAlerts.length }})
         </h3>
-        <div
-          v-for="alert in urgentAlerts"
-          :key="alert.id"
-          class="rounded-2xl bg-slate-900 border p-3.5 flex items-center justify-between gap-3"
-          :class="getCardBorderClass(alert.status)"
-        >
-          <div class="min-w-0 space-y-1">
-            <div class="flex items-center gap-1.5 flex-wrap">
-              <span
-                class="px-2 py-0.5 rounded border text-[10px] font-extrabold uppercase"
-                :class="getStatusBadgeClass(alert.status)"
-              >
-                {{ alert.statusLabel }}
-              </span>
-              <span class="px-2 py-0.5 rounded bg-slate-950 border border-slate-800 text-[10px] font-bold text-slate-300">
-                {{ alert.sourceLabel }}
-              </span>
-            </div>
-            <p class="text-sm font-extrabold text-slate-50 truncate">{{ alert.title }}</p>
-            <p class="text-xs text-slate-300 leading-relaxed">{{ alert.reason }}</p>
-          </div>
-
-          <button
-            type="button"
-            class="min-h-10 px-3 rounded-xl bg-slate-950 border border-slate-700 hover:border-cyan-400/60 text-cyan-300 text-xs font-bold shrink-0"
-            @click="goToAlertSource(alert.source)"
+        <div class="space-y-2 lg:space-y-0 lg:grid lg:grid-cols-2 lg:gap-3">
+          <div
+            v-for="alert in urgentAlerts"
+            :key="alert.id"
+            class="rounded-2xl bg-slate-900 border p-3.5 flex items-center justify-between gap-3"
+            :class="getCardBorderClass(alert.status)"
           >
-            Ver
-          </button>
+            <div class="min-w-0 space-y-1">
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <span
+                  class="px-2 py-0.5 rounded border text-[10px] font-extrabold uppercase"
+                  :class="getStatusBadgeClass(alert.status)"
+                >
+                  {{ alert.statusLabel }}
+                </span>
+                <span class="px-2 py-0.5 rounded bg-slate-950 border border-slate-800 text-[10px] font-bold text-slate-300">
+                  {{ alert.sourceLabel }}
+                </span>
+              </div>
+              <p class="text-sm font-extrabold text-slate-50 truncate">{{ alert.title }}</p>
+              <p class="text-xs text-slate-300 leading-relaxed">{{ alert.reason }}</p>
+            </div>
+
+            <button
+              type="button"
+              class="min-h-10 px-3 rounded-xl bg-slate-950 border border-slate-700 hover:border-cyan-400/60 text-cyan-300 text-xs font-bold shrink-0"
+              @click="goToAlertSource(alert.source)"
+            >
+              Ver
+            </button>
+          </div>
         </div>
       </div>
 
@@ -918,7 +920,7 @@ async function handleOpenReceipt(entry: MaintenanceRecord) {
       </div>
 
       <!-- 4 Cards-resumo por módulo -->
-      <div class="grid grid-cols-2 gap-2.5">
+      <div class="grid grid-cols-2 lg:grid-cols-4 gap-2.5 lg:gap-3">
         <button
           type="button"
           class="text-left rounded-2xl bg-slate-900 border border-slate-800 hover:border-cyan-400/50 p-3.5 space-y-1.5 transition"
@@ -1087,7 +1089,7 @@ async function handleOpenReceipt(entry: MaintenanceRecord) {
         </button>
       </div>
 
-      <ul v-if="evaluatedRoutines.length > 0" class="space-y-2.5">
+      <ul v-if="evaluatedRoutines.length > 0" class="space-y-2.5 lg:space-y-0 lg:grid lg:grid-cols-2 lg:gap-3">
         <li
           v-for="item in evaluatedRoutines"
           :key="item.routine.id"
@@ -1236,7 +1238,7 @@ async function handleOpenReceipt(entry: MaintenanceRecord) {
       <button
         type="button"
         :disabled="!isOnline"
-        class="w-full min-h-12 px-4 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-extrabold text-xs sm:text-sm flex items-center justify-center gap-2 disabled:opacity-45"
+        class="w-full lg:w-auto min-h-12 px-4 lg:px-5 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-extrabold text-xs sm:text-sm flex items-center justify-center gap-2 disabled:opacity-45"
         @click="openCreateComponent('pneu')"
       >
         <Plus class="w-4 h-4" />
@@ -1254,7 +1256,7 @@ async function handleOpenReceipt(entry: MaintenanceRecord) {
         </p>
       </div>
 
-      <ul v-if="activeTires.length > 0" class="space-y-2.5">
+      <ul v-if="activeTires.length > 0" class="space-y-2.5 lg:space-y-0 lg:grid lg:grid-cols-2 lg:gap-3">
         <li
           v-for="item in activeTires"
           :key="item.component.id"
@@ -1394,41 +1396,43 @@ async function handleOpenReceipt(entry: MaintenanceRecord) {
         <h3 class="text-xs font-extrabold uppercase tracking-wider text-slate-400 px-1">
           Histórico &amp; Durabilidade de Pneus ({{ retiredTires.length }})
         </h3>
-        <div
-          v-for="ret in retiredTires"
-          :key="ret.component.id"
-          class="rounded-2xl bg-slate-900/70 border border-slate-800 p-3.5 space-y-1.5 tabular-nums"
-        >
-          <div class="flex items-center justify-between gap-2">
-            <p class="text-sm font-bold text-slate-100">
-              {{ ret.component.marca }} {{ ret.component.modelo || '' }}
-              <span class="text-xs font-normal text-slate-400">
-                ({{ getComponentPositionLabel(ret.component.posicao) }})
+        <div class="space-y-2 lg:space-y-0 lg:grid lg:grid-cols-2 lg:gap-3">
+          <div
+            v-for="ret in retiredTires"
+            :key="ret.component.id"
+            class="rounded-2xl bg-slate-900/70 border border-slate-800 p-3.5 space-y-1.5 tabular-nums"
+          >
+            <div class="flex items-center justify-between gap-2">
+              <p class="text-sm font-bold text-slate-100">
+                {{ ret.component.marca }} {{ ret.component.modelo || '' }}
+                <span class="text-xs font-normal text-slate-400">
+                  ({{ getComponentPositionLabel(ret.component.posicao) }})
+                </span>
+              </p>
+              <button
+                type="button"
+                class="text-slate-500 hover:text-red-400 p-1"
+                aria-label="Excluir histórico de pneu"
+                @click="handleDeleteComponent(ret.component)"
+              >
+                <Trash2 class="w-3.5 h-3.5" />
+              </button>
+            </div>
+            <p class="text-xs font-extrabold text-emerald-300">
+              Durou {{ ret.stats.kmDuracao !== null ? `${ret.stats.kmDuracao.toLocaleString('pt-BR')} km` : '—' }}
+              <span v-if="ret.stats.mesesDuracao !== null">
+                · {{ String(ret.stats.mesesDuracao).replace('.', ',') }} meses
+              </span>
+              <span v-if="ret.stats.custoPorKm !== null" class="text-cyan-300">
+                · R$ {{ ret.stats.custoPorKm.toFixed(3).replace('.', ',') }}/km
               </span>
             </p>
-            <button
-              type="button"
-              class="text-slate-500 hover:text-red-400 p-1"
-              aria-label="Excluir histórico de pneu"
-              @click="handleDeleteComponent(ret.component)"
-            >
-              <Trash2 class="w-3.5 h-3.5" />
-            </button>
+            <p class="text-[11px] text-slate-400">
+              {{ formatIsoDateBr(ret.component.data_instalacao) }} ({{ ret.component.odo_instalacao.toLocaleString('pt-BR') }} km)
+              → {{ formatIsoDateBr(ret.component.data_remocao) }} ({{ ret.component.odo_remocao?.toLocaleString('pt-BR') ?? '—' }} km)
+              <span v-if="ret.component.motivo_troca"> · {{ ret.component.motivo_troca }}</span>
+            </p>
           </div>
-          <p class="text-xs font-extrabold text-emerald-300">
-            Durou {{ ret.stats.kmDuracao !== null ? `${ret.stats.kmDuracao.toLocaleString('pt-BR')} km` : '—' }}
-            <span v-if="ret.stats.mesesDuracao !== null">
-              · {{ String(ret.stats.mesesDuracao).replace('.', ',') }} meses
-            </span>
-            <span v-if="ret.stats.custoPorKm !== null" class="text-cyan-300">
-              · R$ {{ ret.stats.custoPorKm.toFixed(3).replace('.', ',') }}/km
-            </span>
-          </p>
-          <p class="text-[11px] text-slate-400">
-            {{ formatIsoDateBr(ret.component.data_instalacao) }} ({{ ret.component.odo_instalacao.toLocaleString('pt-BR') }} km)
-            → {{ formatIsoDateBr(ret.component.data_remocao) }} ({{ ret.component.odo_remocao?.toLocaleString('pt-BR') ?? '—' }} km)
-            <span v-if="ret.component.motivo_troca"> · {{ ret.component.motivo_troca }}</span>
-          </p>
         </div>
       </div>
     </section>
@@ -1493,7 +1497,7 @@ async function handleOpenReceipt(entry: MaintenanceRecord) {
         </p>
       </div>
 
-      <ul v-if="activeOtherParts.length > 0" class="space-y-2.5">
+      <ul v-if="activeOtherParts.length > 0" class="space-y-2.5 lg:space-y-0 lg:grid lg:grid-cols-2 lg:gap-3">
         <li
           v-for="item in activeOtherParts"
           :key="item.component.id"
@@ -1587,23 +1591,25 @@ async function handleOpenReceipt(entry: MaintenanceRecord) {
         <h3 class="text-xs font-extrabold uppercase tracking-wider text-slate-400 px-1">
           Histórico de Durabilidade ({{ retiredOtherParts.length }})
         </h3>
-        <div
-          v-for="ret in retiredOtherParts"
-          :key="ret.component.id"
-          class="rounded-2xl bg-slate-900/70 border border-slate-800 p-3.5 space-y-1 tabular-nums"
-        >
-          <p class="text-sm font-bold text-slate-100">
-            {{ getComponentTypeLabel(ret.component.tipo_componente) }} · {{ ret.component.marca }} {{ ret.component.modelo || '' }}
-          </p>
-          <p class="text-xs font-extrabold text-emerald-300">
-            Durou {{ ret.stats.kmDuracao !== null ? `${ret.stats.kmDuracao.toLocaleString('pt-BR')} km` : '—' }}
-            <span v-if="ret.stats.mesesDuracao !== null">
-              · {{ String(ret.stats.mesesDuracao).replace('.', ',') }} meses
-            </span>
-            <span v-if="ret.stats.custoPorKm !== null" class="text-cyan-300">
-              · R$ {{ ret.stats.custoPorKm.toFixed(3).replace('.', ',') }}/km
-            </span>
-          </p>
+        <div class="space-y-2 lg:space-y-0 lg:grid lg:grid-cols-2 lg:gap-3">
+          <div
+            v-for="ret in retiredOtherParts"
+            :key="ret.component.id"
+            class="rounded-2xl bg-slate-900/70 border border-slate-800 p-3.5 space-y-1 tabular-nums"
+          >
+            <p class="text-sm font-bold text-slate-100">
+              {{ getComponentTypeLabel(ret.component.tipo_componente) }} · {{ ret.component.marca }} {{ ret.component.modelo || '' }}
+            </p>
+            <p class="text-xs font-extrabold text-emerald-300">
+              Durou {{ ret.stats.kmDuracao !== null ? `${ret.stats.kmDuracao.toLocaleString('pt-BR')} km` : '—' }}
+              <span v-if="ret.stats.mesesDuracao !== null">
+                · {{ String(ret.stats.mesesDuracao).replace('.', ',') }} meses
+              </span>
+              <span v-if="ret.stats.custoPorKm !== null" class="text-cyan-300">
+                · R$ {{ ret.stats.custoPorKm.toFixed(3).replace('.', ',') }}/km
+              </span>
+            </p>
+          </div>
         </div>
       </div>
     </section>
@@ -1655,7 +1661,7 @@ async function handleOpenReceipt(entry: MaintenanceRecord) {
       </div>
 
       <!-- Modo edição de regras -->
-      <ul v-else-if="showPlanRulesEditor" class="space-y-2.5">
+      <ul v-else-if="showPlanRulesEditor" class="space-y-2.5 lg:space-y-0 lg:grid lg:grid-cols-2 lg:gap-3">
         <li
           v-for="plan in plans"
           :key="plan.id"
@@ -1730,7 +1736,7 @@ async function handleOpenReceipt(entry: MaintenanceRecord) {
       </ul>
 
       <!-- Alertas do plano (Garantia + Fluidos/Motor) -->
-      <ul v-else class="space-y-2.5">
+      <ul v-else class="space-y-2.5 lg:space-y-0 lg:grid lg:grid-cols-2 lg:gap-3">
         <li
           v-for="item in evaluatedPlans"
           :key="item.plan.id"
@@ -1811,7 +1817,7 @@ async function handleOpenReceipt(entry: MaintenanceRecord) {
       <button
         type="button"
         :disabled="!isOnline"
-        class="w-full min-h-12 px-4 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-extrabold text-xs sm:text-sm flex items-center justify-center gap-2 disabled:opacity-45"
+        class="w-full lg:w-auto min-h-12 px-4 lg:px-5 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-extrabold text-xs sm:text-sm flex items-center justify-center gap-2 disabled:opacity-45"
         @click="openCreateDoc"
       >
         <Plus class="w-4 h-4" />
@@ -1829,7 +1835,7 @@ async function handleOpenReceipt(entry: MaintenanceRecord) {
         </p>
       </div>
 
-      <ul v-else class="space-y-2.5">
+      <ul v-else class="space-y-2.5 lg:space-y-0 lg:grid lg:grid-cols-2 lg:gap-3">
         <li
           v-for="item in evaluatedDocs"
           :key="item.document.id"
@@ -1936,7 +1942,7 @@ async function handleOpenReceipt(entry: MaintenanceRecord) {
         Nenhuma revisão ou manutenção registrada para {{ vehicle.apelido }} ainda.
       </div>
 
-      <ul v-else class="space-y-2.5">
+      <ul v-else class="space-y-2.5 lg:space-y-0 lg:grid lg:grid-cols-2 lg:gap-3">
         <li
           v-for="entry in maintenances"
           :key="entry.id"

@@ -199,7 +199,7 @@ function handleNewConversation() {
       <div class="flex items-center gap-2.5 min-w-0">
         <NuxtLink
           to="/"
-          class="min-h-12 min-w-12 rounded-xl bg-slate-900 border border-slate-700 hover:border-cyan-400/60 flex items-center justify-center text-slate-200 shrink-0"
+          class="lg:hidden min-h-12 min-w-12 rounded-xl bg-slate-900 border border-slate-700 hover:border-cyan-400/60 flex items-center justify-center text-slate-200 shrink-0"
           aria-label="Voltar para Abastecer"
         >
           <ArrowLeft class="w-5 h-5" />
@@ -232,7 +232,7 @@ function handleNewConversation() {
 
         <button
           type="button"
-          class="min-h-11 px-2.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition"
+          class="lg:hidden min-h-11 px-2.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition"
           :class="
             showHistory
               ? 'bg-cyan-500/15 border-cyan-400 text-cyan-200'
@@ -270,216 +270,222 @@ function handleNewConversation() {
       </p>
     </div>
 
-    <!-- Painel de histórico salvo no Supabase -->
-    <section
-      v-if="showHistory"
-      class="rounded-2xl bg-slate-900 border border-slate-700 p-3.5 space-y-2.5"
-    >
-      <div class="flex items-center justify-between gap-2">
-        <h2 class="text-xs font-bold uppercase tracking-wider text-slate-300">
-          Conversas salvas
-        </h2>
-        <button
-          type="button"
-          class="p-1.5 rounded-lg text-slate-400 hover:text-slate-100"
-          aria-label="Fechar histórico"
-          @click="showHistory = false"
-        >
-          <X class="w-4 h-4" />
-        </button>
-      </div>
-
-      <div v-if="loadingConversations" class="space-y-2">
-        <div class="h-12 rounded-xl bg-slate-950 border border-slate-800 animate-pulse" />
-        <div class="h-12 rounded-xl bg-slate-950 border border-slate-800 animate-pulse" />
-      </div>
-
-      <p v-else-if="conversations.length === 0" class="text-xs text-slate-400 py-2">
-        Nenhuma conversa salva ainda. Envie uma pergunta abaixo para começar.
-      </p>
-
-      <ul v-else class="space-y-1.5 max-h-60 overflow-y-auto">
-        <li
-          v-for="conv in conversations"
-          :key="conv.id"
-          class="rounded-xl border p-2 flex items-center justify-between gap-2 transition"
-          :class="
-            activeConversationId === conv.id
-              ? 'bg-cyan-500/10 border-cyan-400/70'
-              : 'bg-slate-950 border-slate-800'
-          "
-        >
-          <button
-            type="button"
-            class="flex-1 min-w-0 text-left px-1 py-1"
-            @click="handleSelectConversation(conv.id)"
-          >
-            <p class="text-xs font-bold text-slate-100 truncate">
-              {{ conv.titulo }}
-            </p>
-            <p class="text-[11px] text-slate-400 tabular-nums">
-              {{ formatDateTime(conv.updated_at) }}
-            </p>
-          </button>
-
-          <div class="flex items-center gap-1 shrink-0">
-            <button
-              v-if="confirmDeleteConvId === conv.id"
-              type="button"
-              class="min-h-9 px-2.5 rounded-lg bg-red-500 text-slate-950 text-[11px] font-extrabold"
-              @click="deleteConversation(conv.id); confirmDeleteConvId = null"
-            >
-              Excluir
-            </button>
-            <button
-              type="button"
-              class="min-h-9 min-w-9 rounded-lg text-slate-400 hover:text-red-400 flex items-center justify-center"
-              aria-label="Excluir conversa"
-              @click="confirmDeleteConvId = confirmDeleteConvId === conv.id ? null : conv.id"
-            >
-              <Trash2 class="w-4 h-4" />
-            </button>
-          </div>
-        </li>
-      </ul>
-    </section>
-
-    <!-- Carregando mensagens da conversa selecionada -->
-    <div v-if="loadingMessages" class="space-y-3 py-4">
-      <div class="h-14 w-3/4 ml-auto rounded-2xl bg-slate-900 border border-slate-800 animate-pulse" />
-      <div class="h-32 w-5/6 rounded-2xl bg-slate-900 border border-slate-800 animate-pulse" />
-    </div>
-
-    <!-- Estado inicial com sugestões rápidas -->
-    <section
-      v-else-if="messages.length === 0"
-      class="rounded-2xl bg-slate-900 border border-slate-800 p-4 space-y-4"
-    >
-      <div class="flex items-start gap-3">
-        <div class="w-10 h-10 rounded-xl bg-cyan-500/15 border border-cyan-500/30 flex items-center justify-center shrink-0">
-          <Sparkles class="w-5 h-5 text-cyan-400" />
-        </div>
-        <div class="space-y-1">
-          <h2 class="text-sm font-extrabold text-slate-50">
-            O que você quer analisar hoje?
+    <!-- Layout dividido no Desktop (Histórico fixo à esquerda + Chat à direita) -->
+    <div class="space-y-3 lg:space-y-0 lg:grid lg:grid-cols-12 lg:gap-5 lg:items-start">
+      <!-- Painel de histórico salvo no Supabase -->
+      <section
+        :class="showHistory ? 'block' : 'hidden lg:block'"
+        class="lg:col-span-4 xl:col-span-3 lg:sticky lg:top-20 rounded-2xl bg-slate-900 border border-slate-700 p-3.5 space-y-2.5"
+      >
+        <div class="flex items-center justify-between gap-2">
+          <h2 class="text-xs font-bold uppercase tracking-wider text-slate-300">
+            Conversas salvas ({{ conversations.length }})
           </h2>
-          <p class="text-xs text-slate-300 leading-relaxed">
-            Eu consulto os cálculos reais do app (inclusive tanques parciais e falta de painel) e monto um relatório direto para você.
-          </p>
-        </div>
-      </div>
-
-      <div class="space-y-2">
-        <p class="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-          Atalhos em 1 toque
-        </p>
-        <div class="flex flex-col gap-2">
           <button
-            v-for="suggestion in quickPrompts"
-            :key="suggestion"
             type="button"
-            :disabled="!isOnline || sending"
-            class="min-h-11 px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-800 hover:border-cyan-400/70 active:scale-[0.99] text-left text-xs font-semibold text-slate-200 transition disabled:opacity-45"
-            @click="handleSend(suggestion)"
+            class="lg:hidden p-1.5 rounded-lg text-slate-400 hover:text-slate-100"
+            aria-label="Fechar histórico"
+            @click="showHistory = false"
           >
-            {{ suggestion }}
+            <X class="w-4 h-4" />
           </button>
         </div>
-      </div>
-    </section>
 
-    <!-- Lista de mensagens do chat -->
-    <section v-else class="space-y-3">
-      <article
-        v-for="msg in messages"
-        :key="msg.id"
-        class="flex flex-col"
-        :class="msg.role === 'user' ? 'items-end' : 'items-start'"
-      >
-        <div
-          class="max-w-[92%] rounded-2xl px-3.5 py-3 text-sm space-y-1.5"
-          :class="
-            msg.role === 'user'
-              ? 'bg-cyan-400 text-slate-950 font-semibold rounded-br-sm'
-              : 'bg-slate-900 border border-slate-800 text-slate-200 rounded-bl-sm'
-          "
-        >
-          <p v-if="msg.role === 'user'" class="whitespace-pre-wrap leading-relaxed">
-            {{ msg.conteudo }}
-          </p>
-          <!-- eslint-disable-next-line vue/no-v-html -->
-          <div v-else class="space-y-1 text-sm" v-html="renderSafeMarkdown(msg.conteudo)" />
-
-          <div
-            v-if="msg.role === 'assistant' && getMessageTools(msg.ferramentas_usadas).length > 0"
-            class="pt-1.5 border-t border-slate-800/80 flex flex-wrap gap-1"
-          >
-            <span
-              v-for="toolName in getMessageTools(msg.ferramentas_usadas)"
-              :key="toolName"
-              class="px-1.5 py-0.5 rounded bg-slate-950 border border-slate-800 text-[10px] font-semibold text-cyan-300"
-            >
-              {{ formatToolLabel(toolName) }}
-            </span>
-          </div>
+        <div v-if="loadingConversations" class="space-y-2">
+          <div class="h-12 rounded-xl bg-slate-950 border border-slate-800 animate-pulse" />
+          <div class="h-12 rounded-xl bg-slate-950 border border-slate-800 animate-pulse" />
         </div>
 
-        <span class="mt-1 px-1 text-[10px] text-slate-500 tabular-nums">
-          {{ formatDateTime(msg.created_at) }}
-        </span>
-      </article>
+        <p v-else-if="conversations.length === 0" class="text-xs text-slate-400 py-2">
+          Nenhuma conversa salva ainda. Envie uma pergunta ao lado para começar.
+        </p>
 
-      <!-- Indicador de processamento -->
-      <div
-        v-if="sending"
-        class="max-w-[85%] rounded-2xl rounded-bl-sm bg-slate-900 border border-slate-800 px-3.5 py-3 text-xs text-cyan-300 font-semibold flex items-center gap-2"
-      >
-        <LoaderCircle class="w-4 h-4 animate-spin shrink-0" />
-        <span>Calculando dados e montando relatório...</span>
+        <ul v-else class="space-y-1.5 max-h-60 lg:max-h-[calc(100dvh-14rem)] overflow-y-auto">
+          <li
+            v-for="conv in conversations"
+            :key="conv.id"
+            class="rounded-xl border p-2 flex items-center justify-between gap-2 transition"
+            :class="
+              activeConversationId === conv.id
+                ? 'bg-cyan-500/10 border-cyan-400/70'
+                : 'bg-slate-950 border-slate-800'
+            "
+          >
+            <button
+              type="button"
+              class="flex-1 min-w-0 text-left px-1 py-1"
+              @click="handleSelectConversation(conv.id)"
+            >
+              <p class="text-xs font-bold text-slate-100 truncate">
+                {{ conv.titulo }}
+              </p>
+              <p class="text-[11px] text-slate-400 tabular-nums">
+                {{ formatDateTime(conv.updated_at) }}
+              </p>
+            </button>
+
+            <div class="flex items-center gap-1 shrink-0">
+              <button
+                v-if="confirmDeleteConvId === conv.id"
+                type="button"
+                class="min-h-9 px-2.5 rounded-lg bg-red-500 text-slate-950 text-[11px] font-extrabold"
+                @click="deleteConversation(conv.id); confirmDeleteConvId = null"
+              >
+                Excluir
+              </button>
+              <button
+                type="button"
+                class="min-h-9 min-w-9 rounded-lg text-slate-400 hover:text-red-400 flex items-center justify-center"
+                aria-label="Excluir conversa"
+                @click="confirmDeleteConvId = confirmDeleteConvId === conv.id ? null : conv.id"
+              >
+                <Trash2 class="w-4 h-4" />
+              </button>
+            </div>
+          </li>
+        </ul>
+      </section>
+
+      <!-- Área principal do chat -->
+      <div class="lg:col-span-8 xl:col-span-9 flex flex-col gap-3 min-w-0">
+        <!-- Carregando mensagens da conversa selecionada -->
+        <div v-if="loadingMessages" class="space-y-3 py-4">
+          <div class="h-14 w-3/4 ml-auto rounded-2xl bg-slate-900 border border-slate-800 animate-pulse" />
+          <div class="h-32 w-5/6 rounded-2xl bg-slate-900 border border-slate-800 animate-pulse" />
+        </div>
+
+        <!-- Estado inicial com sugestões rápidas -->
+        <section
+          v-else-if="messages.length === 0"
+          class="rounded-2xl bg-slate-900 border border-slate-800 p-4 space-y-4"
+        >
+          <div class="flex items-start gap-3">
+            <div class="w-10 h-10 rounded-xl bg-cyan-500/15 border border-cyan-500/30 flex items-center justify-center shrink-0">
+              <Sparkles class="w-5 h-5 text-cyan-400" />
+            </div>
+            <div class="space-y-1">
+              <h2 class="text-sm font-extrabold text-slate-50">
+                O que você quer analisar hoje?
+              </h2>
+              <p class="text-xs text-slate-300 leading-relaxed">
+                Eu consulto os cálculos reais do app (inclusive tanques parciais e falta de painel) e monto um relatório direto para você.
+              </p>
+            </div>
+          </div>
+
+          <div class="space-y-2">
+            <p class="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+              Atalhos em 1 toque
+            </p>
+            <div class="flex flex-col gap-2 lg:grid lg:grid-cols-2">
+              <button
+                v-for="suggestion in quickPrompts"
+                :key="suggestion"
+                type="button"
+                :disabled="!isOnline || sending"
+                class="min-h-11 px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-800 hover:border-cyan-400/70 active:scale-[0.99] text-left text-xs font-semibold text-slate-200 transition disabled:opacity-45"
+                @click="handleSend(suggestion)"
+              >
+                {{ suggestion }}
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <!-- Lista de mensagens do chat -->
+        <section v-else class="space-y-3">
+          <article
+            v-for="msg in messages"
+            :key="msg.id"
+            class="flex flex-col"
+            :class="msg.role === 'user' ? 'items-end' : 'items-start'"
+          >
+            <div
+              class="max-w-[92%] lg:max-w-[82%] rounded-2xl px-3.5 py-3 text-sm space-y-1.5"
+              :class="
+                msg.role === 'user'
+                  ? 'bg-cyan-400 text-slate-950 font-semibold rounded-br-sm'
+                  : 'bg-slate-900 border border-slate-800 text-slate-200 rounded-bl-sm'
+              "
+            >
+              <p v-if="msg.role === 'user'" class="whitespace-pre-wrap leading-relaxed">
+                {{ msg.conteudo }}
+              </p>
+              <!-- eslint-disable-next-line vue/no-v-html -->
+              <div v-else class="space-y-1 text-sm" v-html="renderSafeMarkdown(msg.conteudo)" />
+
+              <div
+                v-if="msg.role === 'assistant' && getMessageTools(msg.ferramentas_usadas).length > 0"
+                class="pt-1.5 border-t border-slate-800/80 flex flex-wrap gap-1"
+              >
+                <span
+                  v-for="toolName in getMessageTools(msg.ferramentas_usadas)"
+                  :key="toolName"
+                  class="px-1.5 py-0.5 rounded bg-slate-950 border border-slate-800 text-[10px] font-semibold text-cyan-300"
+                >
+                  {{ formatToolLabel(toolName) }}
+                </span>
+              </div>
+            </div>
+
+            <span class="mt-1 px-1 text-[10px] text-slate-500 tabular-nums">
+              {{ formatDateTime(msg.created_at) }}
+            </span>
+          </article>
+
+          <!-- Indicador de processamento -->
+          <div
+            v-if="sending"
+            class="max-w-[85%] rounded-2xl rounded-bl-sm bg-slate-900 border border-slate-800 px-3.5 py-3 text-xs text-cyan-300 font-semibold flex items-center gap-2"
+          >
+            <LoaderCircle class="w-4 h-4 animate-spin shrink-0" />
+            <span>Calculando dados e montando relatório...</span>
+          </div>
+        </section>
+
+        <!-- Mensagem de erro -->
+        <div
+          v-if="error && !schemaMissing"
+          class="rounded-xl bg-red-500/15 border border-red-500/40 px-3.5 py-2.5 text-xs text-red-200 space-y-1.5"
+        >
+          <p>{{ error }}</p>
+          <NuxtLink
+            v-if="error.toLowerCase().includes('limite diário')"
+            to="/apoiar"
+            class="inline-flex items-center gap-1 font-extrabold text-amber-300 hover:text-amber-200 underline"
+          >
+            Apoiar o projeto e liberar Plano Pro (40 OCR / 60 Chat) →
+          </NuxtLink>
+        </div>
+
+        <!-- Barra de envio -->
+        <form
+          class="sticky bottom-20 lg:bottom-4 z-20 rounded-2xl bg-slate-900/95 backdrop-blur border border-slate-700 p-2 flex items-end gap-2 shadow-xl"
+          @submit.prevent="handleSend()"
+        >
+          <textarea
+            v-model="promptText"
+            rows="1"
+            maxlength="2000"
+            :disabled="!isOnline || sending"
+            placeholder="Pergunte sobre média, gastos, postos..."
+            class="flex-1 min-h-12 max-h-28 px-3 py-3 rounded-xl bg-slate-950 border border-slate-800 text-sm text-slate-50 placeholder:text-slate-500 focus:outline-none focus:border-cyan-400 resize-none disabled:opacity-50"
+            @keydown="handleTextareaKeydown"
+          />
+          <button
+            type="submit"
+            :disabled="!isOnline || sending || !promptText.trim()"
+            class="min-h-12 min-w-12 px-3.5 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-extrabold flex items-center justify-center transition disabled:opacity-40 shrink-0"
+            aria-label="Enviar pergunta"
+          >
+            <LoaderCircle v-if="sending" class="w-5 h-5 animate-spin" />
+            <Send v-else class="w-5 h-5" />
+          </button>
+        </form>
+
+        <div ref="messagesEndRef" />
       </div>
-    </section>
-
-    <!-- Mensagem de erro -->
-    <div
-      v-if="error && !schemaMissing"
-      class="rounded-xl bg-red-500/15 border border-red-500/40 px-3.5 py-2.5 text-xs text-red-200 space-y-1.5"
-    >
-      <p>{{ error }}</p>
-      <NuxtLink
-        v-if="error.toLowerCase().includes('limite diário')"
-        to="/apoiar"
-        class="inline-flex items-center gap-1 font-extrabold text-amber-300 hover:text-amber-200 underline"
-      >
-        Apoiar o projeto e liberar Plano Pro (40 OCR / 60 Chat) →
-      </NuxtLink>
     </div>
-
-    <!-- Barra de envio -->
-    <form
-      class="sticky bottom-20 z-20 rounded-2xl bg-slate-900/95 backdrop-blur border border-slate-700 p-2 flex items-end gap-2 shadow-xl"
-      @submit.prevent="handleSend()"
-    >
-      <textarea
-        v-model="promptText"
-        rows="1"
-        maxlength="2000"
-        :disabled="!isOnline || sending"
-        placeholder="Pergunte sobre média, gastos, postos..."
-        class="flex-1 min-h-12 max-h-28 px-3 py-3 rounded-xl bg-slate-950 border border-slate-800 text-sm text-slate-50 placeholder:text-slate-500 focus:outline-none focus:border-cyan-400 resize-none disabled:opacity-50"
-        @keydown="handleTextareaKeydown"
-      />
-      <button
-        type="submit"
-        :disabled="!isOnline || sending || !promptText.trim()"
-        class="min-h-12 min-w-12 px-3.5 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-extrabold flex items-center justify-center transition disabled:opacity-40 shrink-0"
-        aria-label="Enviar pergunta"
-      >
-        <LoaderCircle v-if="sending" class="w-5 h-5 animate-spin" />
-        <Send v-else class="w-5 h-5" />
-      </button>
-    </form>
-
-    <div ref="messagesEndRef" />
   </div>
 </template>
 

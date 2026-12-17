@@ -240,7 +240,7 @@ async function handleDeleteRemote(photo: TripPhotoRecord) {
     </div>
 
     <!-- Grade de fotos -->
-    <div v-else class="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+    <div v-else class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5 lg:gap-3">
       <!-- Pendentes offline -->
       <button
         v-for="pending in pendingItems"

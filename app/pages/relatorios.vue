@@ -80,7 +80,7 @@ const priceBadgeText = computed(() => {
     <div class="flex items-center gap-3">
       <NuxtLink
         to="/"
-        class="min-h-12 min-w-12 rounded-xl bg-slate-900 border border-slate-700 hover:border-cyan-400/60 flex items-center justify-center text-slate-200 shrink-0"
+        class="lg:hidden min-h-12 min-w-12 rounded-xl bg-slate-900 border border-slate-700 hover:border-cyan-400/60 flex items-center justify-center text-slate-200 shrink-0"
         aria-label="Voltar para Abastecer"
       >
         <ArrowLeft class="w-5 h-5" />
@@ -131,7 +131,7 @@ const priceBadgeText = computed(() => {
       </div>
 
       <!-- Barra de filtros rápidos horizontais (mobile-first) -->
-      <section class="space-y-2">
+      <section class="space-y-2 lg:space-y-0 lg:flex lg:items-center lg:justify-between lg:gap-4">
         <div class="flex items-center gap-1.5 overflow-x-auto pb-1">
           <Calendar class="w-4 h-4 text-slate-400 shrink-0 mr-1" />
           <button
@@ -192,7 +192,7 @@ const priceBadgeText = computed(() => {
       />
 
       <!-- Bloco B: Custos & Ritmo de Uso (estilo Drivvo) -->
-      <section class="grid grid-cols-2 gap-2.5">
+      <section class="grid grid-cols-2 lg:grid-cols-4 gap-2.5 lg:gap-3">
         <div class="rounded-2xl bg-slate-900 border border-slate-800 p-3.5">
           <p class="text-[11px] font-bold uppercase tracking-wide text-slate-400">
             Custo por km
@@ -250,53 +250,56 @@ const priceBadgeText = computed(() => {
         </div>
       </section>
 
-      <!-- Gráfico 1: Evolução do Consumo (km/L) -->
-      <ChartsMobileLineChart
-        title="Evolução do Consumo (km/L)"
-        unit="km/L"
-        accent="cyan"
-        :points="analytics.consumptionSeries"
-        :average="analytics.mediaKmPorL"
-        :decimals="2"
-      />
+      <!-- Grade de 4 Gráficos no Desktop -->
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <!-- Gráfico 1: Evolução do Consumo (km/L) -->
+        <ChartsMobileLineChart
+          title="Evolução do Consumo (km/L)"
+          unit="km/L"
+          accent="cyan"
+          :points="analytics.consumptionSeries"
+          :average="analytics.mediaKmPorL"
+          :decimals="2"
+        />
 
-      <!-- Gráfico 2: Visão Mensal Multiuso (R$ | Litros | km) -->
-      <ChartsMobileBarChart
-        title="Visão Mensal (Gasto, Litros e Rodagem)"
-        :items="analytics.monthlySeries"
-      />
+        <!-- Gráfico 2: Visão Mensal Multiuso (R$ | Litros | km) -->
+        <ChartsMobileBarChart
+          title="Visão Mensal (Gasto, Litros e Rodagem)"
+          :items="analytics.monthlySeries"
+        />
 
-      <!-- Gráfico 3: Evolução do Preço por Litro (R$/L) -->
-      <ChartsMobileLineChart
-        title="Preço por Litro (R$/L)"
-        unit="/ L"
-        prefix="R$ "
-        accent="emerald"
-        :points="analytics.priceSeries"
-        :average="analytics.avgPricePerLiter"
-        :decimals="3"
-        :badge-text="priceBadgeText"
-      />
+        <!-- Gráfico 3: Evolução do Preço por Litro (R$/L) -->
+        <ChartsMobileLineChart
+          title="Preço por Litro (R$/L)"
+          unit="/ L"
+          prefix="R$ "
+          accent="emerald"
+          :points="analytics.priceSeries"
+          :average="analytics.avgPricePerLiter"
+          :decimals="3"
+          :badge-text="priceBadgeText"
+        />
 
-      <!-- Gráfico 4: Custo por km (R$/km) -->
-      <ChartsMobileLineChart
-        title="Custo por km Rodado (R$/km)"
-        unit="/ km"
-        prefix="R$ "
-        accent="amber"
-        :points="analytics.costPerKmSeries"
-        :average="analytics.custoMedioPorKm"
-        :decimals="2"
-      />
+        <!-- Gráfico 4: Custo por km (R$/km) -->
+        <ChartsMobileLineChart
+          title="Custo por km Rodado (R$/km)"
+          unit="/ km"
+          prefix="R$ "
+          accent="amber"
+          :points="analytics.costPerKmSeries"
+          :average="analytics.custoMedioPorKm"
+          :decimals="2"
+        />
+      </div>
 
       <!-- Bloco C: Recordes & Extremos -->
       <AnalyticsRecordsGrid :records="analytics.records" />
 
-      <!-- Bloco D: Comparativo por Combustível -->
-      <AnalyticsFuelComparison :items="analytics.fuelBreakdown" />
-
-      <!-- Bloco E: Ranking de Postos -->
-      <AnalyticsStationsRanking :stations="analytics.stationRanking" />
+      <!-- Blocos D & E: Comparativo por Combustível + Ranking de Postos -->
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
+        <AnalyticsFuelComparison :items="analytics.fuelBreakdown" />
+        <AnalyticsStationsRanking :stations="analytics.stationRanking" />
+      </div>
     </template>
   </div>
 </template>

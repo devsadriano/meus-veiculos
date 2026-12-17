@@ -1,30 +1,22 @@
 <script setup lang="ts">
-import { Fuel, Map, Warehouse } from 'lucide-vue-next'
+import { APP_NAV_ICON_MAP } from '~/utils/appNavIcons'
+import { PRIMARY_NAV_ITEMS, isNavRouteActive } from '~/utils/appNavigation'
 
 const route = useRoute()
 
-const tabs = [
-  { label: 'Abastecer', to: '/', icon: Fuel, soon: false },
-  { label: 'Viagem', to: '/viagem', icon: Map, soon: false },
-  { label: 'Garagem', to: '/garagem', icon: Warehouse, soon: false },
-] as const
-
 function isActive(path: string): boolean {
-  if (path === '/') {
-    return route.path === '/'
-  }
-  return route.path.startsWith(path)
+  return isNavRouteActive(route.path, path)
 }
 </script>
 
 <template>
   <nav
-    class="fixed bottom-0 inset-x-0 z-30 bg-slate-950/95 backdrop-blur border-t border-slate-800 pb-safe"
+    class="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-slate-950/95 backdrop-blur border-t border-slate-800 pb-safe"
     aria-label="Navegação principal"
   >
     <div class="w-full max-w-lg mx-auto grid grid-cols-3">
       <NuxtLink
-        v-for="tab in tabs"
+        v-for="tab in PRIMARY_NAV_ITEMS"
         :key="tab.to"
         :to="tab.to"
         class="relative min-h-14.5 py-1.5 flex flex-col items-center justify-center gap-0.5 text-xs font-semibold transition"
@@ -35,7 +27,7 @@ function isActive(path: string): boolean {
           class="absolute top-0 inset-x-6 h-0.5 rounded-full bg-cyan-400"
         />
         <div class="relative flex items-center justify-center">
-          <component :is="tab.icon" class="w-5 h-5" />
+          <component :is="APP_NAV_ICON_MAP[tab.icon]" class="w-5 h-5" />
           <span
             v-if="tab.soon"
             class="ml-1 px-1.5 py-0.5 rounded bg-slate-800 text-amber-300 text-[9px] font-bold uppercase tracking-wide"
