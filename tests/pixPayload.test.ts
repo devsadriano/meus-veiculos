@@ -5,6 +5,7 @@ import {
   buildSupportWhatsappUrl,
   computeCrc16Ccitt,
   computeProDaysRemaining,
+  formatBrlCurrencyInput,
 } from '../app/utils/pixPayload'
 
 describe('pixPayload', () => {
@@ -109,6 +110,21 @@ describe('pixPayload', () => {
     expect(computeProDaysRemaining('2026-12-22T23:59:00Z', now)).toBe(5)
     expect(computeProDaysRemaining('2026-12-16T00:00:00Z', now)).toBe(-1)
     expect(computeProDaysRemaining(null, now)).toBeNull()
+  })
+
+  it('formata digitação em centavos para máscara monetária em reais', () => {
+    expect(formatBrlCurrencyInput('')).toEqual({ formatted: '', amount: 0 })
+    expect(formatBrlCurrencyInput('000')).toEqual({ formatted: '', amount: 0 })
+    expect(formatBrlCurrencyInput('3')).toEqual({ formatted: '0,03', amount: 0.03 })
+    expect(formatBrlCurrencyInput('3000')).toEqual({ formatted: '30,00', amount: 30 })
+    expect(formatBrlCurrencyInput('R$ 1.250,50')).toEqual({
+      formatted: '1.250,50',
+      amount: 1250.5,
+    })
+    expect(formatBrlCurrencyInput('9999999999')).toEqual({
+      formatted: '999.999,99',
+      amount: 999999.99,
+    })
   })
 })
 

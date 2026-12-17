@@ -18,6 +18,7 @@ import {
   buildPixPayload,
   buildSupportWhatsappUrl,
   computeProDaysRemaining,
+  formatBrlCurrencyInput,
   type SupportTier,
 } from '~/utils/pixPayload'
 
@@ -34,7 +35,8 @@ const {
 } = useUserProfile()
 
 const selectedTierId = ref<string>('oficial')
-const customAmountStr = ref('25')
+const customAmountStr = ref('25,00')
+const customAmountValue = ref<number>(25)
 const qrDataUrl = ref<string | null>(null)
 const qrError = ref<string | null>(null)
 const copiedPix = ref(false)
@@ -57,12 +59,19 @@ const effectiveAmount = computed<number>(() => {
   if (selectedTier.value) {
     return selectedTier.value.amount
   }
-  const normalized = Number(customAmountStr.value.replace(',', '.'))
-  if (!Number.isFinite(normalized) || normalized < 2) {
-    return 0
-  }
-  return Math.round(normalized * 100) / 100
+  return customAmountValue.value >= 2 ? customAmountValue.value : 0
 })
+
+function handleCustomAmountInput(event: Event) {
+  const target = event.target as HTMLInputElement | null
+  if (!target) {
+    return
+  }
+  const next = formatBrlCurrencyInput(target.value)
+  customAmountStr.value = next.formatted
+  customAmountValue.value = next.amount
+  target.value = next.formatted
+}
 
 const activeLabel = computed(() => {
   if (selectedTier.value) {
@@ -152,8 +161,13 @@ async function handleCopyPix() {
   }
 }
 
+const brlCurrencyFormatter = new Intl.NumberFormat('pt-BR', {
+  style: 'currency',
+  currency: 'BRL',
+})
+
 function formatBrl(val: number): string {
-  return `R$ ${val.toFixed(2).replace('.', ',')}`
+  return brlCurrencyFormatter.format(val)
 }
 </script>
 
@@ -345,11 +359,13 @@ function formatBrl(val: number): string {
         <div v-if="selectedTierId === 'custom'" class="flex items-center gap-2">
           <span class="text-sm font-bold text-slate-300">R$</span>
           <input
-            v-model="customAmountStr"
+            :value="customAmountStr"
             type="text"
-            inputmode="decimal"
-            placeholder="25,00"
+            inputmode="numeric"
+            placeholder="0,00"
             class="flex-1 min-h-11 px-3 rounded-xl bg-slate-900 border border-slate-700 text-sm font-bold text-slate-50 tabular-nums focus:outline-none focus:border-cyan-400"
+            @input="handleCustomAmountInput"
+            @click.stop
           />
         </div>
       </div>

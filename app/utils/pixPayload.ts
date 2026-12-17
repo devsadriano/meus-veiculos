@@ -144,7 +144,10 @@ export function buildSupportWhatsappUrl(params: {
     return null
   }
   const normalizedPhone = digits.startsWith('55') ? digits : `55${digits}`
-  const formattedAmount = params.amount.toFixed(2).replace('.', ',')
+  const formattedAmount = new Intl.NumberFormat('pt-BR', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(params.amount)
   const identity = [params.userName?.trim(), params.userEmail?.trim()]
     .filter(Boolean)
     .join(' - ')
@@ -156,6 +159,27 @@ export function buildSupportWhatsappUrl(params: {
   ].filter(Boolean)
 
   return `https://wa.me/${normalizedPhone}?text=${encodeURIComponent(lines.join('\n'))}`
+}
+
+const brlInputNumberFormatter = new Intl.NumberFormat('pt-BR', {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+})
+
+/**
+ * Formata entrada digitada em centavos para máscara monetária pt-BR (ex.: "3000" -> "30,00").
+ */
+export function formatBrlCurrencyInput(raw: string): { formatted: string; amount: number } {
+  const digits = raw.replace(/\D/g, '').slice(0, 8)
+  const cents = digits ? Number.parseInt(digits, 10) : 0
+  if (!Number.isFinite(cents) || cents <= 0) {
+    return { formatted: '', amount: 0 }
+  }
+  const amount = Math.round(cents) / 100
+  return {
+    formatted: brlInputNumberFormatter.format(amount),
+    amount,
+  }
 }
 
 export function computeProDaysRemaining(
