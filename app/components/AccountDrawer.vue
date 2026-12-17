@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { BarChart3, ChevronRight, Fuel, LogOut, ShieldCheck, Sparkles, User, UserCog, Warehouse, X } from 'lucide-vue-next'
+import { BarChart3, BookOpen, ChevronRight, Fuel, LogOut, ShieldCheck, Sparkles, User, UserCog, Warehouse, X } from 'lucide-vue-next'
 
 const isOpen = defineModel<boolean>({ required: true })
 
@@ -42,6 +42,12 @@ const navItems = [
     subtitle: 'Nome, e-mail, senha e desativação',
     to: '/conta',
     icon: UserCog,
+  },
+  {
+    label: 'Manual de Uso',
+    subtitle: 'Guia completo do app e PDF',
+    to: '/manual',
+    icon: BookOpen,
   },
   {
     label: 'Garagem',

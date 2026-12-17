@@ -2,7 +2,9 @@
 import {
   AlertTriangle,
   ArrowLeft,
+  BookOpen,
   CheckCircle2,
+  ChevronRight,
   KeyRound,
   LogOut,
   Mail,
@@ -460,7 +462,28 @@ async function handleDeactivate() {
       </form>
     </section>
 
-    <!-- Cartão 4: Logoff -->
+    <!-- Cartão 4: Manual de Uso & PDF -->
+    <NuxtLink
+      to="/manual"
+      class="rounded-2xl bg-slate-900 border border-slate-800 hover:border-cyan-400/60 p-4 flex items-center justify-between gap-3 transition"
+    >
+      <div class="flex items-center gap-3 min-w-0">
+        <div class="w-10 h-10 rounded-xl bg-cyan-500/15 border border-cyan-400/35 flex items-center justify-center shrink-0">
+          <BookOpen class="w-5 h-5 text-cyan-400" />
+        </div>
+        <div class="min-w-0">
+          <p class="text-sm font-extrabold text-slate-50 truncate">
+            Manual de Uso &amp; PDF
+          </p>
+          <p class="text-xs text-slate-400 truncate">
+            Guia completo do sistema com download em PDF
+          </p>
+        </div>
+      </div>
+      <ChevronRight class="w-4 h-4 text-cyan-400 shrink-0" />
+    </NuxtLink>
+
+    <!-- Cartão 5: Logoff -->
     <section class="rounded-2xl bg-slate-900 border border-slate-800 p-4 space-y-3">
       <button
         type="button"
