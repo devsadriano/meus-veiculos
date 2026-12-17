@@ -2,6 +2,7 @@
 import {
   AlertTriangle,
   ArrowLeft,
+  Award,
   Ban,
   CheckCircle2,
   Crown,
@@ -102,6 +103,45 @@ async function handleTogglePlan(target: AdminUserRow) {
   } catch {
     // Erro tratado em error ref
   }
+}
+
+async function handleGrantProDays(target: AdminUserRow, days: number, grantBadge: boolean) {
+  feedbackMsg.value = null
+  pendingConfirm.value = null
+  try {
+    await updateUserAccount(target.id, {
+      addProDays: days,
+      apoiadorOficial: grantBadge ? true : undefined,
+    })
+    feedbackMsg.value = `+${days} dias de Plano Pro adicionados para ${target.nome}${grantBadge ? ' (com selo Apoiador Oficial)' : ''}.`
+  } catch {
+    // Erro tratado em error ref
+  }
+}
+
+async function handleToggleOfficialBadge(target: AdminUserRow) {
+  feedbackMsg.value = null
+  pendingConfirm.value = null
+  const nextBadge = !Boolean(target.apoiadorOficial)
+  try {
+    await updateUserAccount(target.id, { apoiadorOficial: nextBadge })
+    feedbackMsg.value = nextBadge
+      ? `Selo Apoiador Oficial ativado para ${target.nome}.`
+      : `Selo Apoiador Oficial removido de ${target.nome}.`
+  } catch {
+    // Erro tratado em error ref
+  }
+}
+
+function formatShortDate(iso: string | null | undefined): string | null {
+  if (!iso) {
+    return null
+  }
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) {
+    return null
+  }
+  return new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short' }).format(date)
 }
 
 async function handleActivate(target: AdminUserRow) {
@@ -286,7 +326,7 @@ useHead({
               {{ overview.proUsers }} Pro
             </p>
             <p class="text-[11px] text-slate-400 tabular-nums">
-              {{ overview.freeUsers }} Grátis · {{ overview.adminUsers }} Admin
+              {{ overview.freeUsers }} Grátis · {{ overview.supportersCount ?? 0 }} Apoiador(es)
             </p>
           </div>
 
@@ -457,6 +497,13 @@ useHead({
 
                 <div class="flex flex-wrap items-center gap-1.5">
                   <span
+                    v-if="u.apoiadorOficial"
+                    class="px-2 py-0.5 rounded-md border bg-amber-500/15 border-amber-400/50 text-amber-300 text-[11px] font-extrabold uppercase inline-flex items-center gap-1"
+                  >
+                    <Award class="w-3 h-3" />
+                    Apoiador Oficial
+                  </span>
+                  <span
                     v-if="u.isAdmin"
                     class="px-2 py-0.5 rounded-md border bg-emerald-500/15 border-emerald-400/50 text-emerald-300 text-[11px] font-extrabold uppercase"
                   >
@@ -471,6 +518,12 @@ useHead({
                     "
                   >
                     {{ u.plano === 'pro' ? 'Pro' : 'Grátis' }}
+                    <template v-if="u.plano === 'pro' && formatShortDate(u.proAte)">
+                      · até {{ formatShortDate(u.proAte) }}
+                    </template>
+                    <template v-else-if="u.proExpired && formatShortDate(u.proAte)">
+                      (Expirou {{ formatShortDate(u.proAte) }})
+                    </template>
                   </span>
                   <span
                     class="px-2 py-0.5 rounded-md border text-[11px] font-bold"
@@ -537,10 +590,43 @@ useHead({
                 <button
                   type="button"
                   :disabled="updatingUserId === u.id"
+                  class="min-h-10 px-3 rounded-xl bg-amber-500/15 border border-amber-400/45 hover:bg-amber-500/25 text-xs font-extrabold text-amber-200 transition disabled:opacity-50"
+                  @click="handleGrantProDays(u, 30, false)"
+                >
+                  +30d Pro
+                </button>
+                <button
+                  type="button"
+                  :disabled="updatingUserId === u.id"
+                  class="min-h-10 px-3 rounded-xl bg-amber-500/15 border border-amber-400/45 hover:bg-amber-500/25 text-xs font-extrabold text-amber-200 transition disabled:opacity-50"
+                  @click="handleGrantProDays(u, 90, true)"
+                >
+                  +90d Pro + Selo
+                </button>
+                <button
+                  type="button"
+                  :disabled="updatingUserId === u.id"
+                  class="min-h-10 px-3 rounded-xl bg-amber-500/15 border border-amber-400/45 hover:bg-amber-500/25 text-xs font-extrabold text-amber-200 transition disabled:opacity-50"
+                  @click="handleGrantProDays(u, 365, true)"
+                >
+                  +1 ano Pro + Selo
+                </button>
+                <button
+                  type="button"
+                  :disabled="updatingUserId === u.id"
+                  class="min-h-10 px-3 rounded-xl bg-slate-900 border border-slate-700 hover:border-amber-400/60 text-xs font-bold text-slate-200 transition disabled:opacity-50 inline-flex items-center gap-1"
+                  @click="handleToggleOfficialBadge(u)"
+                >
+                  <Award class="w-3.5 h-3.5 text-amber-300" />
+                  {{ u.apoiadorOficial ? 'Remover Selo' : 'Dar Selo' }}
+                </button>
+                <button
+                  type="button"
+                  :disabled="updatingUserId === u.id"
                   class="min-h-10 px-3 rounded-xl bg-slate-900 border border-slate-700 hover:border-amber-400/60 text-xs font-bold text-slate-200 transition disabled:opacity-50"
                   @click="handleTogglePlan(u)"
                 >
-                  {{ u.plano === 'pro' ? 'Mudar para Grátis' : 'Promover para Pro' }}
+                  {{ u.plano === 'pro' ? 'Mudar para Grátis' : 'Pro Vitalício' }}
                 </button>
 
                 <button

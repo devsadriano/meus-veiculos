@@ -442,9 +442,16 @@ function handleNewConversation() {
     <!-- Mensagem de erro -->
     <div
       v-if="error && !schemaMissing"
-      class="rounded-xl bg-red-500/15 border border-red-500/40 px-3.5 py-2.5 text-xs text-red-200"
+      class="rounded-xl bg-red-500/15 border border-red-500/40 px-3.5 py-2.5 text-xs text-red-200 space-y-1.5"
     >
-      {{ error }}
+      <p>{{ error }}</p>
+      <NuxtLink
+        v-if="error.toLowerCase().includes('limite diário')"
+        to="/apoiar"
+        class="inline-flex items-center gap-1 font-extrabold text-amber-300 hover:text-amber-200 underline"
+      >
+        Apoiar o projeto e liberar Plano Pro (40 OCR / 60 Chat) →
+      </NuxtLink>
     </div>
 
     <!-- Barra de envio -->

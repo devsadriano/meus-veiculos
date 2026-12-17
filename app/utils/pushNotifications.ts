@@ -331,3 +331,50 @@ export function buildVehicleAlertCandidates(params: {
   return candidates
 }
 
+export interface ProExpirationAlertCandidate {
+  dedupeKey: string
+  title: string
+  message: string
+  url: string
+  tag: string
+}
+
+export function buildProExpirationAlertCandidate(params: {
+  userId: string
+  proAteIso: string | null | undefined
+  todayIso: string
+}): ProExpirationAlertCandidate | null {
+  if (!params.proAteIso || typeof params.proAteIso !== 'string') {
+    return null
+  }
+  const proDate = params.proAteIso.slice(0, 10)
+  const diasRestantes = diffDaysIso(params.todayIso, proDate)
+  if (diasRestantes === null) {
+    return null
+  }
+
+  if (diasRestantes >= 1 && diasRestantes <= 5) {
+    return {
+      dedupeKey: `pro_expiring:${params.userId}:${proDate}`,
+      title: `Seu Plano Pro encerra em ${diasRestantes} dia${diasRestantes === 1 ? '' : 's'}`,
+      message:
+        'Se o Meus Veículos continua te ajudando, renove seu apoio para manter 40 leituras de foto e 60 consultas de IA por dia.',
+      url: '/apoiar',
+      tag: `pro-expiring-${proDate}`,
+    }
+  }
+
+  if (diasRestantes < 0 && diasRestantes >= -3) {
+    return {
+      dedupeKey: `pro_expired:${params.userId}:${proDate}`,
+      title: 'Seu período Plano Pro foi encerrado',
+      message:
+        'Sua conta voltou para o Plano Grátis (seus veículos e dados continuam salvos). Toque aqui se quiser renovar o apoio.',
+      url: '/apoiar',
+      tag: `pro-expired-${proDate}`,
+    }
+  }
+
+  return null
+}
+

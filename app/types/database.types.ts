@@ -736,33 +736,39 @@ export type Database = {
       }
       perfis: {
         Row: {
+          apoiador_oficial: boolean
           created_at: string
           desativada_em: string | null
           id: string
           is_admin: boolean
           nome: string | null
           plano: string
+          pro_ate: string | null
           status: string
           updated_at: string
         }
         ComputedFields: never
         Insert: {
+          apoiador_oficial?: boolean
           created_at?: string
           desativada_em?: string | null
           id: string
           is_admin?: boolean
           nome?: string | null
           plano?: string
+          pro_ate?: string | null
           status?: string
           updated_at?: string
         }
         Update: {
+          apoiador_oficial?: boolean
           created_at?: string
           desativada_em?: string | null
           id?: string
           is_admin?: boolean
           nome?: string | null
           plano?: string
+          pro_ate?: string | null
           status?: string
           updated_at?: string
         }
@@ -1164,6 +1170,9 @@ export type Database = {
       }
       admin_update_user_account: {
         Args: {
+          p_add_pro_days?: number | null
+          p_apoiador_oficial?: boolean | null
+          p_clear_pro_expiration?: boolean
           p_is_admin?: boolean | null
           p_plano?: string | null
           p_status?: string | null

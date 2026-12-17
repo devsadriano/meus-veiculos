@@ -12,6 +12,7 @@ import {
   Droplets,
   Fuel,
   Gauge,
+  Heart,
   Image as ImageIcon,
   Pencil,
   Plus,
@@ -19,6 +20,7 @@ import {
   ShieldCheck,
   Warehouse,
   Wrench,
+  X,
 } from 'lucide-vue-next'
 import { getFuelTypeLabel, type FuelEntryRecord } from '~/utils/fuelCalculations'
 import {
@@ -37,7 +39,7 @@ import {
 } from '~/utils/vehicleLifecycle'
 
 const { activeVehicle, initialized: vehiclesInitialized } = useActiveVehicle()
-const { isAdmin } = useUserProfile()
+const { isAdmin, effectivePlan } = useUserProfile()
 const { trips, activeTrip, fetchTrips } = useTrips()
 const { plans: maintPlans, maintenances, fetchMaintenance } = useMaintenance()
 const {
@@ -139,6 +141,44 @@ const editingOdoEntry = ref<FuelEntryRecord | null>(null)
 const viewingPhotosEntry = ref<FuelEntryRecord | null>(null)
 const feedbackBanner = ref<{ kind: 'success' | 'offline'; text: string } | null>(null)
 const historySortOrder = ref<'desc' | 'asc'>('desc')
+
+const SUPPORT_BANNER_DISMISS_KEY = 'meus_veiculos:support_banner_dismissed_at'
+const SUPPORT_BANNER_COOLDOWN_MS = 30 * 86_400_000
+const supportBannerDismissed = ref(false)
+
+onMounted(() => {
+  if (!import.meta.client) {
+    return
+  }
+  try {
+    const raw = localStorage.getItem(SUPPORT_BANNER_DISMISS_KEY)
+    const dismissedAt = raw ? Number(raw) : 0
+    if (Number.isFinite(dismissedAt) && Date.now() - dismissedAt < SUPPORT_BANNER_COOLDOWN_MS) {
+      supportBannerDismissed.value = true
+    }
+  } catch {
+    // Ignora erro de localStorage
+  }
+})
+
+function dismissSupportBanner() {
+  supportBannerDismissed.value = true
+  if (import.meta.client) {
+    try {
+      localStorage.setItem(SUPPORT_BANNER_DISMISS_KEY, String(Date.now()))
+    } catch {
+      // Ignora erro de localStorage
+    }
+  }
+}
+
+const showSupportBanner = computed(
+  () =>
+    effectivePlan.value === 'free' &&
+    !isAdmin.value &&
+    combinedEntries.value.length >= 3 &&
+    !supportBannerDismissed.value,
+)
 
 const displayedHistory = computed(() => {
   return historySortOrder.value === 'desc' ? historyDescending.value : calculatedItems.value
@@ -528,6 +568,34 @@ async function handleSyncNow() {
           <ChevronRight class="w-4 h-4 text-slate-400" />
         </div>
       </NuxtLink>
+
+      <!-- Banner discreto e fechável de incentivo ao projeto (após 3+ registros no plano free) -->
+      <section
+        v-if="showSupportBanner"
+        class="rounded-2xl bg-slate-900 border border-amber-500/35 p-3.5 flex items-start justify-between gap-2.5"
+      >
+        <NuxtLink to="/apoiar" class="flex items-start gap-2.5 min-w-0 flex-1 group">
+          <div class="w-9 h-9 rounded-xl bg-amber-500/15 border border-amber-400/40 flex items-center justify-center shrink-0 mt-0.5">
+            <Heart class="w-4 h-4 text-amber-300" />
+          </div>
+          <div class="min-w-0 space-y-0.5">
+            <p class="text-xs font-extrabold text-amber-200 group-hover:text-amber-100">
+              O Meus Veículos está te ajudando na estrada?
+            </p>
+            <p class="text-[11px] text-slate-300 leading-snug">
+              Projeto independente sem anúncios. Veja como apoiar os custos de IA e ganhar Plano Pro →
+            </p>
+          </div>
+        </NuxtLink>
+        <button
+          type="button"
+          class="p-1.5 text-slate-400 hover:text-slate-100 shrink-0"
+          aria-label="Dispensar aviso de apoio por 30 dias"
+          @click="dismissSupportBanner"
+        >
+          <X class="w-4 h-4" />
+        </button>
+      </section>
 
       <!-- Banner de fila offline -->
       <section

@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import { BarChart3, BookOpen, ChevronRight, Fuel, LogOut, ShieldCheck, Sparkles, User, UserCog, Warehouse, X } from 'lucide-vue-next'
+import { Award, BarChart3, BookOpen, ChevronRight, Fuel, Heart, LogOut, ShieldCheck, Sparkles, User, UserCog, Warehouse, X } from 'lucide-vue-next'
 
 const isOpen = defineModel<boolean>({ required: true })
 
 const user = useSupabaseUser()
 const route = useRoute()
-const { displayName, isAdmin, signOutAccount } = useUserProfile()
+const { displayName, isAdmin, apoiadorOficial, signOutAccount } = useUserProfile()
 
 const signingOut = ref(false)
 
@@ -92,6 +92,13 @@ const navItems = [
               <p class="text-xs text-slate-400 truncate">
                 {{ user?.email ?? 'Conta conectada' }}
               </p>
+              <span
+                v-if="apoiadorOficial"
+                class="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-400/50 text-amber-300 text-[10px] font-extrabold uppercase tracking-wider"
+              >
+                <Award class="w-3 h-3" />
+                Apoiador Oficial
+              </span>
             </div>
           </div>
 
@@ -126,6 +133,26 @@ const navItems = [
               </div>
             </div>
             <ChevronRight class="w-4 h-4 text-emerald-400 shrink-0" />
+          </button>
+
+          <button
+            type="button"
+            class="w-full min-h-14 px-3.5 py-2.5 rounded-xl border transition flex items-center justify-between gap-3 text-left"
+            :class="
+              route.path === '/apoiar'
+                ? 'bg-amber-500/15 border-amber-400/70 text-slate-50'
+                : 'bg-amber-500/10 border-amber-500/35 text-amber-100 hover:border-amber-400/70'
+            "
+            @click="navigateAndClose('/apoiar')"
+          >
+            <div class="flex items-center gap-3 min-w-0">
+              <Heart class="w-5 h-5 shrink-0 text-amber-300" />
+              <div class="min-w-0">
+                <span class="block font-bold text-sm truncate">Apoiar o Projeto</span>
+                <span class="block text-[11px] text-amber-200/80 truncate">Mantenha a IA e o app evoluindo</span>
+              </div>
+            </div>
+            <ChevronRight class="w-4 h-4 text-amber-300 shrink-0" />
           </button>
 
           <button

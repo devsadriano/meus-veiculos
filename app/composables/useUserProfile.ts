@@ -6,6 +6,9 @@ export type UserPlan = 'free' | 'pro'
 export interface AiQuotaStatus {
   plano: UserPlan
   isAdmin: boolean
+  proAte: string | null
+  proExpired: boolean
+  apoiadorOficial: boolean
   ocrUsedToday: number
   ocrDailyLimit: number
   assistantUsedToday: number
@@ -50,7 +53,30 @@ export function useUserProfile() {
 
   const isDeactivated = computed(() => profile.value?.status === 'desativada')
   const isAdmin = computed<boolean>(() => Boolean(profile.value?.is_admin || aiQuota.value?.isAdmin))
-  const plan = computed<UserPlan>(() => normalizeUserPlan(profile.value?.plano))
+  const proAte = computed<string | null>(() => aiQuota.value?.proAte ?? profile.value?.pro_ate ?? null)
+  const proExpired = computed<boolean>(() => {
+    if (aiQuota.value) {
+      return aiQuota.value.proExpired
+    }
+    if (profile.value?.plano !== 'pro' || !profile.value?.pro_ate) {
+      return false
+    }
+    const ms = new Date(profile.value.pro_ate).getTime()
+    return Number.isFinite(ms) && ms < Date.now()
+  })
+  const apoiadorOficial = computed<boolean>(() =>
+    Boolean(aiQuota.value?.apoiadorOficial ?? profile.value?.apoiador_oficial),
+  )
+  const effectivePlan = computed<UserPlan>(() => {
+    if (aiQuota.value) {
+      return aiQuota.value.plano
+    }
+    if (normalizeUserPlan(profile.value?.plano) !== 'pro') {
+      return 'free'
+    }
+    return proExpired.value ? 'free' : 'pro'
+  })
+  const plan = effectivePlan
 
   async function fetchAiQuota(): Promise<AiQuotaStatus | null> {
     const uid = userId.value
@@ -72,6 +98,9 @@ export function useUserProfile() {
       const parsed: AiQuotaStatus = {
         plano: normalizeUserPlan(raw.plano ?? profile.value?.plano),
         isAdmin: Boolean(raw.is_admin ?? profile.value?.is_admin),
+        proAte: typeof raw.pro_ate === 'string' ? raw.pro_ate : profile.value?.pro_ate ?? null,
+        proExpired: Boolean(raw.pro_expired),
+        apoiadorOficial: Boolean(raw.apoiador_oficial ?? profile.value?.apoiador_oficial),
         ocrUsedToday: Number(raw.ocr_used_today ?? 0),
         ocrDailyLimit: Number(raw.ocr_daily_limit ?? 5),
         assistantUsedToday: Number(raw.assistant_used_today ?? 0),
@@ -304,6 +333,10 @@ export function useUserProfile() {
     loaded: readonly(loaded),
     displayName,
     plan,
+    effectivePlan,
+    proAte,
+    proExpired,
+    apoiadorOficial,
     isAdmin,
     aiQuota: readonly(aiQuota),
     loadingQuota: readonly(loadingQuota),

@@ -32,6 +32,11 @@ export default defineNuxtConfig({
     public: {
       vapidPublicKey:
         nodeEnv?.NUXT_PUBLIC_VAPID_PUBLIC_KEY || nodeEnv?.VAPID_PUBLIC_KEY || '',
+      pixKey: nodeEnv?.NUXT_PUBLIC_PIX_KEY || '',
+      pixName: nodeEnv?.NUXT_PUBLIC_PIX_NAME || 'MEUS VEICULOS',
+      pixCity: nodeEnv?.NUXT_PUBLIC_PIX_CITY || 'BRASIL',
+      pixTxid: nodeEnv?.NUXT_PUBLIC_PIX_TXID || 'MEUSVEICULOS',
+      supportWhatsapp: nodeEnv?.NUXT_PUBLIC_SUPPORT_WHATSAPP || '',
     },
   },
   app: {

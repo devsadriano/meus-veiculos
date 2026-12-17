@@ -14,6 +14,7 @@ export interface AdminOverview {
   proUsers: number
   freeUsers: number
   adminUsers: number
+  supportersCount?: number
   totalVehicles: number
   totalFuelEntries: number
   aiGlobal24h: number
@@ -32,6 +33,9 @@ export interface AdminUserRow {
   email: string
   nome: string
   plano: UserPlan
+  proAte?: string | null
+  proExpired?: boolean
+  apoiadorOficial?: boolean
   isAdmin: boolean
   status: 'ativa' | 'desativada'
   desativadaEm: string | null

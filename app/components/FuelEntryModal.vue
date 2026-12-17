@@ -1172,9 +1172,17 @@ async function handleDelete() {
 
             <div
               v-if="ocrError"
-              class="rounded-xl bg-amber-500/15 border border-amber-500/40 px-3.5 py-2.5 text-xs text-amber-200"
+              class="rounded-xl bg-amber-500/15 border border-amber-500/40 px-3.5 py-2.5 text-xs text-amber-200 space-y-1.5"
             >
-              {{ ocrError }}
+              <p>{{ ocrError }}</p>
+              <NuxtLink
+                v-if="ocrError.toLowerCase().includes('limite diário')"
+                to="/apoiar"
+                class="inline-flex items-center gap-1 font-extrabold text-cyan-300 hover:text-cyan-200 underline"
+                @click="isOpen = false"
+              >
+                Apoiar o projeto e liberar Plano Pro (40 leituras/dia) →
+              </NuxtLink>
             </div>
           </div>
         </section>

@@ -45,6 +45,7 @@ function parseOverview(raw: unknown): AdminOverview | null {
     proUsers: Number(obj.pro_users ?? 0),
     freeUsers: Number(obj.free_users ?? 0),
     adminUsers: Number(obj.admin_users ?? 0),
+    supportersCount: Number(obj.supporters_count ?? 0),
     totalVehicles: Number(obj.total_vehicles ?? 0),
     totalFuelEntries: Number(obj.total_fuel_entries ?? 0),
     aiGlobal24h: Number(obj.ai_global_24h ?? 0),
@@ -70,6 +71,9 @@ function parseUsersList(raw: unknown): AdminUserRow[] {
       email: String(item.email ?? ''),
       nome: String(item.nome ?? 'Usuário'),
       plano: item.plano === 'pro' ? 'pro' : 'free',
+      proAte: typeof item.pro_ate === 'string' ? item.pro_ate : null,
+      proExpired: Boolean(item.pro_expired),
+      apoiadorOficial: Boolean(item.apoiador_oficial),
       isAdmin: Boolean(item.is_admin),
       status: item.status === 'desativada' ? 'desativada' : 'ativa',
       desativadaEm: typeof item.desativada_em === 'string' ? item.desativada_em : null,
@@ -125,6 +129,9 @@ export function useAdminPanel() {
       plano?: UserPlan
       status?: 'ativa' | 'desativada'
       isAdmin?: boolean
+      addProDays?: number
+      clearProExpiration?: boolean
+      apoiadorOficial?: boolean
     },
   ): Promise<void> {
     updatingUserId.value = targetUserId
@@ -135,6 +142,10 @@ export function useAdminPanel() {
         p_plano: changes.plano ?? null,
         p_status: changes.status ?? null,
         p_is_admin: changes.isAdmin ?? null,
+        p_add_pro_days: changes.addProDays ?? null,
+        p_clear_pro_expiration: changes.clearProExpiration ?? false,
+        p_apoiador_oficial:
+          changes.apoiadorOficial !== undefined ? changes.apoiadorOficial : null,
       })
 
       if (rpcError) {

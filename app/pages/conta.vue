@@ -2,9 +2,11 @@
 import {
   AlertTriangle,
   ArrowLeft,
+  Award,
   BookOpen,
   CheckCircle2,
   ChevronRight,
+  Heart,
   KeyRound,
   LogOut,
   Mail,
@@ -17,6 +19,9 @@ const user = useSupabaseUser()
 const {
   displayName,
   plan,
+  proAte,
+  proExpired,
+  apoiadorOficial,
   isAdmin,
   aiQuota,
   loadingQuota,
@@ -31,6 +36,28 @@ const {
 
 const planLabel = computed(() => {
   return (aiQuota.value?.plano ?? plan.value) === 'pro' ? 'Pro' : 'Grátis'
+})
+
+const proAteFormatted = computed(() => {
+  if (!proAte.value) {
+    return null
+  }
+  const date = new Date(proAte.value)
+  if (Number.isNaN(date.getTime())) {
+    return null
+  }
+  return new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short' }).format(date)
+})
+
+const proDaysRemaining = computed(() => {
+  if (!proAte.value) {
+    return null
+  }
+  const ms = new Date(proAte.value).getTime() - Date.now()
+  if (!Number.isFinite(ms)) {
+    return null
+  }
+  return Math.max(0, Math.ceil(ms / 86_400_000))
 })
 
 function calcUsagePercent(used: number, limit: number): number {
@@ -214,7 +241,14 @@ async function handleDeactivate() {
             Plano & Uso de IA
           </h2>
         </div>
-        <div class="flex items-center gap-1.5">
+        <div class="flex items-center gap-1.5 flex-wrap justify-end">
+          <span
+            v-if="apoiadorOficial"
+            class="px-2 py-0.5 rounded-lg border bg-amber-500/15 border-amber-400/50 text-amber-300 text-xs font-extrabold uppercase tracking-wider inline-flex items-center gap-1"
+          >
+            <Award class="w-3.5 h-3.5" />
+            Apoiador Oficial
+          </span>
           <span
             v-if="isAdmin"
             class="px-2 py-0.5 rounded-lg border bg-emerald-500/15 border-emerald-400/50 text-emerald-300 text-xs font-extrabold uppercase tracking-wider"
@@ -281,9 +315,35 @@ async function handleDeactivate() {
         </div>
       </div>
 
+      <p
+        v-if="(aiQuota?.plano ?? plan) === 'pro' && proAteFormatted"
+        class="text-xs text-amber-200 font-semibold"
+      >
+        Plano Pro ativo até {{ proAteFormatted }}
+        <span v-if="proDaysRemaining !== null">({{ proDaysRemaining }} dia(s) restantes)</span>.
+      </p>
+      <p
+        v-else-if="proExpired && proAteFormatted"
+        class="text-xs text-amber-200"
+      >
+        Seu período Pro encerrou em {{ proAteFormatted }} e sua conta voltou ao Plano Grátis.
+      </p>
+
       <p class="text-[11px] text-slate-400 leading-relaxed">
         Registros manuais, gráficos e sincronização offline são ilimitados em qualquer plano.
       </p>
+
+      <NuxtLink
+        to="/apoiar"
+        class="w-full min-h-11 px-4 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/50 text-amber-200 font-bold text-xs flex items-center justify-center gap-2 transition"
+      >
+        <Heart class="w-4 h-4" />
+        {{
+          (aiQuota?.plano ?? plan) === 'pro'
+            ? 'Renovar ou incentivar o projeto'
+            : 'Apoiar o projeto e liberar Plano Pro (40 OCR / 60 IA)'
+        }}
+      </NuxtLink>
 
       <NuxtLink
         v-if="isAdmin"

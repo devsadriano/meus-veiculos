@@ -15,6 +15,7 @@ import {
   evaluateVehicleDocument,
 } from '~/utils/vehicleLifecycle'
 import {
+  buildProExpirationAlertCandidate,
   buildVehicleAlertCandidates,
   DEFAULT_NOTIFICATION_PREFERENCES,
   isUserPreferredHourNow,
@@ -477,19 +478,21 @@ export async function processDailyPushCycle(
     pushesSent: 0,
   }
 
-  const [{ data: vehicles }, { data: prefs }, { data: deactivatedProfiles }] = await Promise.all([
-    supabase.from('veiculos').select('id, user_id'),
-    supabase
-      .from('notification_preferences')
-      .select(
-        'user_id, push_enabled, rotinas_periodicas, manutencao_planos, componentes_pneus, documentos_vencimentos, antecedencia_km, antecedencia_docs_dias, horario_preferido, fuso_horario',
-      ),
-    supabase.from('perfis').select('id').eq('status', 'desativada'),
-  ])
-
-  if (!vehicles || vehicles.length === 0) {
-    return summary
-  }
+  const [{ data: vehicles }, { data: prefs }, { data: deactivatedProfiles }, { data: proProfiles }] =
+    await Promise.all([
+      supabase.from('veiculos').select('id, user_id'),
+      supabase
+        .from('notification_preferences')
+        .select(
+          'user_id, push_enabled, rotinas_periodicas, manutencao_planos, componentes_pneus, documentos_vencimentos, antecedencia_km, antecedencia_docs_dias, horario_preferido, fuso_horario',
+        ),
+      supabase.from('perfis').select('id').eq('status', 'desativada'),
+      supabase
+        .from('perfis')
+        .select('id, pro_ate')
+        .eq('plano', 'pro')
+        .not('pro_ate', 'is', null),
+    ])
 
   const deactivatedSet = new Set((deactivatedProfiles ?? []).map((p) => p.id))
   const prefMap = new Map<string, Omit<NotificationPreferences, 'user_id'>>()
@@ -497,8 +500,15 @@ export async function processDailyPushCycle(
     prefMap.set(p.user_id, p)
   }
 
+  const proAteMap = new Map<string, string>()
+  for (const pro of proProfiles ?? []) {
+    if (!deactivatedSet.has(pro.id) && pro.pro_ate) {
+      proAteMap.set(pro.id, pro.pro_ate)
+    }
+  }
+
   const vehiclesByUser = new Map<string, string[]>()
-  for (const v of vehicles) {
+  for (const v of vehicles ?? []) {
     if (deactivatedSet.has(v.user_id)) {
       continue
     }
@@ -507,7 +517,9 @@ export async function processDailyPushCycle(
     vehiclesByUser.set(v.user_id, list)
   }
 
-  for (const [uid, vehicleIds] of vehiclesByUser.entries()) {
+  const allUserIds = new Set<string>([...vehiclesByUser.keys(), ...proAteMap.keys()])
+
+  for (const uid of allUserIds) {
     const userPref = prefMap.get(uid) ?? { ...DEFAULT_NOTIFICATION_PREFERENCES }
 
     if (mode === 'hourly' && !force) {
@@ -517,6 +529,8 @@ export async function processDailyPushCycle(
     }
 
     summary.usersEvaluated++
+
+    const vehicleIds = vehiclesByUser.get(uid) ?? []
     for (const vid of vehicleIds) {
       summary.vehiclesEvaluated++
       const res = await evaluateAndDispatchVehicleAlerts(supabase, uid, vid, {
@@ -525,6 +539,49 @@ export async function processDailyPushCycle(
       })
       summary.notificationsCreated += res.created
       summary.pushesSent += res.sent
+    }
+
+    const proAteIso = proAteMap.get(uid)
+    if (proAteIso) {
+      const todayIso = formatTodayIsoInTimezone(userPref.fuso_horario, nowDate)
+      const proAlert = buildProExpirationAlertCandidate({
+        userId: uid,
+        proAteIso,
+        todayIso,
+      })
+      if (proAlert) {
+        const { data: existingLog } = await supabase
+          .from('notification_dispatch_log')
+          .select('id')
+          .eq('dedupe_key', proAlert.dedupeKey)
+          .maybeSingle()
+
+        if (!existingLog) {
+          const { error: logErr } = await supabase.from('notification_dispatch_log').insert({
+            user_id: uid,
+            veiculo_id: null,
+            dedupe_key: proAlert.dedupeKey,
+            category: 'system',
+          })
+
+          if (!logErr) {
+            summary.notificationsCreated++
+            const pushRes = await sendPushToUser(
+              supabase,
+              uid,
+              'system',
+              {
+                title: proAlert.title,
+                message: proAlert.message,
+                url: proAlert.url,
+                tag: proAlert.tag,
+              },
+              { persist: true, preferences: userPref },
+            )
+            summary.pushesSent += pushRes.sent
+          }
+        }
+      }
     }
   }
 

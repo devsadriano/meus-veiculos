@@ -3,6 +3,7 @@ import { evaluateAllMaintenancePlans, type MaintenancePlanRecord } from '../app/
 import { evaluateAllVehicleRoutines, type VehicleRoutineRecord } from '../app/utils/routineAlerts'
 import { evaluateVehicleComponent, evaluateVehicleDocument, type VehicleComponentRecord, type VehicleDocumentRecord } from '../app/utils/vehicleLifecycle'
 import {
+  buildProExpirationAlertCandidate,
   buildVehicleAlertCandidates,
   DEFAULT_NOTIFICATION_PREFERENCES,
   isUserPreferredHourNow,
@@ -217,6 +218,43 @@ describe('isUserPreferredHourNow', () => {
     const sampleDate = new Date('2026-12-14T11:05:00Z')
     expect(isUserPreferredHourNow(8, 'America/Sao_Paulo', sampleDate)).toBe(true)
     expect(isUserPreferredHourNow(9, 'America/Sao_Paulo', sampleDate)).toBe(false)
+  })
+})
+
+describe('buildProExpirationAlertCandidate', () => {
+  it('gera aviso 5 dias antes e até 3 dias após expirar, silenciando fora da janela', () => {
+    expect(
+      buildProExpirationAlertCandidate({
+        userId: 'u1',
+        proAteIso: '2026-12-30T12:00:00Z',
+        todayIso: '2026-12-20',
+      }),
+    ).toBeNull()
+
+    const expiring = buildProExpirationAlertCandidate({
+      userId: 'u1',
+      proAteIso: '2026-12-25T12:00:00Z',
+      todayIso: '2026-12-20',
+    })
+    expect(expiring?.dedupeKey).toBe('pro_expiring:u1:2026-12-25')
+    expect(expiring?.title).toContain('5 dias')
+    expect(expiring?.url).toBe('/apoiar')
+
+    const expired = buildProExpirationAlertCandidate({
+      userId: 'u1',
+      proAteIso: '2026-12-25T12:00:00Z',
+      todayIso: '2026-12-26',
+    })
+    expect(expired?.dedupeKey).toBe('pro_expired:u1:2026-12-25')
+    expect(expired?.url).toBe('/apoiar')
+
+    expect(
+      buildProExpirationAlertCandidate({
+        userId: 'u1',
+        proAteIso: '2026-12-25T12:00:00Z',
+        todayIso: '2026-12-30',
+      }),
+    ).toBeNull()
   })
 })
 
