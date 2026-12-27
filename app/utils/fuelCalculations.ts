@@ -254,12 +254,34 @@ export function recalculateFuelTriangle(
 }
 
 export function parsePtBrNumber(raw: string): number | null {
-  const cleaned = raw.trim().replace(/\s+/g, '').replace(',', '.')
+  let cleaned = raw.trim().replace(/\s+/g, '')
   if (!cleaned) {
     return null
   }
+  if (cleaned.includes('.') && cleaned.includes(',')) {
+    cleaned = cleaned.replace(/\./g, '').replace(',', '.')
+  } else {
+    cleaned = cleaned.replace(',', '.')
+  }
   const value = Number(cleaned)
   return Number.isFinite(value) ? value : null
+}
+
+/**
+ * Converte o odômetro digitado aceitando separador de milhar brasileiro
+ * (ex.: "4.650" → 4650 km, "12.345" → 12345 km).
+ */
+export function parseOdoKmInput(raw: string): number | null {
+  const trimmed = raw.trim().replace(/\s+/g, '')
+  if (!trimmed) {
+    return null
+  }
+  if (/^\d{1,3}(\.\d{3})+$/.test(trimmed)) {
+    const intVal = Number(trimmed.replace(/\./g, ''))
+    return Number.isFinite(intVal) ? Math.round(intVal) : null
+  }
+  const parsed = parsePtBrNumber(trimmed)
+  return parsed !== null ? Math.round(parsed) : null
 }
 
 function compareEntriesChronologically(a: FuelEntryRecord, b: FuelEntryRecord): number {

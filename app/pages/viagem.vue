@@ -854,12 +854,19 @@ function openEditFuelFromTrip(entry: FuelEntryRecord) {
   isFuelModalOpen.value = true
 }
 
-async function handleFuelSavedFromTrip() {
+async function handleFuelSavedFromTrip(result?: { status: 'synced' | 'pending' }) {
   editingEntry.value = null
+  const isPending = result?.status === 'pending'
+  feedbackMsg.value = isPending
+    ? 'Abastecimento salvo na fila offline e vinculado à viagem!'
+    : 'Abastecimento salvo e vinculado à viagem.'
   if (activeVehicle.value) {
-    await fetchEntries(activeVehicle.value.id)
+    if (isPending) {
+      void fetchEntries(activeVehicle.value.id)
+    } else {
+      await fetchEntries(activeVehicle.value.id)
+    }
   }
-  feedbackMsg.value = 'Abastecimento salvo e vinculado à viagem.'
 }
 
 useHead({

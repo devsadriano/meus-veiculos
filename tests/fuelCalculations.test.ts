@@ -7,6 +7,7 @@ import {
   findLastFuelType,
   findLastPriceForFuel,
   getFuelTypeLabel,
+  parseOdoKmInput,
   parsePtBrNumber,
   recalculateFuelTriangle,
   validateFuelEntry,
@@ -235,7 +236,16 @@ describe('validateFuelEntry', () => {
   it('converte números em formato pt-BR corretamente', () => {
     expect(parsePtBrNumber('15,415')).toBe(15.415)
     expect(parsePtBrNumber('8.850')).toBe(8.85)
+    expect(parsePtBrNumber('1.234,56')).toBe(1234.56)
     expect(parsePtBrNumber('  ')).toBeNull()
+  })
+
+  it('interpreta odômetro com separador de milhar brasileiro', () => {
+    expect(parseOdoKmInput('4.650')).toBe(4650)
+    expect(parseOdoKmInput('12.345')).toBe(12345)
+    expect(parseOdoKmInput('1750')).toBe(1750)
+    expect(parseOdoKmInput('1.234,6')).toBe(1235)
+    expect(parseOdoKmInput('')).toBeNull()
   })
 })
 

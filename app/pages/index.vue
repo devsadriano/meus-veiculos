@@ -245,7 +245,11 @@ async function handleFuelSaved(result: {
   isEdit: boolean
 }) {
   editingEntry.value = null
-  await fetchEntries(result.vehicleId)
+  if (result.status === 'pending') {
+    void fetchEntries(result.vehicleId)
+  } else {
+    await fetchEntries(result.vehicleId)
+  }
   if (result.isEdit) {
     feedbackBanner.value =
       result.status === 'synced'

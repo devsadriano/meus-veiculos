@@ -17,6 +17,8 @@ interface FuelQueueDB extends DBSchema {
   }
 }
 
+type FuelInsertPayload = Omit<TablesInsert<'abastecimentos'>, 'id' | 'user_id' | 'sync_status'>
+
 const DB_NAME = 'meus-veiculos-db'
 const DB_VERSION = 1
 const STORE_NAME = 'pending_fuel_entries'
@@ -38,6 +40,29 @@ function getQueueDb(): Promise<IDBPDatabase<FuelQueueDB>> {
     })
   }
   return dbPromise
+}
+
+/** Remove Proxies reativos do Vue antes de gravar no IndexedDB (evita DataCloneError). */
+function clonePlainPayload<T>(payload: T): T {
+  return JSON.parse(JSON.stringify(payload)) as T
+}
+
+function withNetworkTimeout<T>(promise: PromiseLike<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error('Tempo limite de conexão esgotado.'))
+    }, ms)
+    Promise.resolve(promise).then(
+      (val) => {
+        clearTimeout(timer)
+        resolve(val)
+      },
+      (err) => {
+        clearTimeout(timer)
+        reject(err)
+      },
+    )
+  })
 }
 
 export function useFuelQueue() {
@@ -90,7 +115,14 @@ export function useFuelQueue() {
 
   async function persistItemLocally(item: PendingFuelQueueItem): Promise<void> {
     const db = await getQueueDb()
-    await db.put(STORE_NAME, item)
+    await db.put(STORE_NAME, {
+      id: item.id,
+      payload: clonePlainPayload(item.payload),
+      bombaBlob: item.bombaBlob,
+      painelBlob: item.painelBlob,
+      createdAtLocal: item.createdAtLocal,
+      lastError: item.lastError,
+    })
     await refreshQueue()
   }
 
@@ -100,13 +132,13 @@ export function useFuelQueue() {
   }
 
   async function saveFuelEntry(params: {
-    payload: Omit<TablesInsert<'abastecimentos'>, 'id' | 'user_id' | 'sync_status'>
+    payload: FuelInsertPayload
     bombaBlob?: Blob | null
     painelBlob?: Blob | null
   }): Promise<{ id: string; status: 'synced' | 'pending'; errorMessage?: string }> {
     const uid = userId.value
     if (!uid) {
-      throw new Error('Usuário não autenticado.')
+      throw new Error('Usuário não identificado neste aparelho. Faça login com internet uma vez.')
     }
 
     const id = crypto.randomUUID()
@@ -117,45 +149,51 @@ export function useFuelQueue() {
     }
 
     if (isOnline.value) {
+      const hasPhotos = Boolean(params.bombaBlob || params.painelBlob)
       try {
-        let fotoBombaUrl = basePayload.foto_bomba_url ?? null
-        let fotoPainelUrl = basePayload.foto_painel_url ?? null
+        await withNetworkTimeout(
+          (async () => {
+            let fotoBombaUrl = basePayload.foto_bomba_url ?? null
+            let fotoPainelUrl = basePayload.foto_painel_url ?? null
 
-        if (params.bombaBlob) {
-          fotoBombaUrl = await uploadPhotoToPrivateBucket(
-            uid,
-            basePayload.veiculo_id,
-            id,
-            'bomba',
-            params.bombaBlob,
-          )
-        }
+            if (params.bombaBlob) {
+              fotoBombaUrl = await uploadPhotoToPrivateBucket(
+                uid,
+                basePayload.veiculo_id,
+                id,
+                'bomba',
+                params.bombaBlob,
+              )
+            }
 
-        if (params.painelBlob) {
-          fotoPainelUrl = await uploadPhotoToPrivateBucket(
-            uid,
-            basePayload.veiculo_id,
-            id,
-            'painel',
-            params.painelBlob,
-          )
-        }
+            if (params.painelBlob) {
+              fotoPainelUrl = await uploadPhotoToPrivateBucket(
+                uid,
+                basePayload.veiculo_id,
+                id,
+                'painel',
+                params.painelBlob,
+              )
+            }
 
-        const { error } = await supabase
-          .from('abastecimentos')
-          .upsert(
-            {
-              ...basePayload,
-              foto_bomba_url: fotoBombaUrl,
-              foto_painel_url: fotoPainelUrl,
-              sync_status: 'synced',
-            },
-            { onConflict: 'id' },
-          )
+            const { error } = await supabase
+              .from('abastecimentos')
+              .upsert(
+                {
+                  ...basePayload,
+                  foto_bomba_url: fotoBombaUrl,
+                  foto_painel_url: fotoPainelUrl,
+                  sync_status: 'synced',
+                },
+                { onConflict: 'id' },
+              )
 
-        if (error) {
-          throw error
-        }
+            if (error) {
+              throw error
+            }
+          })(),
+          hasPhotos ? 12_000 : 7_000,
+        )
 
         if (basePayload.odo_km !== null || basePayload.bateria_volts !== null) {
           void triggerVehicleAlertCheck(basePayload.veiculo_id)
@@ -204,11 +242,11 @@ export function useFuelQueue() {
       return false
     }
 
-    item.payload = {
+    item.payload = clonePlainPayload({
       ...item.payload,
       odo_km: odoKm,
       falta_painel: false,
-    }
+    })
     await db.put(STORE_NAME, item)
     await refreshQueue()
     return true
@@ -239,10 +277,10 @@ export function useFuelQueue() {
       return false
     }
 
-    existing.payload = {
+    existing.payload = clonePlainPayload({
       ...existing.payload,
       ...update.payload,
-    }
+    })
     if (update.bombaBlob !== undefined) {
       existing.bombaBlob = update.bombaBlob
     }
@@ -268,17 +306,57 @@ export function useFuelQueue() {
     return true
   }
 
+  /**
+   * Enfileira offline a edição de um abastecimento já sincronizado.
+   * A sincronização usa upsert por `id`, então o registro remoto é atualizado ao reconectar.
+   */
+  async function enqueueSyncedEntryPatch(
+    existingId: string,
+    fullPayload: FuelInsertPayload,
+    blobs?: { bombaBlob?: Blob | null; painelBlob?: Blob | null },
+    lastError?: string | null,
+  ): Promise<void> {
+    const uid = userId.value
+    if (!uid) {
+      throw new Error('Usuário não identificado neste aparelho.')
+    }
+    const existingPending = await getPendingItem(existingId)
+    await persistItemLocally({
+      id: existingId,
+      payload: {
+        ...fullPayload,
+        id: existingId,
+        user_id: uid,
+        sync_status: 'pending',
+      },
+      bombaBlob:
+        blobs?.bombaBlob !== undefined && blobs.bombaBlob !== null
+          ? blobs.bombaBlob
+          : (existingPending?.bombaBlob ?? null),
+      painelBlob:
+        blobs?.painelBlob !== undefined && blobs.painelBlob !== null
+          ? blobs.painelBlob
+          : (existingPending?.painelBlob ?? null),
+      createdAtLocal: existingPending?.createdAtLocal ?? new Date().toISOString(),
+      lastError: lastError ?? null,
+    })
+  }
+
   async function updateFuelEntry(
     entryId: string,
     params: {
       payload: TablesUpdate<'abastecimentos'> & { veiculo_id: string }
       bombaBlob?: Blob | null
       painelBlob?: Blob | null
+      existingPhotoUrls?: {
+        foto_bomba_url?: string | null
+        foto_painel_url?: string | null
+      }
     },
   ): Promise<{ status: 'synced' | 'pending' }> {
     const uid = userId.value
     if (!uid) {
-      throw new Error('Usuário não autenticado.')
+      throw new Error('Usuário não identificado neste aparelho.')
     }
 
     const updatedPending = await updatePendingItem(entryId, {
@@ -291,46 +369,89 @@ export function useFuelQueue() {
       return { status: 'pending' }
     }
 
-    let fotoBombaUrl = params.payload.foto_bomba_url
-    let fotoPainelUrl = params.payload.foto_painel_url
+    const buildFallbackInsertPayload = (): FuelInsertPayload => ({
+      ...(params.payload as FuelInsertPayload),
+      veiculo_id: params.payload.veiculo_id,
+      data_hora: params.payload.data_hora ?? new Date().toISOString(),
+      valor_pago: params.payload.valor_pago ?? 0,
+      foto_bomba_url:
+        params.payload.foto_bomba_url !== undefined
+          ? params.payload.foto_bomba_url
+          : (params.existingPhotoUrls?.foto_bomba_url ?? null),
+      foto_painel_url:
+        params.payload.foto_painel_url !== undefined
+          ? params.payload.foto_painel_url
+          : (params.existingPhotoUrls?.foto_painel_url ?? null),
+    })
 
-    if (params.bombaBlob) {
-      fotoBombaUrl = await uploadPhotoToPrivateBucket(
-        uid,
-        params.payload.veiculo_id,
-        entryId,
-        'bomba',
-        params.bombaBlob,
+    if (!isOnline.value) {
+      await enqueueSyncedEntryPatch(entryId, buildFallbackInsertPayload(), {
+        bombaBlob: params.bombaBlob ?? null,
+        painelBlob: params.painelBlob ?? null,
+      })
+      return { status: 'pending' }
+    }
+
+    const hasPhotos = Boolean(params.bombaBlob || params.painelBlob)
+    try {
+      await withNetworkTimeout(
+        (async () => {
+          let fotoBombaUrl = params.payload.foto_bomba_url
+          let fotoPainelUrl = params.payload.foto_painel_url
+
+          if (params.bombaBlob) {
+            fotoBombaUrl = await uploadPhotoToPrivateBucket(
+              uid,
+              params.payload.veiculo_id,
+              entryId,
+              'bomba',
+              params.bombaBlob,
+            )
+          }
+
+          if (params.painelBlob) {
+            fotoPainelUrl = await uploadPhotoToPrivateBucket(
+              uid,
+              params.payload.veiculo_id,
+              entryId,
+              'painel',
+              params.painelBlob,
+            )
+          }
+
+          const updateBody: TablesUpdate<'abastecimentos'> = {
+            ...params.payload,
+            ...(fotoBombaUrl !== undefined ? { foto_bomba_url: fotoBombaUrl } : {}),
+            ...(fotoPainelUrl !== undefined ? { foto_painel_url: fotoPainelUrl } : {}),
+          }
+
+          const { error } = await supabase
+            .from('abastecimentos')
+            .update(updateBody)
+            .eq('id', entryId)
+            .eq('user_id', uid)
+
+          if (error) {
+            throw error
+          }
+        })(),
+        hasPhotos ? 12_000 : 7_000,
       )
-    }
 
-    if (params.painelBlob) {
-      fotoPainelUrl = await uploadPhotoToPrivateBucket(
-        uid,
-        params.payload.veiculo_id,
+      return { status: 'synced' }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Falha de conexão ao atualizar.'
+      await enqueueSyncedEntryPatch(
         entryId,
-        'painel',
-        params.painelBlob,
+        buildFallbackInsertPayload(),
+        {
+          bombaBlob: params.bombaBlob ?? null,
+          painelBlob: params.painelBlob ?? null,
+        },
+        message,
       )
+      return { status: 'pending' }
     }
-
-    const updateBody: TablesUpdate<'abastecimentos'> = {
-      ...params.payload,
-      ...(fotoBombaUrl !== undefined ? { foto_bomba_url: fotoBombaUrl } : {}),
-      ...(fotoPainelUrl !== undefined ? { foto_painel_url: fotoPainelUrl } : {}),
-    }
-
-    const { error } = await supabase
-      .from('abastecimentos')
-      .update(updateBody)
-      .eq('id', entryId)
-      .eq('user_id', uid)
-
-    if (error) {
-      throw error
-    }
-
-    return { status: 'synced' }
   }
 
   async function syncPendingEntries(): Promise<{ synced: number; failed: number }> {
@@ -404,6 +525,7 @@ export function useFuelQueue() {
           lastSyncError.value = message
           await db.put(STORE_NAME, {
             ...item,
+            payload: clonePlainPayload(item.payload),
             lastError: message,
           })
         }
@@ -423,6 +545,7 @@ export function useFuelQueue() {
     refreshQueue,
     saveFuelEntry,
     updateFuelEntry,
+    enqueueSyncedEntryPatch,
     updatePendingOdo,
     getPendingItem,
     updatePendingItem,
@@ -430,4 +553,3 @@ export function useFuelQueue() {
     syncPendingEntries,
   }
 }
-

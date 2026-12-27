@@ -23,6 +23,7 @@ import {
   getAcceptedFuelTypes,
   getFuelTypeLabel,
   isFuelAcceptedByVehicle,
+  parseOdoKmInput,
   parsePtBrNumber,
   recalculateFuelTriangle,
   validateFuelEntry,
@@ -75,7 +76,7 @@ const emit = defineEmits<{
   deleted: [entryId: string]
 }>()
 
-const { vehicles, activeVehicle, selectVehicle } = useActiveVehicle()
+const { vehicles, activeVehicle, selectVehicle, hydrateVehiclesFromCache } = useActiveVehicle()
 const { isOnline } = useNetworkStatus()
 const { processImageFile, revokePhotoPreview } = useImageExif()
 const { saveFuelEntry, updateFuelEntry } = useFuelQueue()
@@ -142,6 +143,11 @@ const saving = ref(false)
 const deleting = ref(false)
 const confirmDelete = ref(false)
 const submitError = ref<string | null>(null)
+const attemptedSubmit = ref(false)
+const valorInputRef = ref<HTMLInputElement | null>(null)
+const litrosInputRef = ref<HTMLInputElement | null>(null)
+const odoInputRef = ref<HTMLInputElement | null>(null)
+const tankConfirmRef = ref<HTMLElement | null>(null)
 
 const isEditing = computed(() => Boolean(props.editingEntry))
 const isEditingMarcoInicial = computed(() => Boolean(props.editingEntry && props.editingEntry.litros === null))
@@ -255,6 +261,9 @@ function initializeForm() {
         avgPainelStr.value,
     )
   } else {
+    if (vehicles.value.length === 0) {
+      hydrateVehiclesFromCache()
+    }
     const initialVehicleId = activeVehicle.value?.id ?? vehicles.value[0]?.id ?? ''
     selectedVehicleId.value = initialVehicleId
     tipoCombustivel.value = loadSavedFuelType(initialVehicleId)
@@ -295,6 +304,7 @@ function initializeForm() {
   deleting.value = false
   confirmDelete.value = false
   submitError.value = null
+  attemptedSubmit.value = false
 }
 
 watch(isOpen, (open) => {
@@ -384,8 +394,7 @@ const parsedOdoKm = computed(() => {
   if (faltaPainel.value) {
     return null
   }
-  const num = parsePtBrNumber(odoKmStr.value)
-  return num !== null ? Math.round(num) : null
+  return parseOdoKmInput(odoKmStr.value)
 })
 
 const targetDateIso = computed<string>(() => {
@@ -767,10 +776,57 @@ function focusDateField() {
   dateInputRef.value?.scrollIntoView({ behavior: 'smooth', block: 'center' })
 }
 
+function focusFirstInvalidField() {
+  const v = validation.value
+  let target: HTMLElement | null = null
+  if (v.errors.some((e) => e.toLowerCase().includes('valor pago'))) {
+    target = valorInputRef.value
+  } else if (v.errors.some((e) => e.toLowerCase().includes('litragem'))) {
+    target = litrosInputRef.value
+  } else if (v.odoError) {
+    target = odoInputRef.value
+  } else if (v.tankIncompatible && !confirmIncompatibleTank.value) {
+    target = tankConfirmRef.value
+  }
+  if (target) {
+    target.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    if (target instanceof HTMLInputElement && !target.disabled) {
+      target.focus({ preventScroll: true })
+    }
+  }
+}
+
+function markFaltaPainelQuick() {
+  faltaPainel.value = true
+  submitError.value = null
+}
+
 async function handleSave() {
   submitError.value = null
+  if (saving.value || deleting.value) {
+    return
+  }
+  if (!selectedVehicle.value) {
+    hydrateVehiclesFromCache()
+    if (!selectedVehicleId.value) {
+      selectedVehicleId.value = activeVehicle.value?.id ?? vehicles.value[0]?.id ?? ''
+    }
+  }
   const vehicle = selectedVehicle.value
-  if (!vehicle || !canSubmit.value) {
+  if (!vehicle) {
+    submitError.value = 'Nenhum veículo selecionado. Cadastre ou selecione um veículo.'
+    return
+  }
+  if (!canSubmit.value) {
+    attemptedSubmit.value = true
+    if (validation.value.tankIncompatible && !confirmIncompatibleTank.value && validation.value.isValid) {
+      submitError.value =
+        'Confirme acima que deseja salvar esta litragem acima da capacidade do tanque, ou troque de veículo.'
+    } else {
+      submitError.value = 'Revise os campos destacados antes de salvar.'
+    }
+    await nextTick()
+    focusFirstInvalidField()
     return
   }
 
@@ -837,6 +893,10 @@ async function handleSave() {
         payload: commonFields,
         bombaBlob: resolvedBlobs.bombaBlob,
         painelBlob: resolvedBlobs.painelBlob,
+        existingPhotoUrls: {
+          foto_bomba_url: props.editingEntry.foto_bomba_url,
+          foto_painel_url: props.editingEntry.foto_painel_url,
+        },
       })
 
       if (vehicle.id !== activeVehicle.value?.id) {
@@ -1238,6 +1298,7 @@ async function handleDelete() {
         <!-- Alerta de Tanque Incompatível + Atalho Multi-Veículo -->
         <section
           v-if="validation.tankIncompatible && selectedVehicle"
+          ref="tankConfirmRef"
           class="rounded-2xl bg-amber-500/15 border border-amber-400 p-4 space-y-3"
           role="alert"
         >
@@ -1290,7 +1351,7 @@ async function handleDelete() {
         </section>
 
         <!-- Seção 3: Revisão Humana -->
-        <form class="space-y-4" @submit.prevent="handleSave">
+        <form class="space-y-4" novalidate @submit.prevent="handleSave">
           <!-- Combustível -->
           <div v-if="!isEditingMarcoInicial" class="space-y-1.5">
             <div class="flex items-center justify-between gap-2">
@@ -1362,6 +1423,7 @@ async function handleDelete() {
                 </label>
                 <input
                   id="fuel-valor"
+                  ref="valorInputRef"
                   v-model="valorPagoStr"
                   type="text"
                   inputmode="decimal"
@@ -1384,6 +1446,7 @@ async function handleDelete() {
                 </label>
                 <input
                   id="fuel-litros"
+                  ref="litrosInputRef"
                   v-model="litrosStr"
                   type="text"
                   inputmode="decimal"
@@ -1558,6 +1621,7 @@ async function handleDelete() {
 
               <input
                 id="fuel-odo"
+                ref="odoInputRef"
                 v-model="odoKmStr"
                 type="text"
                 inputmode="numeric"
@@ -1566,7 +1630,7 @@ async function handleDelete() {
                 :placeholder="odoBounds.prevOdoKm !== null ? `Mínimo: ${odoBounds.prevOdoKm}` : 'Ex.: 1750'"
                 class="w-full min-h-12 px-3.5 rounded-xl bg-slate-900 border text-base text-slate-50 placeholder:text-slate-500 focus:outline-none tabular-nums disabled:opacity-45"
                 :class="
-                  validation.odoError && odoKmStr.trim()
+                  validation.odoError && (odoKmStr.trim() || attemptedSubmit)
                     ? 'border-red-500 focus:border-red-400'
                     : validation.odoEqualWarning
                       ? 'border-amber-400 focus:border-amber-300'
@@ -1574,10 +1638,18 @@ async function handleDelete() {
                 "
               />
 
-              <div v-if="validation.odoError && odoKmStr.trim()" class="space-y-1">
+              <div v-if="validation.odoError && (odoKmStr.trim() || attemptedSubmit)" class="space-y-1">
                 <p class="text-xs font-semibold text-red-300">
                   {{ validation.odoError }}
                 </p>
+                <button
+                  v-if="!faltaPainel && !odoKmStr.trim()"
+                  type="button"
+                  class="min-h-10 px-3 rounded-lg bg-amber-400/15 border border-amber-400/60 text-amber-200 text-xs font-bold"
+                  @click="markFaltaPainelQuick"
+                >
+                  Sem odômetro agora? Marcar Falta Painel
+                </button>
                 <button
                   v-if="validation.isLateEntryOdoHint"
                   type="button"
@@ -1766,7 +1838,7 @@ async function handleDelete() {
 
           <!-- Erros gerais (quando falta litros ou valor) -->
           <div
-            v-if="validation.errors.length > 0 && (litrosStr || valorPagoStr || odoKmStr)"
+            v-if="validation.errors.length > 0 && (attemptedSubmit || litrosStr || valorPagoStr || odoKmStr)"
             class="rounded-xl bg-red-500/15 border border-red-500/40 px-3.5 py-2.5 space-y-1 text-xs text-red-200"
           >
             <p v-for="err in validation.errors" :key="err">
@@ -1822,8 +1894,9 @@ async function handleDelete() {
 
           <button
             type="submit"
-            :disabled="!canSubmit"
-            class="w-full min-h-14 px-4 rounded-2xl bg-cyan-400 hover:bg-cyan-300 active:scale-[0.99] text-slate-950 font-extrabold text-base flex items-center justify-center gap-2 transition disabled:opacity-45"
+            :disabled="saving || deleting"
+            class="w-full min-h-14 px-4 rounded-2xl active:scale-[0.99] font-extrabold text-base flex items-center justify-center gap-2 transition disabled:opacity-45"
+            :class="canSubmit ? 'bg-cyan-400 hover:bg-cyan-300 text-slate-950' : 'bg-cyan-400/60 text-slate-950'"
           >
             <LoaderCircle v-if="saving" class="w-5 h-5 animate-spin" />
             <span>

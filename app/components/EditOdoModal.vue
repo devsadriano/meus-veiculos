@@ -2,7 +2,7 @@
 import { LoaderCircle, X } from 'lucide-vue-next'
 import {
   findChronologicalOdoBounds,
-  parsePtBrNumber,
+  parseOdoKmInput,
   type FuelEntryRecord,
 } from '~/utils/fuelCalculations'
 
@@ -46,10 +46,7 @@ const bounds = computed(() => {
   )
 })
 
-const parsedOdo = computed(() => {
-  const parsed = parsePtBrNumber(odoInput.value)
-  return parsed !== null ? Math.round(parsed) : null
-})
+const parsedOdo = computed(() => parseOdoKmInput(odoInput.value))
 
 const inlineError = computed<string | null>(() => {
   if (!odoInput.value.trim()) {

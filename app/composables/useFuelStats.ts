@@ -55,7 +55,13 @@ export function useFuelStats() {
   const supabase = useSupabaseClient<Database>()
   const { effectiveUserId: userId } = useOfflineUserId()
   const { activeVehicle } = useActiveVehicle()
-  const { pendingItems, updatePendingOdo, removePendingItem, getPendingItem } = useFuelQueue()
+  const {
+    pendingItems,
+    updatePendingOdo,
+    removePendingItem,
+    getPendingItem,
+    enqueueSyncedEntryPatch,
+  } = useFuelQueue()
 
   const remoteEntries = useState<FuelEntryRecord[]>('fuel-stats:remote', () => [])
   const loadedVehicleId = useState<string | null>('fuel-stats:loaded-vehicle-id', () => null)
@@ -174,31 +180,30 @@ export function useFuelStats() {
       if (pending.payload.veiculo_id !== vehicleId) {
         continue
       }
-      if (!byId.has(pending.id)) {
-        byId.set(pending.id, {
-          id: pending.id,
-          veiculo_id: pending.payload.veiculo_id,
-          viagem_id: pending.payload.viagem_id ?? null,
-          data_hora: pending.payload.data_hora,
-          odo_km: pending.payload.odo_km ?? null,
-          litros: pending.payload.litros ?? null,
-          preco_litro: pending.payload.preco_litro ?? null,
-          valor_pago: Number(pending.payload.valor_pago),
-          tanque_cheio: pending.payload.tanque_cheio ?? true,
-          tipo_combustivel: pending.payload.tipo_combustivel ?? null,
-          falta_painel: pending.payload.falta_painel ?? false,
-          posto_nome: pending.payload.posto_nome ?? null,
-          observacoes: pending.payload.observacoes ?? null,
-          pressao_dianteiro_psi: pending.payload.pressao_dianteiro_psi ?? null,
-          pressao_traseiro_psi: pending.payload.pressao_traseiro_psi ?? null,
-          bateria_volts: pending.payload.bateria_volts ?? null,
-          avg_painel: pending.payload.avg_painel ?? null,
-          foto_bomba_url: pending.payload.foto_bomba_url ?? null,
-          foto_painel_url: pending.payload.foto_painel_url ?? null,
-          sync_status: 'pending',
-          created_at: pending.createdAtLocal,
-        })
-      }
+      // Sempre sobrescreve: edições offline de registros já sincronizados aparecem na hora
+      byId.set(pending.id, {
+        id: pending.id,
+        veiculo_id: pending.payload.veiculo_id,
+        viagem_id: pending.payload.viagem_id ?? null,
+        data_hora: pending.payload.data_hora,
+        odo_km: pending.payload.odo_km ?? null,
+        litros: pending.payload.litros ?? null,
+        preco_litro: pending.payload.preco_litro ?? null,
+        valor_pago: Number(pending.payload.valor_pago),
+        tanque_cheio: pending.payload.tanque_cheio ?? true,
+        tipo_combustivel: pending.payload.tipo_combustivel ?? null,
+        falta_painel: pending.payload.falta_painel ?? false,
+        posto_nome: pending.payload.posto_nome ?? null,
+        observacoes: pending.payload.observacoes ?? null,
+        pressao_dianteiro_psi: pending.payload.pressao_dianteiro_psi ?? null,
+        pressao_traseiro_psi: pending.payload.pressao_traseiro_psi ?? null,
+        bateria_volts: pending.payload.bateria_volts ?? null,
+        avg_painel: pending.payload.avg_painel ?? null,
+        foto_bomba_url: pending.payload.foto_bomba_url ?? null,
+        foto_painel_url: pending.payload.foto_painel_url ?? null,
+        sync_status: 'pending',
+        created_at: pending.createdAtLocal,
+      })
     }
 
     return Array.from(byId.values())
@@ -229,20 +234,74 @@ export function useFuelStats() {
       return
     }
 
-    const { error: updateError } = await supabase
-      .from('abastecimentos')
-      .update({
-        odo_km: odoKm,
-        falta_painel: false,
-      })
-      .eq('id', entryId)
-      .eq('user_id', uid)
-
-    if (updateError) {
-      throw updateError
+    const foundRemote = remoteEntries.value.find((e) => e.id === entryId) ?? null
+    const enqueueRemoteFallback = async (lastErr?: string | null): Promise<boolean> => {
+      if (!foundRemote) {
+        return false
+      }
+      await enqueueSyncedEntryPatch(
+        entryId,
+        {
+          veiculo_id: foundRemote.veiculo_id,
+          viagem_id: foundRemote.viagem_id ?? null,
+          data_hora: foundRemote.data_hora,
+          odo_km: odoKm,
+          litros: foundRemote.litros,
+          preco_litro: foundRemote.preco_litro,
+          valor_pago: Number(foundRemote.valor_pago),
+          tanque_cheio: foundRemote.tanque_cheio,
+          tipo_combustivel: foundRemote.tipo_combustivel,
+          falta_painel: false,
+          posto_nome: foundRemote.posto_nome,
+          observacoes: foundRemote.observacoes,
+          pressao_dianteiro_psi: foundRemote.pressao_dianteiro_psi ?? null,
+          pressao_traseiro_psi: foundRemote.pressao_traseiro_psi ?? null,
+          bateria_volts: foundRemote.bateria_volts ?? null,
+          avg_painel: foundRemote.avg_painel ?? null,
+          foto_bomba_url: foundRemote.foto_bomba_url,
+          foto_painel_url: foundRemote.foto_painel_url,
+        },
+        undefined,
+        lastErr,
+      )
+      return true
     }
 
-    await fetchEntries(activeVehicle.value?.id)
+    if (import.meta.client && !navigator.onLine) {
+      const ok = await enqueueRemoteFallback()
+      if (!ok) {
+        throw new Error('Registro não encontrado no cache offline.')
+      }
+      return
+    }
+
+    try {
+      const { error: updateError } = await Promise.race([
+        supabase
+          .from('abastecimentos')
+          .update({
+            odo_km: odoKm,
+            falta_painel: false,
+          })
+          .eq('id', entryId)
+          .eq('user_id', uid),
+        new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error('Tempo limite de conexão esgotado.')), 7_000),
+        ),
+      ])
+
+      if (updateError) {
+        throw updateError
+      }
+
+      await fetchEntries(activeVehicle.value?.id)
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Falha de conexão ao atualizar odômetro.'
+      const ok = await enqueueRemoteFallback(msg)
+      if (!ok) {
+        throw err
+      }
+    }
   }
 
   async function deleteFuelEntry(entry: FuelEntryRecord): Promise<void> {
