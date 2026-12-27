@@ -10,12 +10,16 @@ import {
   buildTripShareText,
   buildWazeTripNavigation,
   calculateTripMetrics,
+  formatTripIsoDateBr,
   getChecklistCategoryLabel,
   getDefaultChecklistPreset,
   getExpenseCategoryLabel,
   getStopTypeLabel,
+  getTripDateRangeSummary,
   getTripStatusLabel,
   groupStopsByDay,
+  resolveStopDateIso,
+  resolveTripDayDateIso,
   type TripChecklistRecord,
   type TripExpenseRecord,
   type TripStopRecord,
@@ -51,6 +55,8 @@ function makeStop(overrides: Partial<TripStopRecord>): TripStopRecord {
     viagem_id: 't1',
     ordem: overrides.ordem ?? 1,
     dia_numero: overrides.dia_numero ?? 1,
+    data_prevista: overrides.data_prevista ?? null,
+    horario_previsto: overrides.horario_previsto ?? null,
     titulo: overrides.titulo ?? 'Parada',
     tipo: overrides.tipo ?? 'parada',
     km_previsto: overrides.km_previsto !== undefined ? overrides.km_previsto : null,
@@ -312,13 +318,71 @@ describe('calculateTripMetrics e buildTripShareText', () => {
     expect(metrics.checklistPercent).toBe(50)
 
     const share = buildTripShareText(
-      { titulo: 'Curitiba', origem: 'Campo Grande', destino: 'Curitiba', km_estimado: 1120 },
+      {
+        titulo: 'Curitiba',
+        origem: 'Campo Grande',
+        destino: 'Curitiba',
+        km_estimado: 1120,
+        status: 'planejada',
+        data_prevista_inicio: '2027-01-10',
+        data_prevista_fim: '2027-01-12',
+      },
       'IBEX 700',
       metrics,
       stops,
     )
     expect(share).toContain('Curitiba')
+    expect(share).toContain('10/01/2027 → 12/01/2027 (3 dias)')
     expect(share).toContain('IBEX 700')
     expect(share).toContain('R$ 400,00')
+  })
+
+  it('resolve datas de viagem, dias do roadbook e contagem regressiva sem distorção de fuso', () => {
+    const trip = {
+      status: 'planejada',
+      data_prevista_inicio: '2027-01-10',
+      data_prevista_fim: null,
+      data_inicio: null,
+      data_fim: null,
+    }
+    const stops = [
+      makeStop({ id: 'd1', dia_numero: 1 }),
+      makeStop({ id: 'd2', dia_numero: 2 }),
+      makeStop({ id: 'd3', dia_numero: 3, data_prevista: '2027-01-13' }),
+    ]
+
+    expect(resolveTripDayDateIso(trip, 1, [stops[0]!])).toBe('2027-01-10')
+    expect(resolveTripDayDateIso(trip, 2, [stops[1]!])).toBe('2027-01-11')
+    expect(resolveTripDayDateIso(trip, 3, [stops[2]!])).toBe('2027-01-13')
+    expect(resolveStopDateIso(trip, stops[1]!)).toBe('2027-01-11')
+    expect(formatTripIsoDateBr('2027-01-10', { includeWeekday: true })).toBe('Dom, 10/01/2027')
+
+    const summaryFuture = getTripDateRangeSummary(trip, stops, '2027-01-08')
+    expect(summaryFuture.rangeLabel).toBe('10/01/2027 → 13/01/2027 (4 dias)')
+    expect(summaryFuture.countdownLabel).toBe('Faltam 2 dias')
+    expect(summaryFuture.countdownTone).toBe('amber')
+
+    const summaryTomorrow = getTripDateRangeSummary(trip, stops, '2027-01-09')
+    expect(summaryTomorrow.countdownLabel).toBe('Saída amanhã!')
+    expect(summaryTomorrow.countdownTone).toBe('emerald')
+
+    const summaryToday = getTripDateRangeSummary(trip, stops, '2027-01-10')
+    expect(summaryToday.countdownLabel).toBe('Saída hoje!')
+    expect(summaryToday.countdownTone).toBe('emerald')
+
+    const completed = getTripDateRangeSummary(
+      {
+        status: 'concluida',
+        data_prevista_inicio: '2027-01-10',
+        data_prevista_fim: '2027-01-12',
+        data_inicio: '2027-01-11T10:00:00Z',
+        data_fim: '2027-01-13T18:00:00Z',
+      },
+      stops,
+      '2027-01-20',
+    )
+    expect(completed.isRealized).toBe(true)
+    expect(completed.rangeLabel).toBe('11/01/2027 → 13/01/2027 (3 dias)')
+    expect(completed.countdownLabel).toBeNull()
   })
 })

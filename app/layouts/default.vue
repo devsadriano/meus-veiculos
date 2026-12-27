@@ -49,10 +49,12 @@ async function initUserSessionData(uid: string | null) {
   }
 
   if (!isOnline.value) {
+    const targetVid = activeVehicle.value?.id ?? prefVehicleId
     await Promise.all([
       refreshQueue(),
       refreshTripQueue(),
-      prefVehicleId ? fetchEntries(prefVehicleId) : Promise.resolve([]),
+      targetVid ? fetchEntries(targetVid) : Promise.resolve([]),
+      targetVid ? fetchTrips(targetVid) : Promise.resolve([]),
     ])
     return
   }

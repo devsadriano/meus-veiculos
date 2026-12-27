@@ -626,6 +626,7 @@ export type Database = {
           rotinas_periodicas: boolean
           updated_at: string
           user_id: string
+          viagens_lembretes: boolean
         }
         ComputedFields: never
         Insert: {
@@ -641,6 +642,7 @@ export type Database = {
           rotinas_periodicas?: boolean
           updated_at?: string
           user_id: string
+          viagens_lembretes?: boolean
         }
         Update: {
           antecedencia_docs_dias?: number
@@ -655,6 +657,7 @@ export type Database = {
           rotinas_periodicas?: boolean
           updated_at?: string
           user_id?: string
+          viagens_lembretes?: boolean
         }
         Relationships: []
       }
@@ -663,7 +666,9 @@ export type Database = {
           checkin_em: string | null
           checkin_odo_km: number | null
           created_at: string
+          data_prevista: string | null
           dia_numero: number
+          horario_previsto: string | null
           id: string
           km_previsto: number | null
           latitude: number | null
@@ -683,7 +688,9 @@ export type Database = {
           checkin_em?: string | null
           checkin_odo_km?: number | null
           created_at?: string
+          data_prevista?: string | null
           dia_numero?: number
+          horario_previsto?: string | null
           id?: string
           km_previsto?: number | null
           latitude?: number | null
@@ -702,7 +709,9 @@ export type Database = {
           checkin_em?: string | null
           checkin_odo_km?: number | null
           created_at?: string
+          data_prevista?: string | null
           dia_numero?: number
+          horario_previsto?: string | null
           id?: string
           km_previsto?: number | null
           latitude?: number | null
@@ -1097,6 +1106,8 @@ export type Database = {
           created_at: string
           data_fim: string | null
           data_inicio: string | null
+          data_prevista_fim: string | null
+          data_prevista_inicio: string | null
           destino: string | null
           id: string
           km_estimado: number | null
@@ -1115,6 +1126,8 @@ export type Database = {
           created_at?: string
           data_fim?: string | null
           data_inicio?: string | null
+          data_prevista_fim?: string | null
+          data_prevista_inicio?: string | null
           destino?: string | null
           id?: string
           km_estimado?: number | null
@@ -1132,6 +1145,8 @@ export type Database = {
           created_at?: string
           data_fim?: string | null
           data_inicio?: string | null
+          data_prevista_fim?: string | null
+          data_prevista_inicio?: string | null
           destino?: string | null
           id?: string
           km_estimado?: number | null

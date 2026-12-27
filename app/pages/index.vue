@@ -37,6 +37,7 @@ import {
   evaluateVehicleComponent,
   evaluateVehicleDocument,
 } from '~/utils/vehicleLifecycle'
+import { getTripDateRangeSummary } from '~/utils/tripHelpers'
 
 const { activeVehicle, initialized: vehiclesInitialized } = useActiveVehicle()
 const { isAdmin, effectivePlan } = useUserProfile()
@@ -527,6 +528,12 @@ async function handleSyncNow() {
                 </span>
                 <span class="block text-sm font-extrabold text-slate-50 truncate">
                   {{ activeTrip.titulo }}
+                </span>
+                <span
+                  v-if="getTripDateRangeSummary(activeTrip).rangeLabel"
+                  class="block text-[11px] text-cyan-200/90 tabular-nums"
+                >
+                  {{ getTripDateRangeSummary(activeTrip).rangeLabel }}
                 </span>
               </div>
             </div>

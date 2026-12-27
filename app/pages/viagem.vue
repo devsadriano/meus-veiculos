@@ -4,10 +4,12 @@ import {
   ArrowDown,
   ArrowLeft,
   ArrowUp,
+  Calendar,
   Camera,
   Check,
   CheckCircle2,
   ChevronRight,
+  Clock,
   Compass,
   ExternalLink,
   Flag,
@@ -20,8 +22,10 @@ import {
   Pencil,
   Play,
   Plus,
+  RefreshCw,
   Route as RouteIcon,
   Share2,
+  ShieldAlert,
   Sparkles,
   Trash2,
   Warehouse,
@@ -31,10 +35,13 @@ import {
 import TripAiPlannerModal from '~/components/trips/TripAiPlannerModal.vue'
 import TripAlbumTab from '~/components/trips/TripAlbumTab.vue'
 import TripExpensesTab from '~/components/trips/TripExpensesTab.vue'
+import TripRouteConditionsModal from '~/components/trips/TripRouteConditionsModal.vue'
 import TripShareCardModal from '~/components/trips/TripShareCardModal.vue'
 import type { ProcessedFuelPhoto } from '~/composables/useImageExif'
 import type { InitialTripStopInput } from '~/composables/useTrips'
 import { parsePtBrNumber, type FuelEntryRecord } from '~/utils/fuelCalculations'
+import { buildOfflineStopGpsLinks } from '~/utils/tripOfflineGps'
+import type { RouteSegmentStatus } from '~/utils/tripRouteConditions'
 import {
   TRIP_CHECKLIST_CATEGORY_OPTIONS,
   TRIP_STOP_TYPE_OPTIONS,
@@ -42,12 +49,16 @@ import {
   buildGoogleMapsDayRouteUrl,
   buildNextStopNavigation,
   buildPrimaryGoogleMapsRoute,
-  buildStopNavigationLinks,
   calculateTripMetrics,
+  extractIsoDate,
+  formatTripIsoDateBr,
   getChecklistCategoryLabel,
   getStopTypeLabel,
+  getTripDateRangeSummary,
   getTripStatusLabel,
   groupStopsByDay,
+  resolveStopDateIso,
+  resolveTripDayDateIso,
   type TripChecklistCategory,
   type TripRecord,
   type TripStopRecord,
@@ -73,6 +84,8 @@ const {
   checklistsByTrip,
   photosByTrip,
   expensesByTrip,
+  routeReportsByTrip,
+  offlineReadyByTrip,
   signedPhotoUrls,
   loading,
   loadingDetails,
@@ -80,6 +93,7 @@ const {
   fetchTrips,
   fetchTripDetails,
   createTrip,
+  updateTrip,
   startTrip,
   finishTrip,
   deleteTrip,
@@ -104,11 +118,24 @@ const showNewTripModal = ref(false)
 const newTitulo = ref('')
 const newOrigem = ref('')
 const newDestino = ref('')
+const newDataPrevistaInicio = ref('')
+const newDataPrevistaFim = ref('')
 const newKmEstimadoStr = ref('')
 const newObs = ref('')
 const newIncludePreset = ref(true)
 const newIntermediateStops = ref<Array<{ titulo: string; tipo: TripStopType; diaNumero: number }>>([])
 const creatingTrip = ref(false)
+
+// Modal Editar Viagem (datas, título, rota, km e observações)
+const showEditTripModal = ref(false)
+const editTitulo = ref('')
+const editOrigem = ref('')
+const editDestino = ref('')
+const editDataPrevistaInicio = ref('')
+const editDataPrevistaFim = ref('')
+const editKmEstimadoStr = ref('')
+const editObs = ref('')
+const savingEditTrip = ref(false)
 
 // Ações de ciclo de vida + Share Card
 const showOdoPrompt = ref<'start' | 'finish' | null>(null)
@@ -118,6 +145,8 @@ const confirmDeleteTrip = ref(false)
 const deletingTrip = ref(false)
 const showShareModal = ref(false)
 const showAiPlannerModal = ref(false)
+const showRouteConditionsModal = ref(false)
+const refreshingOffline = ref(false)
 const listDeleteTripId = ref<string | null>(null)
 const deletingListTripId = ref<string | null>(null)
 
@@ -127,6 +156,8 @@ const editingStopId = ref<string | null>(null)
 const stopTitulo = ref('')
 const stopTipo = ref<TripStopType>('parada')
 const stopDiaNumero = ref(1)
+const stopDataPrevista = ref('')
+const stopHorarioPrevisto = ref('')
 const stopKmStr = ref('')
 const stopLocalBusca = ref('')
 const stopObs = ref('')
@@ -262,6 +293,54 @@ const selectedTripExpenses = computed(() => {
   return expensesByTrip.value[selectedTrip.value.id] ?? []
 })
 
+const selectedTripRouteReports = computed(() => {
+  if (!selectedTrip.value) {
+    return {}
+  }
+  return routeReportsByTrip.value[selectedTrip.value.id] ?? {}
+})
+
+const latestRouteAlertStatus = computed<RouteSegmentStatus | null>(() => {
+  const reports = Object.values(selectedTripRouteReports.value)
+  if (reports.length === 0) {
+    return null
+  }
+  if (reports.some((r) => r.overall_status === 'interditado')) {
+    return 'interditado'
+  }
+  if (reports.some((r) => r.overall_status === 'atencao')) {
+    return 'atencao'
+  }
+  return 'normal'
+})
+
+const selectedTripGpsCount = computed(() => {
+  const total = selectedTripStops.value.length
+  const withGps = selectedTripStops.value.filter(
+    (s) => s.latitude != null && s.longitude != null,
+  ).length
+  return { withGps, total }
+})
+
+const isSelectedTripOfflineReady = computed(() => {
+  return Boolean(selectedTrip.value && offlineReadyByTrip.value[selectedTrip.value.id])
+})
+
+const nextUncheckedStop = computed<TripStopRecord | null>(() => {
+  const list = selectedTripStops.value
+  if (list.length === 0) {
+    return null
+  }
+  return list.find((s) => !s.checkin_em) ?? list[list.length - 1] ?? null
+})
+
+const nextStopOfflineLinks = computed(() => {
+  if (!nextUncheckedStop.value) {
+    return null
+  }
+  return buildOfflineStopGpsLinks(nextUncheckedStop.value)
+})
+
 const selectedTripEntries = computed(() => {
   if (!selectedTrip.value) {
     return []
@@ -281,6 +360,28 @@ const selectedTripMetrics = computed(() => {
     selectedTripExpenses.value,
   )
 })
+
+const selectedTripDateSummary = computed(() => {
+  if (!selectedTrip.value) {
+    return null
+  }
+  return getTripDateRangeSummary(selectedTrip.value, selectedTripStops.value)
+})
+
+function getTripCardDates(trip: TripRecord) {
+  return getTripDateRangeSummary(trip, stopsByTrip.value[trip.id] ?? [])
+}
+
+function getCountdownBadgeClass(tone: 'emerald' | 'amber' | 'cyan' | null): string {
+  switch (tone) {
+    case 'emerald':
+      return 'bg-emerald-500/20 border-emerald-400/60 text-emerald-200'
+    case 'amber':
+      return 'bg-amber-500/20 border-amber-400/60 text-amber-200'
+    default:
+      return 'bg-cyan-500/15 border-cyan-400/50 text-cyan-200'
+  }
+}
 
 const safeAutonomyKm = computed<number | null>(() => {
   const v = activeVehicle.value
@@ -357,12 +458,56 @@ function openNewTripForm() {
   newTitulo.value = ''
   newOrigem.value = ''
   newDestino.value = ''
+  newDataPrevistaInicio.value = ''
+  newDataPrevistaFim.value = ''
   newKmEstimadoStr.value = ''
   newObs.value = ''
   newIncludePreset.value = true
   newIntermediateStops.value = []
   actionError.value = null
   showNewTripModal.value = true
+}
+
+function openEditTripForm() {
+  if (!selectedTrip.value) {
+    return
+  }
+  editTitulo.value = selectedTrip.value.titulo
+  editOrigem.value = selectedTrip.value.origem ?? ''
+  editDestino.value = selectedTrip.value.destino ?? ''
+  editDataPrevistaInicio.value = extractIsoDate(selectedTrip.value.data_prevista_inicio) ?? ''
+  editDataPrevistaFim.value = extractIsoDate(selectedTrip.value.data_prevista_fim) ?? ''
+  editKmEstimadoStr.value =
+    selectedTrip.value.km_estimado !== null ? String(selectedTrip.value.km_estimado) : ''
+  editObs.value = selectedTrip.value.observacoes ?? ''
+  actionError.value = null
+  showEditTripModal.value = true
+}
+
+async function handleSaveEditTrip() {
+  if (!selectedTrip.value || !editTitulo.value.trim()) {
+    return
+  }
+  actionError.value = null
+  savingEditTrip.value = true
+  try {
+    const kmParsed = parsePtBrNumber(editKmEstimadoStr.value)
+    await updateTrip(selectedTrip.value.id, {
+      titulo: editTitulo.value,
+      origem: editOrigem.value,
+      destino: editDestino.value,
+      dataPrevistaInicio: editDataPrevistaInicio.value.trim() || null,
+      dataPrevistaFim: editDataPrevistaFim.value.trim() || null,
+      kmEstimado: kmParsed !== null && kmParsed >= 0 ? Math.round(kmParsed) : null,
+      observacoes: editObs.value,
+    })
+    showEditTripModal.value = false
+    feedbackMsg.value = 'Dados e datas da viagem atualizados.'
+  } catch (err) {
+    actionError.value = err instanceof Error ? err.message : 'Erro ao atualizar viagem.'
+  } finally {
+    savingEditTrip.value = false
+  }
 }
 
 function openAiPlannerFromNewModal() {
@@ -430,6 +575,8 @@ async function handleCreateTrip() {
       titulo: newTitulo.value,
       origem: newOrigem.value,
       destino: newDestino.value,
+      dataPrevistaInicio: newDataPrevistaInicio.value.trim() || null,
+      dataPrevistaFim: newDataPrevistaFim.value.trim() || null,
       kmEstimado: kmParsed !== null && kmParsed >= 0 ? Math.round(kmParsed) : null,
       observacoes: newObs.value,
       includeDefaultChecklist: newIncludePreset.value,
@@ -464,10 +611,14 @@ async function handleConfirmLifecycle() {
   try {
     if (showOdoPrompt.value === 'start') {
       await startTrip(selectedTrip.value, odoVal)
-      feedbackMsg.value = 'Viagem iniciada! Novos abastecimentos serão vinculados automaticamente.'
+      feedbackMsg.value = isOnline.value
+        ? 'Viagem iniciada! Novos abastecimentos serão vinculados automaticamente.'
+        : 'Viagem iniciada offline — será sincronizada ao reconectar.'
     } else {
       await finishTrip(selectedTrip.value, odoVal)
-      feedbackMsg.value = 'Viagem concluída e registrada no histórico.'
+      feedbackMsg.value = isOnline.value
+        ? 'Viagem concluída e registrada no histórico.'
+        : 'Viagem concluída offline — será sincronizada ao reconectar.'
       showShareModal.value = true
     }
     showOdoPrompt.value = null
@@ -505,6 +656,8 @@ function openAddStopForm() {
       ? groupedStopsByDay.value[groupedStopsByDay.value.length - 1]!.dayNumber
       : 1
   stopDiaNumero.value = lastDay
+  stopDataPrevista.value = ''
+  stopHorarioPrevisto.value = ''
   stopKmStr.value = ''
   stopLocalBusca.value = ''
   stopObs.value = ''
@@ -516,6 +669,8 @@ function openEditStopForm(stop: TripStopRecord) {
   stopTitulo.value = stop.titulo
   stopTipo.value = stop.tipo as TripStopType
   stopDiaNumero.value = stop.dia_numero || 1
+  stopDataPrevista.value = extractIsoDate(stop.data_prevista) ?? ''
+  stopHorarioPrevisto.value = stop.horario_previsto ?? ''
   stopKmStr.value = stop.km_previsto !== null ? String(stop.km_previsto) : ''
   stopLocalBusca.value = stop.local_busca ?? ''
   stopObs.value = stop.observacoes ?? ''
@@ -539,6 +694,8 @@ async function handleSaveStop() {
           titulo: stopTitulo.value,
           tipo: stopTipo.value,
           diaNumero: stopDiaNumero.value,
+          dataPrevista: stopDataPrevista.value.trim() || null,
+          horarioPrevisto: stopHorarioPrevisto.value.trim() || null,
           kmPrevisto: kmVal,
           localBusca: stopLocalBusca.value,
           observacoes: stopObs.value,
@@ -550,6 +707,8 @@ async function handleSaveStop() {
         titulo: stopTitulo.value,
         tipo: stopTipo.value,
         diaNumero: stopDiaNumero.value,
+        dataPrevista: stopDataPrevista.value.trim() || null,
+        horarioPrevisto: stopHorarioPrevisto.value.trim() || null,
         kmPrevisto: kmVal,
         localBusca: stopLocalBusca.value,
         observacoes: stopObs.value,
@@ -631,6 +790,22 @@ async function handleSyncTripQueueNow() {
   }
   if (res.synced > 0) {
     feedbackMsg.value = `${res.synced} ação(ões) offline de viagem sincronizada(s).`
+  }
+}
+
+async function handleRefreshOfflineData() {
+  if (!selectedTrip.value || !isOnline.value || refreshingOffline.value) {
+    return
+  }
+  refreshingOffline.value = true
+  actionError.value = null
+  try {
+    await fetchTripDetails(selectedTrip.value.id)
+    feedbackMsg.value = 'Viagem e coordenadas GPS atualizadas para uso em Modo Avião!'
+  } catch (err) {
+    actionError.value = err instanceof Error ? err.message : 'Erro ao atualizar dados offline.'
+  } finally {
+    refreshingOffline.value = false
   }
 }
 
@@ -794,6 +969,15 @@ useHead({
           <div class="flex items-center gap-1.5">
             <button
               type="button"
+              :disabled="!isOnline"
+              class="min-h-11 px-3 rounded-xl bg-slate-900 border border-slate-700 hover:border-cyan-400/60 text-slate-200 text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-45"
+              @click="openEditTripForm"
+            >
+              <Pencil class="w-3.5 h-3.5 text-cyan-400" />
+              Editar
+            </button>
+            <button
+              type="button"
               class="min-h-11 px-3 rounded-xl bg-slate-900 border border-slate-700 hover:border-cyan-400/60 text-cyan-300 text-xs font-bold inline-flex items-center gap-1.5"
               @click="showShareModal = true"
             >
@@ -822,9 +1006,102 @@ useHead({
               <RouteIcon class="w-3.5 h-3.5 text-cyan-400 shrink-0" />
               <span>{{ selectedTrip.origem || 'Origem' }} → {{ selectedTrip.destino || 'Destino' }}</span>
             </p>
+
+            <!-- Bloco de datas planejadas e realizadas -->
+            <div class="flex flex-wrap items-center gap-1.5 pt-0.5 tabular-nums">
+              <span
+                v-if="selectedTripDateSummary?.rangeLabel"
+                class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-700 text-[11px] font-bold text-slate-100"
+              >
+                <Calendar class="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                <span>
+                  {{ selectedTripDateSummary.isRealized ? 'Realizada:' : 'Previsão:' }}
+                  {{ selectedTripDateSummary.rangeLabel }}
+                </span>
+              </span>
+
+              <span
+                v-if="selectedTripDateSummary?.countdownLabel"
+                class="inline-flex items-center px-2 py-1 rounded-lg border text-[11px] font-extrabold"
+                :class="getCountdownBadgeClass(selectedTripDateSummary.countdownTone)"
+              >
+                {{ selectedTripDateSummary.countdownLabel }}
+              </span>
+
+              <button
+                v-if="!selectedTripDateSummary?.rangeLabel && isOnline"
+                type="button"
+                class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-950 border border-dashed border-slate-700 hover:border-cyan-400/60 text-[11px] font-bold text-cyan-300 transition"
+                @click="openEditTripForm"
+              >
+                <Calendar class="w-3 h-3" />
+                Definir datas
+              </button>
+
+              <span
+                v-if="selectedTrip.status !== 'planejada' && selectedTrip.data_inicio && selectedTrip.data_prevista_inicio"
+                class="text-[11px] text-slate-400"
+              >
+                Início real: {{ formatDateTime(selectedTrip.data_inicio) }}
+                <template v-if="selectedTrip.data_fim">
+                  · Fim real: {{ formatDateTime(selectedTrip.data_fim) }}
+                </template>
+              </span>
+            </div>
+
             <p v-if="selectedTrip.observacoes" class="text-xs text-slate-400 leading-relaxed">
               {{ selectedTrip.observacoes }}
             </p>
+
+            <!-- Status Offline + Interdições & Chuva -->
+            <div class="flex flex-wrap items-center gap-1.5 pt-1">
+              <span
+                v-if="isSelectedTripOfflineReady"
+                class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-400/40 text-[11px] font-bold text-emerald-200 tabular-nums"
+              >
+                <CheckCircle2 class="w-3.5 h-3.5 shrink-0" />
+                Salva p/ Modo Avião · {{ selectedTripGpsCount.withGps }}/{{ selectedTripGpsCount.total }} GPS
+              </span>
+
+              <button
+                v-if="isOnline && (!isSelectedTripOfflineReady || selectedTripGpsCount.withGps < selectedTripGpsCount.total)"
+                type="button"
+                :disabled="refreshingOffline"
+                class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-700 hover:border-cyan-400/60 text-[11px] font-bold text-cyan-300 transition disabled:opacity-50"
+                @click="handleRefreshOfflineData"
+              >
+                <RefreshCw class="w-3 h-3 shrink-0" :class="refreshingOffline ? 'animate-spin' : ''" />
+                {{ refreshingOffline ? 'Atualizando...' : 'Atualizar Offline' }}
+              </button>
+
+              <button
+                type="button"
+                class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-extrabold transition"
+                :class="
+                  latestRouteAlertStatus === 'interditado'
+                    ? 'bg-red-500/20 border-red-400/60 text-red-200 hover:bg-red-500/30'
+                    : latestRouteAlertStatus === 'atencao'
+                      ? 'bg-amber-500/20 border-amber-400/60 text-amber-200 hover:bg-amber-500/30'
+                      : 'bg-slate-950 border-amber-400/40 text-amber-200 hover:border-amber-300'
+                "
+                @click="showRouteConditionsModal = true"
+              >
+                <ShieldAlert class="w-3.5 h-3.5 shrink-0" />
+                Interdições & Chuva
+                <span
+                  v-if="latestRouteAlertStatus === 'interditado'"
+                  class="px-1.5 py-0.5 rounded bg-red-500 text-slate-950 text-[9px] uppercase font-black"
+                >
+                  Alerta
+                </span>
+                <span
+                  v-else-if="latestRouteAlertStatus === 'atencao'"
+                  class="px-1.5 py-0.5 rounded bg-amber-400 text-slate-950 text-[9px] uppercase font-black"
+                >
+                  Atenção
+                </span>
+              </button>
+            </div>
           </div>
 
           <div v-if="primaryMapsRoute || nextStopNav" class="space-y-2">
@@ -845,24 +1122,24 @@ useHead({
               class="grid grid-cols-1 sm:grid-cols-2 gap-2"
             >
               <a
-                :href="nextStopNav.googleMapsUrl"
-                target="_blank"
-                rel="noopener noreferrer"
+                :href="nextStopOfflineLinks ? nextStopOfflineLinks.nativeGoogleMapsUrl : nextStopNav.googleMapsUrl"
                 class="min-h-11 px-3.5 rounded-xl bg-slate-950 border border-slate-700 hover:border-cyan-400/60 text-cyan-300 text-xs font-bold flex items-center justify-center gap-2 transition"
               >
                 <Navigation class="w-4 h-4 shrink-0" />
                 <span class="truncate">
                   {{
-                    nextStopNav.isIntermediateStop
-                      ? `Ir no Maps · Próx.: ${nextStopNav.targetLabel}`
-                      : `Ir no Maps · ${nextStopNav.targetLabel}`
+                    nextStopOfflineLinks?.hasCoordinates
+                      ? `GPS Offline (Maps) · ${nextUncheckedStop?.titulo || nextStopNav.targetLabel}`
+                      : nextStopNav.isIntermediateStop
+                        ? `Ir no Maps · Próx.: ${nextStopNav.targetLabel}`
+                        : `Ir no Maps · ${nextStopNav.targetLabel}`
                   }}
                 </span>
                 <ExternalLink class="w-3.5 h-3.5 shrink-0" />
               </a>
 
               <a
-                :href="nextStopNav.wazeUrl"
+                :href="nextStopOfflineLinks ? nextStopOfflineLinks.wazeUrl : nextStopNav.wazeUrl"
                 target="_blank"
                 rel="noopener noreferrer"
                 class="min-h-11 px-3.5 rounded-xl bg-slate-950 border border-slate-700 hover:border-sky-400/60 text-sky-300 text-xs font-bold flex items-center justify-center gap-2 transition"
@@ -879,8 +1156,12 @@ useHead({
               </a>
             </div>
 
-            <p class="text-[11px] text-slate-400">
-              Dica: abra a rota completa do dia enquanto houver sinal para mantê-la traçada mesmo offline.
+            <p v-if="!isOnline" class="text-[11px] text-amber-200 flex items-start gap-1.5">
+              <WifiOff class="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-300" />
+              <span>Modo Avião: o Google Maps offline navega ponto a ponto via satélite (toque em GPS Offline na próxima parada).</span>
+            </p>
+            <p v-else class="text-[11px] text-slate-400">
+              Dica: abra a rota completa do dia com sinal ou use o botão GPS Offline (Maps) nas paradas com coordenadas salvas.
             </p>
           </div>
 
@@ -924,7 +1205,7 @@ useHead({
             <button
               v-if="selectedTrip.status === 'planejada'"
               type="button"
-              :disabled="!isOnline || Boolean(activeTrip && activeTrip.id !== selectedTrip.id)"
+              :disabled="Boolean(activeTrip && activeTrip.id !== selectedTrip.id)"
               class="flex-1 min-h-12 px-4 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-extrabold text-xs sm:text-sm flex items-center justify-center gap-2 transition disabled:opacity-45"
               @click="openLifecyclePrompt('start')"
             >
@@ -943,8 +1224,7 @@ useHead({
               </button>
               <button
                 type="button"
-                :disabled="!isOnline"
-                class="min-h-12 px-4 rounded-xl bg-emerald-500/15 border border-emerald-400/50 hover:bg-emerald-500/25 text-emerald-200 font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 transition disabled:opacity-45"
+                class="min-h-12 px-4 rounded-xl bg-emerald-500/15 border border-emerald-400/50 hover:bg-emerald-500/25 text-emerald-200 font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 transition"
                 @click="openLifecyclePrompt('finish')"
               >
                 <Flag class="w-4 h-4" />
@@ -1157,6 +1437,22 @@ useHead({
 
             <div class="grid grid-cols-2 gap-2">
               <input
+                v-model="stopHorarioPrevisto"
+                type="text"
+                maxlength="40"
+                placeholder="Horário prev. (ex.: 06:00)"
+                class="w-full min-h-11 px-3 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-50 placeholder:text-slate-500 focus:outline-none focus:border-cyan-400"
+              />
+              <input
+                v-model="stopDataPrevista"
+                type="date"
+                aria-label="Data específica da parada"
+                class="w-full min-h-11 px-3 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-50 focus:outline-none focus:border-cyan-400"
+              />
+            </div>
+
+            <div class="grid grid-cols-2 gap-2">
+              <input
                 v-model="stopKmStr"
                 type="text"
                 inputmode="numeric"
@@ -1197,8 +1493,14 @@ useHead({
           <div v-else class="space-y-4">
             <div v-for="group in groupedStopsByDay" :key="group.dayNumber" class="space-y-2.5">
               <div class="flex items-center justify-between gap-2 px-1">
-                <span class="text-xs font-extrabold uppercase tracking-wider text-cyan-300">
+                <span class="text-xs font-extrabold uppercase tracking-wider text-cyan-300 tabular-nums">
                   Dia {{ group.dayNumber }}
+                  <span
+                    v-if="resolveTripDayDateIso(selectedTrip, group.dayNumber, group.stops)"
+                    class="text-slate-200 font-bold normal-case"
+                  >
+                    · {{ formatTripIsoDateBr(resolveTripDayDateIso(selectedTrip, group.dayNumber, group.stops), { includeWeekday: true }) }}
+                  </span>
                 </span>
                 <div class="flex items-center gap-2">
                   <span class="text-[11px] text-slate-500">
@@ -1250,6 +1552,33 @@ useHead({
                             · Km {{ stop.km_previsto.toLocaleString('pt-BR') }}
                           </span>
                         </p>
+                        <div
+                          v-if="stop.horario_previsto || stop.data_prevista || resolveStopDateIso(selectedTrip, stop) || (stop.latitude != null && stop.longitude != null)"
+                          class="flex flex-wrap items-center gap-1.5 pt-1 text-[10px] font-bold tabular-nums"
+                        >
+                          <span
+                            v-if="resolveStopDateIso(selectedTrip, stop)"
+                            class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-950 border border-slate-800 text-slate-300"
+                          >
+                            <Calendar class="w-2.5 h-2.5 text-cyan-400" />
+                            {{ formatTripIsoDateBr(resolveStopDateIso(selectedTrip, stop), { omitYear: true }) }}
+                          </span>
+                          <span
+                            v-if="stop.horario_previsto"
+                            class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-950 border border-cyan-500/35 text-cyan-300"
+                          >
+                            <Clock class="w-2.5 h-2.5" />
+                            {{ stop.horario_previsto }}
+                          </span>
+                          <span
+                            v-if="stop.latitude != null && stop.longitude != null"
+                            class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/40 text-emerald-200"
+                            :title="`GPS: ${stop.latitude}, ${stop.longitude}`"
+                          >
+                            <MapPin class="w-2.5 h-2.5" />
+                            GPS ✓
+                          </span>
+                        </div>
                       </div>
                     </div>
 
@@ -1394,16 +1723,19 @@ useHead({
                   <div v-else class="flex flex-wrap items-center justify-between gap-2 pt-0.5">
                     <div class="flex items-center gap-1.5">
                       <a
-                        :href="buildStopNavigationLinks(stop).googleMapsUrl"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        class="min-h-9 px-2.5 rounded-lg bg-slate-950 border border-slate-800 text-[11px] font-bold text-slate-300 hover:text-cyan-300 inline-flex items-center gap-1"
+                        :href="buildOfflineStopGpsLinks(stop).nativeGoogleMapsUrl"
+                        class="min-h-9 px-2.5 rounded-lg bg-slate-950 border text-[11px] font-bold inline-flex items-center gap-1"
+                        :class="
+                          buildOfflineStopGpsLinks(stop).hasCoordinates
+                            ? 'border-emerald-500/45 text-emerald-200 hover:border-emerald-400'
+                            : 'border-slate-800 text-slate-300 hover:text-cyan-300'
+                        "
                       >
-                        Rota Maps
-                        <ExternalLink class="w-3 h-3" />
+                        <Navigation class="w-3 h-3" />
+                        {{ buildOfflineStopGpsLinks(stop).hasCoordinates ? 'GPS Offline (Maps)' : 'Rota Maps' }}
                       </a>
                       <a
-                        :href="buildStopNavigationLinks(stop).wazeUrl"
+                        :href="buildOfflineStopGpsLinks(stop).wazeUrl"
                         target="_blank"
                         rel="noopener noreferrer"
                         class="min-h-9 px-2.5 rounded-lg bg-slate-950 border border-slate-800 text-[11px] font-bold text-slate-300 hover:text-cyan-300 inline-flex items-center gap-1"
@@ -1584,6 +1916,15 @@ useHead({
           :photos="selectedTripPhotos"
           :signed-urls="signedPhotoUrls"
         />
+
+        <TripRouteConditionsModal
+          v-model="showRouteConditionsModal"
+          :trip="selectedTrip"
+          :stops="selectedTripStops"
+          :is-online="isOnline"
+          :reports-by-scope="selectedTripRouteReports"
+          @notify="feedbackMsg = $event"
+        />
       </template>
 
       <!-- MODO LISTA DE VIAGENS -->
@@ -1634,6 +1975,13 @@ useHead({
               </h2>
               <p v-if="activeTrip.origem || activeTrip.destino" class="text-xs text-slate-300">
                 {{ activeTrip.origem || 'Origem' }} → {{ activeTrip.destino || 'Destino' }}
+              </p>
+              <p
+                v-if="getTripCardDates(activeTrip).rangeLabel"
+                class="text-[11px] font-semibold text-cyan-200 flex items-center gap-1.5 pt-0.5 tabular-nums"
+              >
+                <Calendar class="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                <span>{{ getTripCardDates(activeTrip).rangeLabel }}</span>
               </p>
             </div>
             <Compass class="w-6 h-6 text-cyan-300 shrink-0" />
@@ -1752,13 +2100,29 @@ useHead({
                   @click="openTripDetail(trip.id)"
                 >
                   <div class="min-w-0 space-y-1">
-                    <span class="inline-block px-2 py-0.5 rounded-md border text-[10px] font-extrabold uppercase bg-amber-500/15 border-amber-400/40 text-amber-300">
-                      Planejada
-                    </span>
+                    <div class="flex flex-wrap items-center gap-1.5">
+                      <span class="inline-block px-2 py-0.5 rounded-md border text-[10px] font-extrabold uppercase bg-amber-500/15 border-amber-400/40 text-amber-300">
+                        Planejada
+                      </span>
+                      <span
+                        v-if="getTripCardDates(trip).countdownLabel"
+                        class="inline-block px-2 py-0.5 rounded-md border text-[10px] font-extrabold tabular-nums"
+                        :class="getCountdownBadgeClass(getTripCardDates(trip).countdownTone)"
+                      >
+                        {{ getTripCardDates(trip).countdownLabel }}
+                      </span>
+                    </div>
                     <p class="text-sm font-extrabold text-slate-50 truncate">{{ trip.titulo }}</p>
                     <p class="text-xs text-slate-400 truncate">
                       {{ trip.origem || 'Origem' }} → {{ trip.destino || 'Destino' }}
                       <span v-if="trip.km_estimado"> · ~{{ trip.km_estimado.toLocaleString('pt-BR') }} km</span>
+                    </p>
+                    <p
+                      v-if="getTripCardDates(trip).rangeLabel"
+                      class="text-[11px] font-semibold text-cyan-300 flex items-center gap-1.5 tabular-nums"
+                    >
+                      <Calendar class="w-3 h-3 shrink-0" />
+                      <span>{{ getTripCardDates(trip).rangeLabel }}</span>
                     </p>
                   </div>
                   <ChevronRight class="w-4 h-4 text-slate-500 shrink-0" />
@@ -1828,6 +2192,13 @@ useHead({
                     <p class="text-xs text-slate-400 truncate tabular-nums">
                       {{ trip.origem || 'Origem' }} → {{ trip.destino || 'Destino' }}
                       · {{ entriesForTrip(trip.id).length }} abast.
+                    </p>
+                    <p
+                      v-if="getTripCardDates(trip).rangeLabel"
+                      class="text-[11px] font-semibold text-slate-300 flex items-center gap-1.5 tabular-nums"
+                    >
+                      <Calendar class="w-3 h-3 text-emerald-400 shrink-0" />
+                      <span>{{ getTripCardDates(trip).rangeLabel }}</span>
                     </p>
                   </div>
                   <ChevronRight class="w-4 h-4 text-slate-500 shrink-0" />
@@ -1950,6 +2321,32 @@ useHead({
               </div>
             </div>
 
+            <div class="grid grid-cols-2 gap-2.5">
+              <div class="space-y-1">
+                <label for="trip-start-date" class="block text-xs font-semibold text-slate-300">
+                  Data de saída (opc.)
+                </label>
+                <input
+                  id="trip-start-date"
+                  v-model="newDataPrevistaInicio"
+                  type="date"
+                  class="w-full min-h-11 px-3 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-50 focus:outline-none focus:border-cyan-400"
+                />
+              </div>
+
+              <div class="space-y-1">
+                <label for="trip-end-date" class="block text-xs font-semibold text-slate-300">
+                  Data de chegada (opc.)
+                </label>
+                <input
+                  id="trip-end-date"
+                  v-model="newDataPrevistaFim"
+                  type="date"
+                  class="w-full min-h-11 px-3 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-50 focus:outline-none focus:border-cyan-400"
+                />
+              </div>
+            </div>
+
             <!-- Paradas intermediárias já no planejamento -->
             <div class="rounded-2xl bg-slate-950 border border-slate-800 p-3 space-y-2.5">
               <div class="flex items-center justify-between gap-2">
@@ -2055,6 +2452,142 @@ useHead({
             <LoaderCircle v-if="creatingTrip" class="w-4 h-4 animate-spin" />
             {{ creatingTrip ? 'Criando...' : 'Criar Viagem' }}
           </button>
+        </form>
+      </div>
+    </Teleport>
+
+    <!-- Modal Editar Viagem (datas, rota, km e observações) -->
+    <Teleport to="body">
+      <div
+        v-if="showEditTripModal"
+        class="fixed inset-0 z-50 bg-slate-950/90 backdrop-blur-xs overflow-y-auto pt-safe pb-safe p-4 flex items-center justify-center"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Editar Viagem"
+      >
+        <form
+          class="w-full max-w-md rounded-3xl bg-slate-900 border border-slate-800 p-5 space-y-4 shadow-2xl my-auto"
+          @submit.prevent="handleSaveEditTrip"
+        >
+          <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+            <h2 class="text-lg font-extrabold text-slate-50">Editar Viagem</h2>
+            <button
+              type="button"
+              class="min-h-10 min-w-10 rounded-xl bg-slate-800 text-slate-300 flex items-center justify-center"
+              @click="showEditTripModal = false"
+            >
+              <X class="w-4 h-4" />
+            </button>
+          </div>
+
+          <div class="space-y-3">
+            <div class="space-y-1">
+              <label for="edit-trip-title" class="block text-xs font-semibold text-slate-300">
+                Título da viagem *
+              </label>
+              <input
+                id="edit-trip-title"
+                v-model="editTitulo"
+                type="text"
+                required
+                class="w-full min-h-12 px-3.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-slate-50 focus:outline-none focus:border-cyan-400"
+              />
+            </div>
+
+            <div class="grid grid-cols-2 gap-2.5">
+              <div class="space-y-1">
+                <label for="edit-trip-origin" class="block text-xs font-semibold text-slate-300">
+                  Origem
+                </label>
+                <input
+                  id="edit-trip-origin"
+                  v-model="editOrigem"
+                  type="text"
+                  class="w-full min-h-11 px-3 rounded-xl bg-slate-950 border border-slate-700 text-sm text-slate-50 focus:outline-none focus:border-cyan-400"
+                />
+              </div>
+              <div class="space-y-1">
+                <label for="edit-trip-dest" class="block text-xs font-semibold text-slate-300">
+                  Destino final
+                </label>
+                <input
+                  id="edit-trip-dest"
+                  v-model="editDestino"
+                  type="text"
+                  class="w-full min-h-11 px-3 rounded-xl bg-slate-950 border border-slate-700 text-sm text-slate-50 focus:outline-none focus:border-cyan-400"
+                />
+              </div>
+            </div>
+
+            <div class="grid grid-cols-2 gap-2.5">
+              <div class="space-y-1">
+                <label for="edit-trip-start-date" class="block text-xs font-semibold text-slate-300">
+                  Data de saída (opc.)
+                </label>
+                <input
+                  id="edit-trip-start-date"
+                  v-model="editDataPrevistaInicio"
+                  type="date"
+                  class="w-full min-h-11 px-3 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-50 focus:outline-none focus:border-cyan-400"
+                />
+              </div>
+              <div class="space-y-1">
+                <label for="edit-trip-end-date" class="block text-xs font-semibold text-slate-300">
+                  Data de chegada (opc.)
+                </label>
+                <input
+                  id="edit-trip-end-date"
+                  v-model="editDataPrevistaFim"
+                  type="date"
+                  class="w-full min-h-11 px-3 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-50 focus:outline-none focus:border-cyan-400"
+                />
+              </div>
+            </div>
+
+            <div class="grid grid-cols-2 gap-2.5">
+              <div class="space-y-1">
+                <label for="edit-trip-km" class="block text-xs font-semibold text-slate-300">
+                  Km estimado (opc.)
+                </label>
+                <input
+                  id="edit-trip-km"
+                  v-model="editKmEstimadoStr"
+                  type="text"
+                  inputmode="numeric"
+                  class="w-full min-h-11 px-3 rounded-xl bg-slate-950 border border-slate-700 text-sm text-slate-50 tabular-nums focus:outline-none focus:border-cyan-400"
+                />
+              </div>
+              <div class="space-y-1">
+                <label for="edit-trip-obs" class="block text-xs font-semibold text-slate-300">
+                  Observações
+                </label>
+                <input
+                  id="edit-trip-obs"
+                  v-model="editObs"
+                  type="text"
+                  class="w-full min-h-11 px-3 rounded-xl bg-slate-950 border border-slate-700 text-sm text-slate-50 focus:outline-none focus:border-cyan-400"
+                />
+              </div>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              class="min-h-12 rounded-2xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-xs"
+              @click="showEditTripModal = false"
+            >
+              Cancelar
+            </button>
+            <button
+              type="submit"
+              :disabled="savingEditTrip || !editTitulo.trim()"
+              class="min-h-12 rounded-2xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-extrabold text-xs uppercase tracking-wider flex items-center justify-center gap-2 disabled:opacity-45"
+            >
+              <LoaderCircle v-if="savingEditTrip" class="w-4 h-4 animate-spin" />
+              {{ savingEditTrip ? 'Salvando...' : 'Salvar' }}
+            </button>
+          </div>
         </form>
       </div>
     </Teleport>

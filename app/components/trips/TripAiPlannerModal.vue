@@ -61,6 +61,7 @@ const STYLE_OPTIONS = [
 
 const step = ref<'prompt' | 'review'>('prompt')
 const promptText = ref('')
+const dataPrevistaInicioInput = ref('')
 const diasSelect = ref<number | null>(null)
 const estiloSelect = ref<string>('Equilibrado')
 const helpLevel = ref<AiTripHelpLevel>('medio')
@@ -77,6 +78,8 @@ const errorMsg = ref<string | null>(null)
 const draftTitulo = ref('')
 const draftOrigem = ref('')
 const draftDestino = ref('')
+const draftDataPrevistaInicio = ref('')
+const draftDataPrevistaFim = ref('')
 const draftKmEstimadoStr = ref('')
 const draftObservacoes = ref('')
 const draftStops = ref<AiTripStopPlan[]>([])
@@ -239,6 +242,7 @@ async function handleGeneratePlan() {
         dias: diasSelect.value,
         estilo: estiloSelect.value,
         helpLevel: helpLevel.value,
+        dataPrevistaInicio: dataPrevistaInicioInput.value.trim() || null,
         pdfBase64: pdfBase64.value,
         pdfFileName: pdfFileName.value,
         vehicleContext: {
@@ -259,6 +263,8 @@ async function handleGeneratePlan() {
     draftTitulo.value = plan.titulo
     draftOrigem.value = plan.origem ?? ''
     draftDestino.value = plan.destino ?? ''
+    draftDataPrevistaInicio.value = plan.data_prevista_inicio ?? dataPrevistaInicioInput.value.trim()
+    draftDataPrevistaFim.value = plan.data_prevista_fim ?? ''
     draftKmEstimadoStr.value = plan.km_estimado !== null ? String(plan.km_estimado) : ''
     draftObservacoes.value = plan.observacoes ?? ''
     draftStops.value = plan.paradas.map((s) => ({ ...s }))
@@ -284,6 +290,8 @@ function addDraftStop() {
     dia_numero: lastDay,
     titulo: '',
     tipo: 'parada',
+    data_prevista: null,
+    horario_previsto: null,
     km_previsto: null,
     local_busca: null,
     observacoes: null,
@@ -318,6 +326,8 @@ async function handleSaveGeneratedTrip() {
         titulo: s.titulo.trim(),
         tipo: s.tipo,
         diaNumero: s.dia_numero >= 1 ? s.dia_numero : 1,
+        dataPrevista: s.data_prevista?.trim() || null,
+        horarioPrevisto: s.horario_previsto?.trim() || null,
         kmPrevisto: s.km_previsto !== null && Number.isFinite(s.km_previsto) ? s.km_previsto : null,
         localBusca: s.local_busca?.trim() || null,
         observacoes: s.observacoes?.trim() || null,
@@ -333,6 +343,8 @@ async function handleSaveGeneratedTrip() {
       titulo: draftTitulo.value.trim(),
       origem: draftOrigem.value.trim() || null,
       destino: draftDestino.value.trim() || null,
+      dataPrevistaInicio: draftDataPrevistaInicio.value.trim() || null,
+      dataPrevistaFim: draftDataPrevistaFim.value.trim() || null,
       kmEstimado,
       observacoes: draftObservacoes.value.trim() || null,
       includeDefaultChecklist:
@@ -343,6 +355,7 @@ async function handleSaveGeneratedTrip() {
     })
 
     promptText.value = ''
+    dataPrevistaInicioInput.value = ''
     clearPdf()
     helpLevel.value = 'medio'
     userPickedHelpLevel.value = false
@@ -527,7 +540,19 @@ async function handleSaveGeneratedTrip() {
             </div>
           </div>
 
-          <div class="grid grid-cols-2 gap-2.5">
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            <div class="space-y-1">
+              <label for="ai-trip-start-date" class="block text-xs font-semibold text-slate-300">
+                Data de saída (opc.)
+              </label>
+              <input
+                id="ai-trip-start-date"
+                v-model="dataPrevistaInicioInput"
+                type="date"
+                class="w-full min-h-11 px-2.5 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-100 focus:outline-none focus:border-amber-400"
+              />
+            </div>
+
             <div class="space-y-1">
               <label for="ai-trip-days" class="block text-xs font-semibold text-slate-300">
                 Duração (dias)
@@ -610,6 +635,25 @@ async function handleSaveGeneratedTrip() {
               </div>
             </div>
 
+            <div class="grid grid-cols-2 gap-2">
+              <div class="space-y-1">
+                <label class="block text-[11px] font-semibold text-slate-400">Data de saída</label>
+                <input
+                  v-model="draftDataPrevistaInicio"
+                  type="date"
+                  class="w-full min-h-10 px-2.5 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-50"
+                />
+              </div>
+              <div class="space-y-1">
+                <label class="block text-[11px] font-semibold text-slate-400">Data de chegada</label>
+                <input
+                  v-model="draftDataPrevistaFim"
+                  type="date"
+                  class="w-full min-h-10 px-2.5 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-50"
+                />
+              </div>
+            </div>
+
             <div class="space-y-1">
               <label class="block text-[11px] font-semibold text-slate-400">Observações da viagem</label>
               <textarea
@@ -685,6 +729,21 @@ async function handleSaveGeneratedTrip() {
                   type="text"
                   placeholder="Local p/ GPS"
                   class="col-span-4 min-h-9 px-2 rounded-lg bg-slate-950 border border-slate-700 text-[11px] text-slate-200"
+                />
+              </div>
+
+              <div class="grid grid-cols-2 gap-1.5">
+                <input
+                  v-model="stop.data_prevista"
+                  type="date"
+                  class="min-h-8 px-2 rounded-lg bg-slate-950 border border-slate-800 text-[11px] text-slate-200"
+                />
+                <input
+                  v-model="stop.horario_previsto"
+                  type="text"
+                  maxlength="40"
+                  placeholder="Horário (ex.: 06:00)"
+                  class="min-h-8 px-2.5 rounded-lg bg-slate-950 border border-slate-800 text-[11px] text-slate-200"
                 />
               </div>
 

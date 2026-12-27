@@ -65,7 +65,7 @@ async function handleSaveExpense() {
 
   saving.value = true
   try {
-    await addTripExpense({
+    const res = await addTripExpense({
       trip: props.trip,
       categoria: categoria.value,
       descricao: descricao.value,
@@ -76,7 +76,12 @@ async function handleSaveExpense() {
     valorStr.value = ''
     observacoes.value = ''
     showAddExpense.value = false
-    emit('notify', 'Gasto adicionado à viagem.')
+    emit(
+      'notify',
+      res.queuedOffline
+        ? 'Gasto salvo na fila offline — será enviado ao reconectar.'
+        : 'Gasto adicionado à viagem.',
+    )
   } catch (err) {
     emit('error', err instanceof Error ? err.message : 'Erro ao salvar gasto.')
   } finally {
@@ -132,8 +137,7 @@ async function handleDeleteExpense(expense: TripExpenseRecord) {
         <button
           v-if="!showAddExpense"
           type="button"
-          :disabled="!isOnline"
-          class="min-h-10 px-3 rounded-xl bg-slate-900 border border-slate-700 hover:border-cyan-400 text-cyan-300 text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-45"
+          class="min-h-10 px-3 rounded-xl bg-slate-900 border border-slate-700 hover:border-cyan-400 text-cyan-300 text-xs font-bold inline-flex items-center gap-1.5"
           @click="showAddExpense = true"
         >
           <Plus class="w-3.5 h-3.5" />

@@ -8,7 +8,7 @@ export default defineEventHandler(async (event) => {
     supabase
       .from('notification_preferences')
       .select(
-        'user_id, push_enabled, rotinas_periodicas, manutencao_planos, componentes_pneus, documentos_vencimentos, antecedencia_km, antecedencia_docs_dias, horario_preferido, fuso_horario, updated_at',
+        'user_id, push_enabled, rotinas_periodicas, manutencao_planos, componentes_pneus, documentos_vencimentos, viagens_lembretes, antecedencia_km, antecedencia_docs_dias, horario_preferido, fuso_horario, updated_at',
       )
       .eq('user_id', user.id)
       .maybeSingle(),

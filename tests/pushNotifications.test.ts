@@ -4,6 +4,7 @@ import { evaluateAllVehicleRoutines, type VehicleRoutineRecord } from '../app/ut
 import { evaluateVehicleComponent, evaluateVehicleDocument, type VehicleComponentRecord, type VehicleDocumentRecord } from '../app/utils/vehicleLifecycle'
 import {
   buildProExpirationAlertCandidate,
+  buildTripReminderAlertCandidates,
   buildVehicleAlertCandidates,
   DEFAULT_NOTIFICATION_PREFERENCES,
   isUserPreferredHourNow,
@@ -255,6 +256,73 @@ describe('buildProExpirationAlertCandidate', () => {
         todayIso: '2026-12-30',
       }),
     ).toBeNull()
+  })
+})
+
+describe('buildTripReminderAlertCandidates', () => {
+  const sampleTrips = [
+    {
+      id: 't-tomorrow',
+      titulo: 'Serra do Rio do Rastro',
+      origem: 'Campo Grande',
+      destino: 'Florianópolis',
+      status: 'planejada',
+      data_prevista_inicio: '2027-01-10',
+    },
+    {
+      id: 't-today',
+      titulo: 'Bate-volta Bonito',
+      origem: 'Campo Grande',
+      destino: 'Bonito',
+      status: 'planejada',
+      data_prevista_inicio: '2027-01-09',
+    },
+    {
+      id: 't-far',
+      titulo: 'Expedição Chile',
+      origem: 'Campo Grande',
+      destino: 'Atacama',
+      status: 'planejada',
+      data_prevista_inicio: '2027-02-01',
+    },
+    {
+      id: 't-done',
+      titulo: 'Viagem Antiga',
+      origem: 'A',
+      destino: 'B',
+      status: 'concluida',
+      data_prevista_inicio: '2027-01-10',
+    },
+  ]
+
+  it('gera lembrete na véspera (com status do checklist) e no dia da saída, respeitando preferência', () => {
+    const alerts = buildTripReminderAlertCandidates({
+      vehicle,
+      trips: sampleTrips,
+      pendingChecklistByTripId: { 't-tomorrow': 3 },
+      preferences: DEFAULT_NOTIFICATION_PREFERENCES,
+      todayIso: '2027-01-09',
+    })
+
+    expect(alerts).toHaveLength(2)
+
+    const tomorrow = alerts.find((a) => a.dedupeKey === 'trip:t-tomorrow:2027-01-10:d1')
+    expect(tomorrow?.category).toBe('viagens_lembretes')
+    expect(tomorrow?.title).toContain('Viagem amanhã: Serra do Rio do Rastro')
+    expect(tomorrow?.message).toContain('3 item(ns) no checklist')
+    expect(tomorrow?.url).toBe('/viagem?id=t-tomorrow')
+
+    const today = alerts.find((a) => a.dedupeKey === 'trip:t-today:2027-01-09:d0')
+    expect(today?.title).toContain('Hoje é dia de estrada: Bate-volta Bonito')
+    expect(today?.url).toBe('/viagem?id=t-today')
+
+    const muted = buildTripReminderAlertCandidates({
+      vehicle,
+      trips: sampleTrips,
+      preferences: { ...DEFAULT_NOTIFICATION_PREFERENCES, viagens_lembretes: false },
+      todayIso: '2027-01-09',
+    })
+    expect(muted).toHaveLength(0)
   })
 })
 

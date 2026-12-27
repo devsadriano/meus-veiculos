@@ -179,7 +179,7 @@ export async function sendPushToUser(
     const { data } = await supabase
       .from('notification_preferences')
       .select(
-        'push_enabled, rotinas_periodicas, manutencao_planos, componentes_pneus, documentos_vencimentos, antecedencia_km, antecedencia_docs_dias, horario_preferido, fuso_horario',
+        'push_enabled, rotinas_periodicas, manutencao_planos, componentes_pneus, documentos_vencimentos, viagens_lembretes, antecedencia_km, antecedencia_docs_dias, horario_preferido, fuso_horario',
       )
       .eq('user_id', userId)
       .maybeSingle()
@@ -290,6 +290,7 @@ export async function evaluateAndDispatchVehicleAlerts(
     compRes,
     docsRes,
     routinesRes,
+    plannedTripsRes,
   ] = await Promise.all([
     supabase
       .from('veiculos')
@@ -304,7 +305,7 @@ export async function evaluateAndDispatchVehicleAlerts(
       : supabase
           .from('notification_preferences')
           .select(
-            'push_enabled, rotinas_periodicas, manutencao_planos, componentes_pneus, documentos_vencimentos, antecedencia_km, antecedencia_docs_dias, horario_preferido, fuso_horario',
+            'push_enabled, rotinas_periodicas, manutencao_planos, componentes_pneus, documentos_vencimentos, viagens_lembretes, antecedencia_km, antecedencia_docs_dias, horario_preferido, fuso_horario',
           )
           .eq('user_id', userId)
           .maybeSingle(),
@@ -344,6 +345,13 @@ export async function evaluateAndDispatchVehicleAlerts(
       .eq('user_id', userId)
       .eq('veiculo_id', vehicleId)
       .eq('ativo', true),
+    supabase
+      .from('viagens')
+      .select('id, titulo, origem, destino, status, data_prevista_inicio')
+      .eq('user_id', userId)
+      .eq('veiculo_id', vehicleId)
+      .eq('status', 'planejada')
+      .not('data_prevista_inicio', 'is', null),
   ])
 
   const vehicle = vehicleRes.data
@@ -392,12 +400,30 @@ export async function evaluateAndDispatchVehicleAlerts(
     evaluateVehicleDocument(d, todayIso),
   )
 
+  const plannedTrips = plannedTripsRes.error ? [] : (plannedTripsRes.data ?? [])
+  const pendingChecklistByTripId: Record<string, number> = {}
+  if (plannedTrips.length > 0) {
+    const tripIds = plannedTrips.map((t) => t.id)
+    const { data: pendingChecks } = await supabase
+      .from('checklists')
+      .select('viagem_id')
+      .eq('user_id', userId)
+      .eq('concluido', false)
+      .in('viagem_id', tripIds)
+    for (const row of pendingChecks ?? []) {
+      pendingChecklistByTripId[row.viagem_id] =
+        (pendingChecklistByTripId[row.viagem_id] ?? 0) + 1
+    }
+  }
+
   const candidates = buildVehicleAlertCandidates({
     vehicle,
     evaluatedRoutines,
     evaluatedPlans,
     evaluatedComponents,
     evaluatedDocuments,
+    plannedTrips,
+    pendingChecklistByTripId,
     preferences: pref,
     todayIso,
   })
@@ -484,7 +510,7 @@ export async function processDailyPushCycle(
       supabase
         .from('notification_preferences')
         .select(
-          'user_id, push_enabled, rotinas_periodicas, manutencao_planos, componentes_pneus, documentos_vencimentos, antecedencia_km, antecedencia_docs_dias, horario_preferido, fuso_horario',
+          'user_id, push_enabled, rotinas_periodicas, manutencao_planos, componentes_pneus, documentos_vencimentos, viagens_lembretes, antecedencia_km, antecedencia_docs_dias, horario_preferido, fuso_horario',
         ),
       supabase.from('perfis').select('id').eq('status', 'desativada'),
       supabase

@@ -30,6 +30,7 @@ interface PlanTripRequestBody {
   dias?: number | null
   estilo?: string | null
   helpLevel?: string | null
+  dataPrevistaInicio?: string | null
   pdfBase64?: string | null
   pdfFileName?: string | null
   vehicleContext?: VehicleContextInput | null
@@ -193,6 +194,11 @@ export default defineEventHandler(async (event): Promise<AiTripPlanResult> => {
       : null
   const estilo =
     typeof body?.estilo === 'string' && body.estilo.trim() ? body.estilo.trim().slice(0, 60) : null
+  const dataPrevistaInicioInput =
+    typeof body?.dataPrevistaInicio === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.dataPrevistaInicio.trim())
+      ? body.dataPrevistaInicio.trim()
+      : null
+  const todayIso = new Date().toISOString().slice(0, 10)
 
   const autonomiaSegura =
     typeof vc?.autonomiaSeguraKm === 'number' && Number.isFinite(vc.autonomiaSeguraKm)
@@ -238,6 +244,7 @@ export default defineEventHandler(async (event): Promise<AiTripPlanResult> => {
     '- km_estimado deve ser SEMPRE a distância total a rodar na viagem (soma dos trechos, ex.: 1570 km). NUNCA use leitura de odômetro final/ODO acumulado do veículo (ex.: 4391 km) em km_estimado.',
     '- km_previsto de cada parada deve ser SEMPRE a distância acumulada crescente desde o km 0 da partida da viagem até aquela parada (incluindo os dias seguintes: Dia 2, Dia 3, Dia 4 continuam somando a partir do km final do dia anterior). NUNCA coloque o km isolado de um trecho nem volte a zerar km_previsto nos dias seguintes.',
     '- Sempre que o texto ou PDF informar horários previstos (ex.: "05h39–06h15", "~12h51") ou horários de funcionamento/expediente (ex.: "Abre 06h–22h", "Aberto 24h", "Fecha na segunda", "Oficina 08h30–18h00"), inclua esses horários no início de observacoes da parada correspondente. Preserve também alertas críticos (ex.: tolerância de revisão, fuso horário, risco de pane seca) nas observacoes gerais da viagem.',
+    '- DATAS E HORÁRIOS ESTRUTURADOS: extraia data_prevista_inicio e data_prevista_fim no formato YYYY-MM-DD sempre que informados no texto/PDF ou usando a data de saída fornecida pelo usuário. Para cada parada, preencha data_prevista (YYYY-MM-DD, quando conhecida ou derivável da data de saída + dia_numero - 1) e horario_previsto (texto curto, ex.: "06:00", "08h30–09h15" ou "~12h50", quando informado). Se não houver datas no plano nem data de saída informada, retorne null nesses campos.',
     '- Quando uma parada no plano indicar abastecimento obrigatório ou estratégico (mesmo que também seja restaurante/café), defina tipo como "abastecimento" para que o alerta de autonomia do app contabilize o reabastecimento.',
     '- Distribua as paradas cronologicamente com dia_numero (1, 2, 3...), iniciando com "saida" e terminando com "chegada" quando aplicável.',
     '- Preencha local_busca com cidade/ponto pesquisável no Google Maps e Waze (ex.: "Maringá, PR", "Rota da Serpente, Capão Bonito, SP").',
@@ -247,6 +254,10 @@ export default defineEventHandler(async (event): Promise<AiTripPlanResult> => {
     prompt ? `Especificações / instruções do usuário:\n${prompt}` : 'Use integralmente o plano de viagem contido no arquivo PDF anexado.',
     cleanedPdfBase64
       ? `Documento PDF anexado${pdfFileName ? ` (${pdfFileName})` : ''}: leia todas as páginas e extraia fielmente o plano de viagem.`
+      : null,
+    `Data de referência atual: ${todayIso}.`,
+    dataPrevistaInicioInput
+      ? `Data de saída informada pelo usuário: ${dataPrevistaInicioInput} (use em data_prevista_inicio e derive data_prevista de cada parada/dia).`
       : null,
     diasSolicitados
       ? `Quantidade de dias solicitada: ${diasSolicitados} dia(s) (respeite caso o plano já defina os dias).`
@@ -275,6 +286,8 @@ export default defineEventHandler(async (event): Promise<AiTripPlanResult> => {
       titulo: { type: Type.STRING },
       origem: { type: Type.STRING, nullable: true },
       destino: { type: Type.STRING, nullable: true },
+      data_prevista_inicio: { type: Type.STRING, nullable: true },
+      data_prevista_fim: { type: Type.STRING, nullable: true },
       km_estimado: { type: Type.INTEGER, nullable: true },
       observacoes: { type: Type.STRING, nullable: true },
       paradas: {
@@ -297,11 +310,22 @@ export default defineEventHandler(async (event): Promise<AiTripPlanResult> => {
                 'chegada',
               ],
             },
+            data_prevista: { type: Type.STRING, nullable: true },
+            horario_previsto: { type: Type.STRING, nullable: true },
             km_previsto: { type: Type.INTEGER, nullable: true },
             local_busca: { type: Type.STRING, nullable: true },
             observacoes: { type: Type.STRING, nullable: true },
           },
-          required: ['dia_numero', 'titulo', 'tipo', 'km_previsto', 'local_busca', 'observacoes'],
+          required: [
+            'dia_numero',
+            'titulo',
+            'tipo',
+            'data_prevista',
+            'horario_previsto',
+            'km_previsto',
+            'local_busca',
+            'observacoes',
+          ],
         },
       },
       checklist: {
@@ -319,7 +343,17 @@ export default defineEventHandler(async (event): Promise<AiTripPlanResult> => {
         },
       },
     },
-    required: ['titulo', 'origem', 'destino', 'km_estimado', 'observacoes', 'paradas', 'checklist'],
+    required: [
+      'titulo',
+      'origem',
+      'destino',
+      'data_prevista_inicio',
+      'data_prevista_fim',
+      'km_estimado',
+      'observacoes',
+      'paradas',
+      'checklist',
+    ],
   }
 
   const ai = new GoogleGenAI({ apiKey })

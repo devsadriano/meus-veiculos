@@ -7,6 +7,8 @@ describe('sanitizeAiTripPlan', () => {
       titulo: '  Curitiba via Rota da Serpente  ',
       origem: 'Campo Grande, MS',
       destino: 'Curitiba, PR',
+      data_prevista_inicio: '10/01/2027',
+      data_prevista_fim: '2027-01-12T18:00:00Z',
       km_estimado: 1124.6,
       observacoes: 'Abastecer antes da serra.',
       paradas: [
@@ -14,6 +16,8 @@ describe('sanitizeAiTripPlan', () => {
           dia_numero: 2,
           titulo: 'Rota da Serpente',
           tipo: 'ponto_turistico',
+          data_prevista: '11/01/2027',
+          horario_previsto: '08h30–10h00',
           km_previsto: 840,
           local_busca: 'Rota da Serpente, Capão Bonito, SP',
           observacoes: 'Trecho sinuoso.',
@@ -22,6 +26,8 @@ describe('sanitizeAiTripPlan', () => {
           dia_numero: 1,
           titulo: 'Saída de Campo Grande',
           tipo: 'saida',
+          data_prevista: '2027-01-10',
+          horario_previsto: '06:00',
           km_previsto: 0,
           local_busca: 'Campo Grande, MS',
           observacoes: null,
@@ -44,12 +50,18 @@ describe('sanitizeAiTripPlan', () => {
     expect(result.titulo).toBe('Curitiba via Rota da Serpente')
     expect(result.origem).toBe('Campo Grande, MS')
     expect(result.destino).toBe('Curitiba, PR')
+    expect(result.data_prevista_inicio).toBe('2027-01-10')
+    expect(result.data_prevista_fim).toBe('2027-01-12')
     expect(result.km_estimado).toBe(1125)
     expect(result.paradas.map((p) => p.titulo)).toEqual([
       'Saída de Campo Grande',
       'Posto Presidente Prudente',
       'Rota da Serpente',
     ])
+    expect(result.paradas[0]!.data_prevista).toBe('2027-01-10')
+    expect(result.paradas[0]!.horario_previsto).toBe('06:00')
+    expect(result.paradas[2]!.data_prevista).toBe('2027-01-11')
+    expect(result.paradas[2]!.horario_previsto).toBe('08h30–10h00')
     expect(result.paradas[1]!.dia_numero).toBe(1)
     expect(result.paradas[2]!.dia_numero).toBe(2)
     expect(result.checklist).toHaveLength(2)

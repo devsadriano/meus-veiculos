@@ -49,6 +49,8 @@ export interface AiTripStopPlan {
   dia_numero: number
   titulo: string
   tipo: TripStopType
+  data_prevista: string | null
+  horario_previsto: string | null
   km_previsto: number | null
   local_busca: string | null
   observacoes: string | null
@@ -63,6 +65,8 @@ export interface AiTripPlanResult {
   titulo: string
   origem: string | null
   destino: string | null
+  data_prevista_inicio: string | null
+  data_prevista_fim: string | null
   km_estimado: number | null
   observacoes: string | null
   paradas: AiTripStopPlan[]
@@ -113,6 +117,49 @@ function cleanDayNumber(value: unknown): number {
   return Math.min(30, parsed)
 }
 
+function cleanIsoDate(value: unknown): string | null {
+  if (typeof value !== 'string') {
+    return null
+  }
+  const trimmed = value.trim()
+  if (!trimmed || trimmed.toLowerCase() === 'null') {
+    return null
+  }
+
+  const isoMatch = /^(\d{4})-(\d{2})-(\d{2})/.exec(trimmed)
+  if (isoMatch) {
+    const year = Number(isoMatch[1])
+    const month = Number(isoMatch[2])
+    const day = Number(isoMatch[3])
+    const date = new Date(Date.UTC(year, month - 1, day))
+    if (
+      date.getUTCFullYear() === year &&
+      date.getUTCMonth() === month - 1 &&
+      date.getUTCDate() === day
+    ) {
+      return `${isoMatch[1]}-${isoMatch[2]}-${isoMatch[3]}`
+    }
+    return null
+  }
+
+  const brMatch = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(trimmed)
+  if (brMatch) {
+    const day = Number(brMatch[1])
+    const month = Number(brMatch[2])
+    const year = Number(brMatch[3])
+    const date = new Date(Date.UTC(year, month - 1, day))
+    if (
+      date.getUTCFullYear() === year &&
+      date.getUTCMonth() === month - 1 &&
+      date.getUTCDate() === day
+    ) {
+      return `${brMatch[3]}-${brMatch[2]}-${brMatch[1]}`
+    }
+  }
+
+  return null
+}
+
 export function sanitizeAiTripPlan(raw: unknown): AiTripPlanResult {
   const obj = raw && typeof raw === 'object' && !Array.isArray(raw)
     ? (raw as Record<string, unknown>)
@@ -121,6 +168,8 @@ export function sanitizeAiTripPlan(raw: unknown): AiTripPlanResult {
   const titulo = cleanText(obj.titulo, 120) ?? 'Viagem Planejada'
   const origem = cleanText(obj.origem, 120)
   const destino = cleanText(obj.destino, 120)
+  const data_prevista_inicio = cleanIsoDate(obj.data_prevista_inicio)
+  const data_prevista_fim = cleanIsoDate(obj.data_prevista_fim)
   const km_estimado = cleanNonNegativeInt(obj.km_estimado)
   const observacoes = cleanText(obj.observacoes, 800)
 
@@ -149,6 +198,8 @@ export function sanitizeAiTripPlan(raw: unknown): AiTripPlanResult {
         dia_numero: cleanDayNumber(stopObj.dia_numero),
         titulo: stopTitulo,
         tipo,
+        data_prevista: cleanIsoDate(stopObj.data_prevista),
+        horario_previsto: cleanText(stopObj.horario_previsto, 40),
         km_previsto: cleanNonNegativeInt(stopObj.km_previsto),
         local_busca: cleanText(stopObj.local_busca, 120),
         observacoes: cleanText(stopObj.observacoes, 300),
@@ -193,6 +244,8 @@ export function sanitizeAiTripPlan(raw: unknown): AiTripPlanResult {
     titulo,
     origem,
     destino,
+    data_prevista_inicio,
+    data_prevista_fim,
     km_estimado,
     observacoes,
     paradas: validStops.map((s) => s.stop),

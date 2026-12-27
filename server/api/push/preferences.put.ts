@@ -40,6 +40,10 @@ export default defineEventHandler(async (event) => {
       body?.documentos_vencimentos !== undefined
         ? Boolean(body.documentos_vencimentos)
         : DEFAULT_NOTIFICATION_PREFERENCES.documentos_vencimentos,
+    viagens_lembretes:
+      body?.viagens_lembretes !== undefined
+        ? Boolean(body.viagens_lembretes)
+        : true,
     antecedencia_km: clampInt(
       body?.antecedencia_km,
       50,

@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { Check, Compass, Copy, Share2, X } from 'lucide-vue-next'
+import { Calendar, Check, Compass, Copy, Share2, X } from 'lucide-vue-next'
 import {
   buildTripShareText,
+  getTripDateRangeSummary,
   type TripPhotoRecord,
   type TripRecord,
   type TripStopRecord,
@@ -32,6 +33,8 @@ const previewPhotos = computed(() => {
 const shareText = computed(() => {
   return buildTripShareText(props.trip, props.vehicleLabel, props.metrics, props.stops)
 })
+
+const dateSummary = computed(() => getTripDateRangeSummary(props.trip, props.stops))
 
 const currencyFormatter = new Intl.NumberFormat('pt-BR', {
   style: 'currency',
@@ -100,6 +103,10 @@ async function handleShare() {
               </h3>
               <p v-if="trip.origem || trip.destino" class="text-xs text-slate-300">
                 {{ trip.origem || 'Origem' }} → {{ trip.destino || 'Destino' }}
+              </p>
+              <p v-if="dateSummary.rangeLabel" class="text-[11px] font-semibold text-cyan-200 flex items-center gap-1.5 pt-0.5 tabular-nums">
+                <Calendar class="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                <span>{{ dateSummary.rangeLabel }}</span>
               </p>
             </div>
             <div class="w-10 h-10 rounded-xl bg-cyan-500/20 border border-cyan-400/40 flex items-center justify-center shrink-0">

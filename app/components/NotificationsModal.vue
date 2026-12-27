@@ -59,6 +59,7 @@ type PrefToggleKey = keyof Pick<
   | 'manutencao_planos'
   | 'componentes_pneus'
   | 'documentos_vencimentos'
+  | 'viagens_lembretes'
 >
 
 const categoryItems: ReadonlyArray<{
@@ -85,6 +86,11 @@ const categoryItems: ReadonlyArray<{
     key: 'documentos_vencimentos',
     title: 'Seguro, IPVA, CRLV & CNH',
     description: 'Alertas antes do vencimento, faltando 7 dias e no dia do vencimento.',
+  },
+  {
+    key: 'viagens_lembretes',
+    title: 'Lembretes de Viagem (Saída & Checklist)',
+    description: 'Aviso 1 dia antes para revisar o checklist e no dia da saída da viagem.',
   },
 ]
 

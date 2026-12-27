@@ -17,6 +17,7 @@ export type NotificationCategory =
   | 'manutencao_planos'
   | 'componentes_pneus'
   | 'documentos_vencimentos'
+  | 'viagens_lembretes'
   | 'system'
 
 export interface PushPayload {
@@ -35,6 +36,7 @@ export interface NotificationPreferences {
   manutencao_planos: boolean
   componentes_pneus: boolean
   documentos_vencimentos: boolean
+  viagens_lembretes?: boolean
   antecedencia_km: number
   antecedencia_docs_dias: number
   horario_preferido: number
@@ -69,6 +71,7 @@ export const DEFAULT_NOTIFICATION_PREFERENCES: Omit<NotificationPreferences, 'us
   manutencao_planos: true,
   componentes_pneus: true,
   documentos_vencimentos: true,
+  viagens_lembretes: true,
   antecedencia_km: 500,
   antecedencia_docs_dias: 30,
   horario_preferido: 8,
@@ -135,6 +138,67 @@ function getEpochWeekIndex(isoDate: string): number {
   return Math.floor(Math.max(0, days) / 7)
 }
 
+export function buildTripReminderAlertCandidates(params: {
+  vehicle: Pick<Tables<'veiculos'>, 'id' | 'tipo' | 'apelido'>
+  trips: ReadonlyArray<
+    Pick<Tables<'viagens'>, 'id' | 'titulo' | 'origem' | 'destino' | 'status' | 'data_prevista_inicio'>
+  >
+  pendingChecklistByTripId?: Readonly<Record<string, number>>
+  preferences: Omit<NotificationPreferences, 'user_id'>
+  todayIso: string
+}): VehicleAlertCandidate[] {
+  if (params.preferences.viagens_lembretes === false) {
+    return []
+  }
+
+  const candidates: VehicleAlertCandidate[] = []
+  const vehicleLabel = getVehicleBadgeLabel(params.vehicle)
+
+  for (const trip of params.trips) {
+    if (trip.status !== 'planejada' || !trip.data_prevista_inicio) {
+      continue
+    }
+    const startIso = trip.data_prevista_inicio.slice(0, 10)
+    const diasRestantes = diffDaysIso(params.todayIso, startIso)
+    if (diasRestantes === null) {
+      continue
+    }
+
+    const routeLabel =
+      trip.origem || trip.destino
+        ? `Rota: ${trip.origem || 'Origem'} → ${trip.destino || 'Destino'}. `
+        : ''
+    const pendingCount = params.pendingChecklistByTripId?.[trip.id] ?? 0
+
+    if (diasRestantes === 1) {
+      const checklistMsg =
+        pendingCount > 0
+          ? `Faltam ${pendingCount} item(ns) no checklist para revisar antes de sair.`
+          : 'Checklist 100% pronto! Confira calibragem e documentos.'
+
+      candidates.push({
+        dedupeKey: `trip:${trip.id}:${startIso}:d1`,
+        category: 'viagens_lembretes',
+        title: `${vehicleLabel} — Viagem amanhã: ${trip.titulo}`,
+        message: `${routeLabel}${checklistMsg}`,
+        url: `/viagem?id=${trip.id}`,
+        tag: `trip-${trip.id}-d1`,
+      })
+    } else if (diasRestantes === 0) {
+      candidates.push({
+        dedupeKey: `trip:${trip.id}:${startIso}:d0`,
+        category: 'viagens_lembretes',
+        title: `${vehicleLabel} — Hoje é dia de estrada: ${trip.titulo}`,
+        message: `${routeLabel}Abra o roadbook e toque em Iniciar Viagem para vincular abastecimentos e fotos.`,
+        url: `/viagem?id=${trip.id}`,
+        tag: `trip-${trip.id}-d0`,
+      })
+    }
+  }
+
+  return candidates
+}
+
 export function buildVehicleAlertCandidates(params: {
   vehicle: Pick<
     Tables<'veiculos'>,
@@ -144,6 +208,10 @@ export function buildVehicleAlertCandidates(params: {
   evaluatedPlans: readonly EvaluatedMaintenancePlan[]
   evaluatedComponents: readonly EvaluatedVehicleComponent[]
   evaluatedDocuments: readonly EvaluatedVehicleDocument[]
+  plannedTrips?: ReadonlyArray<
+    Pick<Tables<'viagens'>, 'id' | 'titulo' | 'origem' | 'destino' | 'status' | 'data_prevista_inicio'>
+  >
+  pendingChecklistByTripId?: Readonly<Record<string, number>>
   preferences: Omit<NotificationPreferences, 'user_id'>
   todayIso: string
 }): VehicleAlertCandidate[] {
@@ -326,6 +394,19 @@ export function buildVehicleAlertCandidates(params: {
         })
       }
     }
+  }
+
+  // 5. Lembretes de viagem (1 dia antes e no dia da saída)
+  if (params.plannedTrips && params.plannedTrips.length > 0) {
+    candidates.push(
+      ...buildTripReminderAlertCandidates({
+        vehicle,
+        trips: params.plannedTrips,
+        pendingChecklistByTripId: params.pendingChecklistByTripId,
+        preferences,
+        todayIso,
+      }),
+    )
   }
 
   return candidates

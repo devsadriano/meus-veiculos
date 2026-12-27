@@ -71,6 +71,242 @@ export interface PrimaryMapsRouteTarget {
   dayNumber: number | null
 }
 
+export interface TripDateRangeSummary {
+  startIso: string | null
+  endIso: string | null
+  isRealized: boolean
+  durationDays: number | null
+  rangeLabel: string | null
+  countdownLabel: string | null
+  countdownTone: 'emerald' | 'amber' | 'cyan' | null
+}
+
+const WEEKDAY_SHORT_PT_BR = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'] as const
+
+function parseIsoDateUtc(isoDate: string): Date | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate)
+  if (!match) {
+    return null
+  }
+  const year = Number(match[1])
+  const month = Number(match[2])
+  const day = Number(match[3])
+  if (
+    !Number.isInteger(year) ||
+    !Number.isInteger(month) ||
+    !Number.isInteger(day) ||
+    month < 1 ||
+    month > 12 ||
+    day < 1 ||
+    day > 31
+  ) {
+    return null
+  }
+  const date = new Date(Date.UTC(year, month - 1, day))
+  if (
+    date.getUTCFullYear() !== year ||
+    date.getUTCMonth() !== month - 1 ||
+    date.getUTCDate() !== day
+  ) {
+    return null
+  }
+  return date
+}
+
+export function extractIsoDate(raw: string | null | undefined): string | null {
+  if (!raw || typeof raw !== 'string') {
+    return null
+  }
+  const trimmed = raw.trim()
+  if (!trimmed) {
+    return null
+  }
+  const datePart = trimmed.slice(0, 10)
+  return parseIsoDateUtc(datePart) ? datePart : null
+}
+
+function addDaysToIsoDate(isoDate: string, days: number): string | null {
+  const base = parseIsoDateUtc(isoDate)
+  if (!base || !Number.isFinite(days)) {
+    return null
+  }
+  const next = new Date(base.getTime() + Math.round(days) * 86_400_000)
+  const y = String(next.getUTCFullYear()).padStart(4, '0')
+  const m = String(next.getUTCMonth() + 1).padStart(2, '0')
+  const d = String(next.getUTCDate()).padStart(2, '0')
+  return `${y}-${m}-${d}`
+}
+
+export function formatTripIsoDateBr(
+  isoDate: string | null | undefined,
+  options?: { includeWeekday?: boolean; omitYear?: boolean },
+): string | null {
+  const normalized = extractIsoDate(isoDate)
+  if (!normalized) {
+    return null
+  }
+  const date = parseIsoDateUtc(normalized)
+  if (!date) {
+    return null
+  }
+  const dd = String(date.getUTCDate()).padStart(2, '0')
+  const mm = String(date.getUTCMonth() + 1).padStart(2, '0')
+  const yyyy = String(date.getUTCFullYear())
+  const base = options?.omitYear ? `${dd}/${mm}` : `${dd}/${mm}/${yyyy}`
+  if (options?.includeWeekday) {
+    return `${WEEKDAY_SHORT_PT_BR[date.getUTCDay()]}, ${base}`
+  }
+  return base
+}
+
+function diffIsoDaysUtc(fromIso: string, toIso: string): number | null {
+  const a = parseIsoDateUtc(fromIso)
+  const b = parseIsoDateUtc(toIso)
+  if (!a || !b) {
+    return null
+  }
+  return Math.round((b.getTime() - a.getTime()) / 86_400_000)
+}
+
+export function resolveTripDayDateIso(
+  trip: Pick<TripRecord, 'data_prevista_inicio' | 'data_inicio'>,
+  dayNumber: number,
+  dayStops?: readonly Pick<TripStopRecord, 'data_prevista'>[],
+): string | null {
+  const explicitStopDate = dayStops
+    ?.map((s) => extractIsoDate(s.data_prevista))
+    .find((d): d is string => Boolean(d))
+  if (explicitStopDate) {
+    return explicitStopDate
+  }
+  const baseStart = extractIsoDate(trip.data_prevista_inicio) ?? extractIsoDate(trip.data_inicio)
+  if (!baseStart) {
+    return null
+  }
+  const offset = Math.max(1, Math.round(dayNumber || 1)) - 1
+  return addDaysToIsoDate(baseStart, offset)
+}
+
+export function resolveStopDateIso(
+  trip: Pick<TripRecord, 'data_prevista_inicio' | 'data_inicio'>,
+  stop: Pick<TripStopRecord, 'data_prevista' | 'dia_numero'>,
+): string | null {
+  const explicit = extractIsoDate(stop.data_prevista)
+  if (explicit) {
+    return explicit
+  }
+  const baseStart = extractIsoDate(trip.data_prevista_inicio) ?? extractIsoDate(trip.data_inicio)
+  if (!baseStart) {
+    return null
+  }
+  const offset = Math.max(1, Math.round(stop.dia_numero || 1)) - 1
+  return addDaysToIsoDate(baseStart, offset)
+}
+
+export function getTripDateRangeSummary(
+  trip: Pick<
+    TripRecord,
+    'status' | 'data_prevista_inicio' | 'data_prevista_fim' | 'data_inicio' | 'data_fim'
+  >,
+  stops?: readonly Pick<TripStopRecord, 'dia_numero' | 'data_prevista'>[],
+  todayIso?: string,
+): TripDateRangeSummary {
+  const plannedStart = extractIsoDate(trip.data_prevista_inicio)
+  const plannedEnd = extractIsoDate(trip.data_prevista_fim)
+  const realStart = extractIsoDate(trip.data_inicio)
+  const realEnd = extractIsoDate(trip.data_fim)
+
+  let startIso: string | null = null
+  let endIso: string | null = null
+  let isRealized = false
+
+  if (trip.status === 'concluida' && (realStart || realEnd)) {
+    startIso = realStart ?? plannedStart
+    endIso = realEnd ?? plannedEnd
+    isRealized = true
+  } else {
+    startIso = plannedStart ?? realStart
+    endIso = plannedEnd
+    if (!endIso && startIso && stops && stops.length > 0) {
+      const explicitDates = stops
+        .map((s) => extractIsoDate(s.data_prevista))
+        .filter((d): d is string => Boolean(d))
+        .sort()
+      const maxExplicitEnd = explicitDates[explicitDates.length - 1] ?? null
+      const maxDay = stops.reduce((max, s) => Math.max(max, s.dia_numero || 1), 1)
+      const derivedByDay = maxDay > 1 ? addDaysToIsoDate(startIso, maxDay - 1) : null
+      if (maxExplicitEnd && derivedByDay) {
+        endIso = maxExplicitEnd > derivedByDay ? maxExplicitEnd : derivedByDay
+      } else {
+        endIso = maxExplicitEnd ?? derivedByDay
+      }
+    }
+  }
+
+  let durationDays: number | null = null
+  if (startIso && endIso) {
+    const diff = diffIsoDaysUtc(startIso, endIso)
+    if (diff !== null && diff >= 0) {
+      durationDays = diff + 1
+    }
+  } else if (startIso) {
+    durationDays = 1
+  }
+
+  let rangeLabel: string | null = null
+  if (startIso && endIso && endIso !== startIso) {
+    const startBr = formatTripIsoDateBr(startIso)
+    const endBr = formatTripIsoDateBr(endIso)
+    const durTxt = durationDays && durationDays > 1 ? ` (${durationDays} dias)` : ''
+    rangeLabel = `${startBr} → ${endBr}${durTxt}`
+  } else if (startIso) {
+    rangeLabel = formatTripIsoDateBr(startIso)
+  } else if (endIso) {
+    rangeLabel = `Até ${formatTripIsoDateBr(endIso)}`
+  }
+
+  let countdownLabel: string | null = null
+  let countdownTone: 'emerald' | 'amber' | 'cyan' | null = null
+  if (trip.status === 'planejada' && plannedStart) {
+    const refToday =
+      extractIsoDate(todayIso) ??
+      (() => {
+        const now = new Date()
+        const y = String(now.getFullYear()).padStart(4, '0')
+        const m = String(now.getMonth() + 1).padStart(2, '0')
+        const d = String(now.getDate()).padStart(2, '0')
+        return `${y}-${m}-${d}`
+      })()
+    const days = diffIsoDaysUtc(refToday, plannedStart)
+    if (days !== null) {
+      if (days === 0) {
+        countdownLabel = 'Saída hoje!'
+        countdownTone = 'emerald'
+      } else if (days === 1) {
+        countdownLabel = 'Saída amanhã!'
+        countdownTone = 'emerald'
+      } else if (days > 1) {
+        countdownLabel = `Faltam ${days} dias`
+        countdownTone = days <= 7 ? 'amber' : 'cyan'
+      } else {
+        const overdue = Math.abs(days)
+        countdownLabel = `Prevista há ${overdue} dia${overdue === 1 ? '' : 's'}`
+        countdownTone = 'amber'
+      }
+    }
+  }
+
+  return {
+    startIso,
+    endIso,
+    isRealized,
+    durationDays,
+    rangeLabel,
+    countdownLabel,
+    countdownTone,
+  }
+}
+
 export interface TripSummaryMetrics {
   totalAbastecimentos: number
   totalLitros: number
@@ -572,7 +808,13 @@ export function calculateTripMetrics(
 }
 
 export function buildTripShareText(
-  trip: Pick<TripRecord, 'titulo' | 'origem' | 'destino' | 'km_estimado'>,
+  trip: Pick<TripRecord, 'titulo' | 'origem' | 'destino' | 'km_estimado'> & {
+    status?: string | null
+    data_prevista_inicio?: string | null
+    data_prevista_fim?: string | null
+    data_inicio?: string | null
+    data_fim?: string | null
+  },
   vehicleLabel: string,
   metrics: TripSummaryMetrics,
   stops: readonly TripStopRecord[],
@@ -587,8 +829,20 @@ export function buildTripShareText(
   const avgLabel =
     metrics.mediaKmPorL !== null ? `${metrics.mediaKmPorL.toFixed(2).replace('.', ',')} km/L` : '—'
 
+  const dateSummary = getTripDateRangeSummary(
+    {
+      status: trip.status ?? 'planejada',
+      data_prevista_inicio: trip.data_prevista_inicio ?? null,
+      data_prevista_fim: trip.data_prevista_fim ?? null,
+      data_inicio: trip.data_inicio ?? null,
+      data_fim: trip.data_fim ?? null,
+    },
+    stops,
+  )
+
   const lines = [
     `🗺️ *${trip.titulo}* (${vehicleLabel})`,
+    dateSummary.rangeLabel ? `📅 Período: ${dateSummary.rangeLabel}` : null,
     trip.origem || trip.destino
       ? `📍 Rota: ${trip.origem || 'Origem'} → ${trip.destino || 'Destino'}`
       : null,
