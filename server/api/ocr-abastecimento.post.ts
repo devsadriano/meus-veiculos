@@ -1,6 +1,6 @@
 import { GoogleGenAI, Type } from '@google/genai'
 import { serverSupabaseUser } from '#supabase/server'
-import type { FuelType } from '~/utils/fuelCalculations'
+import type { FuelType, PanelFuelGaugeLevel } from '~/utils/fuelCalculations'
 import { sanitizeOcrImageRoles, type OcrImageRole } from '~/utils/fuelPhotos'
 import {
   callGeminiWithRetry,
@@ -30,6 +30,7 @@ export interface OcrFuelResult {
   pressao_traseiro: number | null
   bateria_volts: number | null
   avg_painel: string | null
+  nivel_tanque_painel: PanelFuelGaugeLevel
   tipo_combustivel: FuelType | null
   posto_nome: string | null
   image_roles: OcrImageRole[]
@@ -133,6 +134,17 @@ function sanitizeOptionalAvgPainel(value: unknown): string | null {
   return cleaned.length > 30 ? cleaned.slice(0, 30).trim() : cleaned
 }
 
+function sanitizeOptionalTankLevel(value: unknown): PanelFuelGaugeLevel {
+  if (typeof value !== 'string') {
+    return null
+  }
+  const normalized = value.trim().toLowerCase()
+  if (normalized === 'cheio' || normalized === 'incompleto') {
+    return normalized
+  }
+  return null
+}
+
 export default defineEventHandler(async (event): Promise<OcrFuelResult> => {
   const user = await serverSupabaseUser(event)
   if (!user?.sub) {
@@ -222,6 +234,7 @@ export default defineEventHandler(async (event): Promise<OcrFuelResult> => {
         '- Se o painel exibir TPMS (pressão dos pneus em psi), extraia pressao_dianteiro e pressao_traseiro; caso contrário retorne null.',
         '- Se o painel exibir tensão da bateria em volts (ex.: "Voltage 13.7V", "12.8V"), extraia o número em bateria_volts (ex.: 13.7); caso contrário retorne null.',
         '- Se o painel exibir consumo médio próprio (ex.: "AVG: 5.9L/100km" ou "AVG 18.4 km/L"), extraia o valor com unidade em avg_painel (ex.: "5.9 L/100km"); caso contrário retorne null.',
+        '- Na foto do painel, observe o marcador de combustível (barras digitais ou ponteiro analógico). Se estiver claramente visível e aceso: retorne "cheio" apenas se todas as barras estiverem preenchidas ou o ponteiro estiver no topo/F; retorne "incompleto" apenas se faltarem 2 ou mais barras ou o ponteiro estiver claramente abaixo de 3/4. Se estiver apagado, ambíguo, não visível ou faltando apenas 1 barra, retorne null em nivel_tanque_painel.',
       ].join('\n'),
     },
   ]
@@ -249,6 +262,11 @@ export default defineEventHandler(async (event): Promise<OcrFuelResult> => {
       pressao_traseiro: { type: Type.NUMBER, nullable: true },
       bateria_volts: { type: Type.NUMBER, nullable: true },
       avg_painel: { type: Type.STRING, nullable: true },
+      nivel_tanque_painel: {
+        type: Type.STRING,
+        nullable: true,
+        enum: ['cheio', 'incompleto'],
+      },
       tipo_combustivel: {
         type: Type.STRING,
         nullable: true,
@@ -272,6 +290,7 @@ export default defineEventHandler(async (event): Promise<OcrFuelResult> => {
       'pressao_traseiro',
       'bateria_volts',
       'avg_painel',
+      'nivel_tanque_painel',
       'tipo_combustivel',
       'posto_nome',
       'image_roles',
@@ -308,6 +327,7 @@ export default defineEventHandler(async (event): Promise<OcrFuelResult> => {
         pressao_traseiro: sanitizeOptionalNumber(parsed.pressao_traseiro),
         bateria_volts: sanitizeOptionalBatteryVolts(parsed.bateria_volts),
         avg_painel: sanitizeOptionalAvgPainel(parsed.avg_painel),
+        nivel_tanque_painel: sanitizeOptionalTankLevel(parsed.nivel_tanque_painel),
         tipo_combustivel: sanitizeOptionalFuelType(parsed.tipo_combustivel),
         posto_nome: sanitizeOptionalStationName(parsed.posto_nome),
         image_roles: sanitizeOcrImageRoles(parsed.image_roles, normalizedImages.length),

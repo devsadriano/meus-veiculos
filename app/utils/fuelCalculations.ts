@@ -990,3 +990,113 @@ export function validateFuelEntry(
   }
 }
 
+export type PanelFuelGaugeLevel = 'cheio' | 'incompleto' | null
+
+export interface TankFillSuggestionInput {
+  litros: number | null
+  valorPago: number | null
+  capacidadeTanqueLitros: number
+  distanciaKm: number | null
+  mediaHistoricaKmPorL: number | null
+  pendingLiters?: number
+  panelGaugeLevel: PanelFuelGaugeLevel
+  panelCapturedAfterPump: boolean | null
+}
+
+export interface TankFillSuggestion {
+  suggestedTanqueCheio: boolean
+  confidence: 'alta' | 'media'
+  reason: string
+  expectedLiters: number | null
+}
+
+function isRoundCurrencyAmount(val: number | null | undefined): boolean {
+  if (val === null || val === undefined || !Number.isFinite(val) || val < 20) {
+    return false
+  }
+  return Math.abs(val - Math.round(val / 10) * 10) < 0.01
+}
+
+/**
+ * Sugere (sem sobrescrever automaticamente) se o abastecimento parece Tanque Cheio ou Parcial
+ * combinando distância rodada ÷ média histórica, pista de valor redondo e marcador do painel
+ * conferido pela ordem EXIF das fotos.
+ */
+export function suggestTankFillStatus(
+  input: TankFillSuggestionInput,
+): TankFillSuggestion | null {
+  const hasDistanceAndAvg =
+    input.distanciaKm !== null &&
+    Number.isFinite(input.distanciaKm) &&
+    input.distanciaKm > 0 &&
+    input.mediaHistoricaKmPorL !== null &&
+    Number.isFinite(input.mediaHistoricaKmPorL) &&
+    input.mediaHistoricaKmPorL > 0
+
+  const expectedLiters = hasDistanceAndAvg
+    ? Number(((input.distanciaKm as number) / (input.mediaHistoricaKmPorL as number)).toFixed(2))
+    : null
+
+  const roundValue = isRoundCurrencyAmount(input.valorPago)
+  const panelIncompletoPosBomba =
+    input.panelGaugeLevel === 'incompleto' && input.panelCapturedAfterPump === true
+
+  // Regra 1: Matemática local (funciona online e offline)
+  if (
+    expectedLiters !== null &&
+    expectedLiters >= 4 &&
+    input.litros !== null &&
+    Number.isFinite(input.litros) &&
+    input.litros > 0
+  ) {
+    const totalCycleLiters = input.litros + (input.pendingLiters ?? 0)
+    const ratio = totalCycleLiters / expectedLiters
+
+    if (ratio <= 0.62 && (roundValue || panelIncompletoPosBomba)) {
+      const motivoExtra = roundValue
+        ? `valor redondo R$ ${(input.valorPago ?? 0).toFixed(2).replace('.', ',')}`
+        : 'marcador do painel incompleto'
+      return {
+        suggestedTanqueCheio: false,
+        confidence: 'alta',
+        expectedLiters,
+        reason: `Para +${Math.round(input.distanciaKm!)} km rodados, o esperado seria ~${expectedLiters.toFixed(1).replace('.', ',')} L (foram ${totalCycleLiters.toFixed(1).replace('.', ',')} L, ${motivoExtra}).`,
+      }
+    }
+
+    if (ratio <= 0.55 && input.litros < input.capacidadeTanqueLitros * 0.7) {
+      return {
+        suggestedTanqueCheio: false,
+        confidence: 'media',
+        expectedLiters,
+        reason: `Para +${Math.round(input.distanciaKm!)} km rodados, o esperado seria ~${expectedLiters.toFixed(1).replace('.', ',')} L (foram ${totalCycleLiters.toFixed(1).replace('.', ',')} L).`,
+      }
+    }
+  }
+
+  // Regra 2: Painel fotografado DEPOIS da bomba indicando tanque incompleto
+  if (
+    panelIncompletoPosBomba &&
+    (input.litros === null || input.litros < input.capacidadeTanqueLitros * 0.75)
+  ) {
+    return {
+      suggestedTanqueCheio: false,
+      confidence: 'alta',
+      expectedLiters,
+      reason: 'A foto do painel tirada após a bomba indica tanque incompleto.',
+    }
+  }
+
+  // Regra 3: Painel cheio (exceto se comprovadamente fotografado antes da bomba)
+  if (input.panelGaugeLevel === 'cheio' && input.panelCapturedAfterPump !== false) {
+    return {
+      suggestedTanqueCheio: true,
+      confidence: 'media',
+      expectedLiters,
+      reason: 'O marcador de combustível na foto do painel aparece 100% cheio.',
+    }
+  }
+
+  return null
+}
+

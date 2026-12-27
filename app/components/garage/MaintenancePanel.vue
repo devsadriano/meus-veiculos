@@ -3,9 +3,12 @@ import {
   AlertTriangle,
   BatteryCharging,
   Bell,
+  BookOpen,
   Calendar,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   CircleDot,
   Cog,
   FileText,
@@ -29,6 +32,14 @@ import MaintenancePlanModal from '~/components/garage/MaintenancePlanModal.vue'
 import RoutineModal from '~/components/garage/RoutineModal.vue'
 import VehicleComponentModal from '~/components/garage/VehicleComponentModal.vue'
 import VehicleDocumentModal from '~/components/garage/VehicleDocumentModal.vue'
+import WarrantyGuideModal from '~/components/garage/WarrantyGuideModal.vue'
+import {
+  buildWarrantyBookletSlots,
+  evaluateWarrantyCoverage,
+  getPackageBadgeMeta,
+  isCfmotoVehicle,
+  type WarrantyBookletSlot,
+} from '~/utils/warrantyBooklet'
 import {
   computeCurrentVehicleOdometer,
   evaluateAllMaintenancePlans,
@@ -73,6 +84,7 @@ const {
   error: maintError,
   fetchMaintenance,
   applyDefaultMaintenancePlan,
+  syncOfficialCfmotoPlans,
   updatePlan,
   deletePlan,
   deleteMaintenance,
@@ -131,6 +143,10 @@ watch(
 )
 
 const showPlanRulesEditor = ref(false)
+const showWarrantyGuide = ref(false)
+const showAllBookletSlots = ref(false)
+const expandedBookletKeys = ref<Record<string, boolean>>({})
+const syncingOfficialPlans = ref(false)
 const applyingPreset = ref(false)
 const applyingRoutinePreset = ref(false)
 const checkingRoutineId = ref<string | null>(null)
@@ -298,10 +314,116 @@ const routinesAlertCount = computed(
   () => evaluatedRoutines.value.filter((r) => r.status === 'vencido' || r.status === 'atencao').length,
 )
 
-const isCfmotoPreset = computed(() => {
-  const txt = `${props.vehicle.marca} ${props.vehicle.modelo} ${props.vehicle.apelido}`.toLowerCase()
-  return txt.includes('ibex') || txt.includes('700mt') || txt.includes('cfmoto')
+const isCfmotoPreset = computed(() => isCfmotoVehicle(props.vehicle))
+
+const warrantyCoverage = computed(() => evaluateWarrantyCoverage(props.vehicle))
+
+const fixedWarrantyPlan = computed<MaintenancePlanRecord | null>(() => {
+  return plans.value.find((p) => p.tipo_regra === 'marco_fixo') ?? null
 })
+
+const evaluatedFixedPlan = computed<EvaluatedMaintenancePlan | null>(() => {
+  return evaluatedPlans.value.find((e) => e.plan.tipo_regra === 'marco_fixo') ?? null
+})
+
+const bookletSlots = computed<WarrantyBookletSlot[]>(() => {
+  return buildWarrantyBookletSlots(
+    props.vehicle,
+    fixedWarrantyPlan.value,
+    maintenances.value,
+    evaluatedFixedPlan.value,
+  )
+})
+
+const visibleBookletSlots = computed<WarrantyBookletSlot[]>(() => {
+  if (showAllBookletSlots.value || bookletSlots.value.length <= 8) {
+    return bookletSlots.value
+  }
+  return bookletSlots.value.slice(0, 8)
+})
+
+const needsOfficialCfmotoSync = computed(() => {
+  if (!isCfmotoPreset.value || plans.value.length === 0) {
+    return false
+  }
+  const hasKeyword = (kw: string) =>
+    plans.value.some((p) => p.nome.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').includes(kw))
+  const filtroAr = plans.value.find((p) => {
+    const n = p.nome.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    return n.includes('filtro') && /\bar\b/.test(n)
+  })
+  return (
+    !hasKeyword('amortecedor') ||
+    !hasKeyword('combustivel') ||
+    !hasKeyword('junta') ||
+    !hasKeyword('arruela') ||
+    Boolean(filtroAr && filtroAr.intervalo_km !== 20000)
+  )
+})
+
+function toggleBookletExpand(key: string) {
+  expandedBookletKeys.value = {
+    ...expandedBookletKeys.value,
+    [key]: !expandedBookletKeys.value[key],
+  }
+}
+
+function openStampFromSlot(slot: WarrantyBookletSlot, useVirageSeed = false) {
+  editingEntry.value = null
+  const pkgLabel =
+    slot.pkg && slot.pkg !== 'entrega' ? ` (Pacote ${slot.pkg})` : ''
+
+  if (useVirageSeed) {
+    entryPrefill.value = {
+      planoId: fixedWarrantyPlan.value?.id ?? null,
+      titulo: `1ª Revisão — 1.000 km / 3 meses (Pacote A)`,
+      tipo: 'revisao_garantia',
+      categoria: 'revisao',
+      marcoKm: 1000,
+      numeroOs: '226',
+      oficinaNome: 'Virage CFMOTO (CNPJ 64.746.103/0001-88)',
+      dataRealizacao: '2026-10-19',
+      odoKm: 952,
+      observacoes: 'Confirme o Nº da O.S. (226 ou 228) no carimbo da pág. 13 do Termo de Garantia.',
+    }
+  } else {
+    entryPrefill.value = {
+      planoId: fixedWarrantyPlan.value?.id ?? null,
+      titulo:
+        slot.marcoKm === 0
+          ? '0 km — Revisão de Entrega'
+          : `${slot.label} — ${slot.marcoKm.toLocaleString('pt-BR')} km${slot.prazoMeses ? ` / ${slot.prazoMeses}m` : ''}${pkgLabel}`,
+      tipo: 'revisao_garantia',
+      categoria: 'revisao',
+      marcoKm: slot.marcoKm,
+      observacoes:
+        slot.itemsPrevistos.length > 0
+          ? `Itens previstos: ${slot.itemsPrevistos.join(', ')}.`
+          : null,
+    }
+  }
+  showEntryModal.value = true
+}
+
+async function handleSyncOfficialCfmoto() {
+  if (!props.isOnline || syncingOfficialPlans.value) {
+    return
+  }
+  syncingOfficialPlans.value = true
+  actionError.value = null
+  try {
+    const res = await syncOfficialCfmotoPlans(props.vehicle)
+    if (res.added === 0 && res.updated === 0) {
+      feedbackMsg.value = 'Seu plano já está alinhado à tabela oficial CFMOTO (Pág. 12).'
+    } else {
+      feedbackMsg.value = `Plano CFMOTO atualizado: ${res.added} item(ns) adicionado(s) e ${res.updated} ajustado(s).`
+    }
+  } catch (err) {
+    actionError.value = err instanceof Error ? err.message : 'Erro ao sincronizar plano oficial CFMOTO.'
+  } finally {
+    syncingOfficialPlans.value = false
+  }
+}
 
 const presetButtonLabel = computed(() => {
   if (isCfmotoPreset.value) {
@@ -1614,9 +1736,286 @@ async function handleOpenReceipt(entry: MaintenanceRecord) {
       </div>
     </section>
 
-    <!-- ABA 4: GARANTIA & PLANO GERAL (Regras + Edição) -->
-    <section v-else-if="subTab === 'garantia'" class="space-y-3">
-      <div class="flex items-center justify-between gap-2">
+    <!-- ABA 4: GARANTIA & PLANO GERAL (Regras + Caderno Digital + Edição) -->
+    <section v-else-if="subTab === 'garantia'" class="space-y-4">
+      <!-- Cartão Resumo da Garantia -->
+      <div class="rounded-2xl bg-slate-900 border border-slate-800 p-4 space-y-3">
+        <div class="flex flex-wrap items-start justify-between gap-2.5">
+          <div class="space-y-0.5 min-w-0">
+            <h3 class="text-sm font-extrabold text-slate-50 flex items-center gap-2">
+              <ShieldCheck class="w-4 h-4 text-emerald-400 shrink-0" />
+              {{ isCfmotoPreset ? 'Garantia Oficial CFMOTO (36 meses)' : 'Resumo da Garantia' }}
+            </h3>
+            <p class="text-[11px] text-slate-400">
+              <template v-if="warrantyCoverage.baseDateIso">
+                Referência NF/Entrega: <strong class="text-slate-200 tabular-nums">{{ formatIsoDateBr(warrantyCoverage.baseDateIso) }}</strong>
+                <span v-if="isCfmotoPreset"> · Tolerância oficial ±10%</span>
+              </template>
+              <template v-else>
+                Informe a data da NF/entrega em Editar Veículo para calcular o fim da garantia.
+              </template>
+            </p>
+          </div>
+
+          <button
+            type="button"
+            class="min-h-9 px-3 rounded-xl bg-slate-950 border border-cyan-500/45 hover:border-cyan-400 text-cyan-300 text-xs font-bold inline-flex items-center gap-1.5 shrink-0"
+            @click="showWarrantyGuide = true"
+          >
+            <BookOpen class="w-3.5 h-3.5" />
+            Regras da Garantia
+          </button>
+        </div>
+
+        <div v-if="warrantyCoverage.baseDateIso" class="grid grid-cols-2 lg:grid-cols-3 gap-2 text-[11px] tabular-nums">
+          <div class="rounded-xl bg-slate-950 border border-slate-800 px-3 py-2">
+            <span class="block text-[10px] uppercase text-slate-500">Moto (36 meses)</span>
+            <strong
+              class="block"
+              :class="warrantyCoverage.vehicleExpired ? 'text-red-300' : 'text-emerald-300'"
+            >
+              Até {{ formatIsoDateBr(warrantyCoverage.vehicleEndIso) }}
+            </strong>
+            <span class="text-[10px] text-slate-400">
+              {{
+                warrantyCoverage.vehicleExpired
+                  ? 'Prazo encerrado'
+                  : warrantyCoverage.vehicleDaysRemaining !== null
+                    ? `${warrantyCoverage.vehicleDaysRemaining} dia(s) restantes`
+                    : '—'
+              }}
+            </span>
+          </div>
+
+          <div class="rounded-xl bg-slate-950 border border-slate-800 px-3 py-2">
+            <span class="block text-[10px] uppercase text-slate-500">Bateria ROUTE (180d)</span>
+            <strong
+              class="block"
+              :class="warrantyCoverage.batteryExpired ? 'text-slate-400' : 'text-cyan-300'"
+            >
+              Até {{ formatIsoDateBr(warrantyCoverage.batteryEndIso) }}
+            </strong>
+            <span class="text-[10px] text-slate-400">
+              {{
+                warrantyCoverage.batteryExpired
+                  ? 'Cobertura encerrada'
+                  : warrantyCoverage.batteryDaysRemaining !== null
+                    ? `${warrantyCoverage.batteryDaysRemaining} dia(s) restantes`
+                    : '—'
+              }}
+            </span>
+          </div>
+
+          <div class="col-span-2 lg:col-span-1 rounded-xl bg-slate-950 border border-slate-800 px-3 py-2">
+            <span class="block text-[10px] uppercase text-slate-500">Ativação (1–5 sem)</span>
+            <strong class="block text-slate-200">
+              {{ formatIsoDateBr(warrantyCoverage.activationStartIso) }} – {{ formatIsoDateBr(warrantyCoverage.activationEndIso) }}
+            </strong>
+            <span
+              class="text-[10px]"
+              :class="warrantyCoverage.activationWindowStatus === 'aberta' ? 'text-amber-300 font-bold' : 'text-slate-400'"
+            >
+              {{
+                warrantyCoverage.activationWindowStatus === 'aberta'
+                  ? 'Janela aberta no site!'
+                  : warrantyCoverage.activationWindowStatus === 'aguardando'
+                    ? 'Aguardando 1 semana da NF'
+                    : 'Prazo padrão concluído'
+              }}
+            </span>
+          </div>
+        </div>
+
+        <button
+          v-if="needsOfficialCfmotoSync && isOnline"
+          type="button"
+          :disabled="syncingOfficialPlans"
+          class="w-full min-h-10 px-3 rounded-xl bg-amber-400/15 border border-amber-400/50 hover:bg-amber-400/25 text-amber-200 text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition disabled:opacity-50"
+          @click="handleSyncOfficialCfmoto"
+        >
+          <LoaderCircle v-if="syncingOfficialPlans" class="w-3.5 h-3.5 animate-spin" />
+          <Sparkles v-else class="w-3.5 h-3.5" />
+          {{
+            syncingOfficialPlans
+              ? 'Sincronizando...'
+              : 'Atualizar plano com os 10 itens oficiais CFMOTO (Pág. 12)'
+          }}
+        </button>
+      </div>
+
+      <!-- Caderno Digital de Revisões -->
+      <div v-if="bookletSlots.length > 0 && !showPlanRulesEditor" class="space-y-2.5">
+        <div class="flex items-center justify-between gap-2 px-1">
+          <h3 class="text-xs font-extrabold uppercase tracking-wider text-cyan-300">
+            Caderno Digital de Revisões
+            <span v-if="isCfmotoPreset" class="text-slate-400 font-semibold normal-case">· Págs. 13–16</span>
+          </h3>
+          <span class="text-[11px] text-slate-400 tabular-nums">
+            {{ bookletSlots.filter(s => s.status === 'concluida').length }}/{{ bookletSlots.length }} carimbada(s)
+          </span>
+        </div>
+
+        <ul class="space-y-2.5 lg:space-y-0 lg:grid lg:grid-cols-2 lg:gap-3">
+          <li
+            v-for="slot in visibleBookletSlots"
+            :key="slot.key"
+            class="rounded-2xl bg-slate-900 border p-3.5 space-y-2.5"
+            :class="
+              slot.status === 'concluida'
+                ? 'border-emerald-500/45'
+                : slot.status === 'proxima'
+                  ? 'border-cyan-400/60'
+                  : 'border-slate-800'
+            "
+          >
+            <div class="flex items-start justify-between gap-2">
+              <div class="min-w-0 space-y-1">
+                <div class="flex items-center gap-1.5 flex-wrap">
+                  <span
+                    class="px-2 py-0.5 rounded-md border text-[10px] font-extrabold uppercase"
+                    :class="
+                      slot.status === 'concluida'
+                        ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300'
+                        : slot.status === 'proxima'
+                          ? 'bg-cyan-500/20 border-cyan-400/50 text-cyan-200'
+                          : 'bg-slate-800 border-slate-700 text-slate-400'
+                    "
+                  >
+                    {{
+                      slot.status === 'concluida'
+                        ? 'Carimbada ✓'
+                        : slot.status === 'proxima'
+                          ? 'Próxima'
+                          : 'Programada'
+                    }}
+                  </span>
+                  <span
+                    v-if="getPackageBadgeMeta(slot.pkg)"
+                    class="px-2 py-0.5 rounded-md border text-[10px] font-bold"
+                    :class="getPackageBadgeMeta(slot.pkg)!.className"
+                  >
+                    {{ getPackageBadgeMeta(slot.pkg)!.label }}
+                  </span>
+                </div>
+                <p class="text-sm font-extrabold text-slate-50">
+                  {{ slot.label }}
+                  <span v-if="slot.marcoKm > 0" class="text-slate-300 font-bold tabular-nums">
+                    ({{ slot.marcoKm.toLocaleString('pt-BR') }} km<template v-if="slot.prazoMeses"> ou {{ slot.prazoMeses }}m</template>)
+                  </span>
+                </p>
+                <p v-if="slot.marcoKm > 0 && slot.status !== 'concluida'" class="text-[11px] text-slate-400 tabular-nums">
+                  Janela ±{{ slot.toleranciaKm }} km: {{ slot.janelaKmMin.toLocaleString('pt-BR') }}–{{ slot.janelaKmMax.toLocaleString('pt-BR') }} km
+                </p>
+              </div>
+            </div>
+
+            <!-- Dados do carimbo quando concluída -->
+            <div
+              v-if="slot.execution"
+              class="rounded-xl bg-slate-950 border border-emerald-500/30 p-2.5 grid grid-cols-2 gap-2 text-[11px] tabular-nums"
+            >
+              <div>
+                <span class="block text-[10px] uppercase text-slate-500">Data / KM</span>
+                <strong class="text-slate-100">
+                  {{ formatIsoDateBr(slot.execution.data_realizacao) }} · {{ slot.execution.odo_km.toLocaleString('pt-BR') }} km
+                </strong>
+              </div>
+              <div>
+                <span class="block text-[10px] uppercase text-slate-500">Nº O.S.</span>
+                <strong class="text-emerald-300">{{ slot.execution.numero_os || '—' }}</strong>
+              </div>
+              <div v-if="slot.execution.oficina_nome" class="col-span-2 text-slate-300 truncate">
+                Concessionária: <strong>{{ slot.execution.oficina_nome }}</strong>
+              </div>
+            </div>
+
+            <!-- Itens previstos expansíveis -->
+            <div v-if="slot.itemsPrevistos.length > 0">
+              <button
+                type="button"
+                class="text-[11px] font-bold text-cyan-300 hover:text-cyan-200 inline-flex items-center gap-1"
+                @click="toggleBookletExpand(slot.key)"
+              >
+                <component :is="expandedBookletKeys[slot.key] ? ChevronUp : ChevronDown" class="w-3.5 h-3.5" />
+                {{ expandedBookletKeys[slot.key] ? 'Ocultar itens da revisão' : `Ver ${slot.itemsPrevistos.length} item(ns) previsto(s)` }}
+              </button>
+              <ul
+                v-if="expandedBookletKeys[slot.key]"
+                class="mt-1.5 rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 space-y-1 text-[11px] text-slate-300"
+              >
+                <li v-for="item in slot.itemsPrevistos" :key="item">• {{ item }}</li>
+              </ul>
+            </div>
+
+            <!-- Ações do slot -->
+            <div class="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+              <template v-if="slot.execution">
+                <button
+                  v-if="slot.execution.comprovante_url"
+                  type="button"
+                  :disabled="openingReceiptId === slot.execution.id"
+                  class="min-h-9 px-2.5 rounded-lg bg-slate-950 border border-slate-700 text-cyan-300 text-xs font-bold inline-flex items-center gap-1"
+                  @click="handleOpenReceipt(slot.execution)"
+                >
+                  <FileText class="w-3.5 h-3.5" />
+                  Comprovante
+                </button>
+                <span v-else />
+                <button
+                  type="button"
+                  class="min-h-9 px-2.5 rounded-lg bg-slate-950 border border-slate-700 text-slate-200 text-xs font-bold inline-flex items-center gap-1"
+                  @click="openEditEntry(slot.execution)"
+                >
+                  <Pencil class="w-3.5 h-3.5" />
+                  Editar carimbo
+                </button>
+              </template>
+
+              <template v-else>
+                <button
+                  v-if="isCfmotoPreset && slot.order === 1 && isOnline"
+                  type="button"
+                  class="min-h-9 px-2.5 rounded-lg bg-amber-400/15 border border-amber-400/50 text-amber-200 text-[11px] font-bold"
+                  @click="openStampFromSlot(slot, true)"
+                >
+                  Pré-preencher carimbo Virage (19/10 · 952 km)
+                </button>
+                <span v-else />
+
+                <button
+                  type="button"
+                  :disabled="!isOnline"
+                  class="min-h-9 px-3 rounded-xl border text-xs font-extrabold disabled:opacity-45"
+                  :class="
+                    slot.status === 'proxima'
+                      ? 'bg-cyan-400 border-cyan-300 text-slate-950 hover:bg-cyan-300'
+                      : 'bg-cyan-500/15 border-cyan-400/50 text-cyan-200'
+                  "
+                  @click="openStampFromSlot(slot)"
+                >
+                  Carimbar Revisão
+                </button>
+              </template>
+            </div>
+          </li>
+        </ul>
+
+        <button
+          v-if="bookletSlots.length > 8"
+          type="button"
+          class="w-full min-h-10 rounded-xl bg-slate-900 border border-slate-800 hover:border-cyan-400/50 text-xs font-bold text-slate-300 flex items-center justify-center gap-1.5"
+          @click="showAllBookletSlots = !showAllBookletSlots"
+        >
+          <component :is="showAllBookletSlots ? ChevronUp : ChevronDown" class="w-4 h-4 text-cyan-400" />
+          {{
+            showAllBookletSlots
+              ? 'Mostrar apenas até a 7ª Revisão (30.000 km)'
+              : `Ver todas as revisões (8ª a 17ª — até 80.000 km)`
+          }}
+        </button>
+      </div>
+
+      <div class="flex items-center justify-between gap-2 pt-1">
         <button
           type="button"
           class="min-h-10 px-3 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 transition"
@@ -1960,6 +2359,12 @@ async function handleOpenReceipt(entry: MaintenanceRecord) {
                 >
                   Garantia Carimbada
                 </span>
+                <span
+                  v-if="entry.numero_os"
+                  class="px-2 py-0.5 rounded bg-slate-950 border border-cyan-500/40 text-cyan-300 text-[10px] font-bold tabular-nums"
+                >
+                  O.S. {{ entry.numero_os }}
+                </span>
               </div>
               <h3 class="text-sm font-extrabold text-slate-50">{{ entry.titulo }}</h3>
               <p class="text-[11px] text-slate-400">
@@ -2088,5 +2493,7 @@ async function handleOpenReceipt(entry: MaintenanceRecord) {
       :is-online="isOnline"
       @saved="feedbackMsg = $event"
     />
+
+    <WarrantyGuideModal v-model="showWarrantyGuide" />
   </div>
 </template>

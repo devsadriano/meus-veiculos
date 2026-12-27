@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { AlertTriangle, Camera, FileText, LoaderCircle, Trash2, Upload, X } from 'lucide-vue-next'
-import { parsePtBrNumber } from '~/utils/fuelCalculations'
+import { parseOdoKmInput, parsePtBrNumber } from '~/utils/fuelCalculations'
 import {
   MAINTENANCE_CATEGORY_OPTIONS,
   MAINTENANCE_TYPE_OPTIONS,
@@ -16,6 +16,11 @@ export interface MaintenanceEntryPrefill {
   tipo: MaintenanceEntryType
   categoria: MaintenanceCategory
   marcoKm: number | null
+  numeroOs?: string | null
+  oficinaNome?: string | null
+  dataRealizacao?: string | null
+  odoKm?: number | null
+  observacoes?: string | null
 }
 
 const props = defineProps<{
@@ -44,6 +49,7 @@ const odoKmStr = ref('')
 const marcoKmStr = ref('')
 const valorStr = ref('')
 const oficinaNome = ref('')
+const numeroOs = ref('')
 const garantiaCarimbada = ref(false)
 const observacoes = ref('')
 
@@ -94,6 +100,7 @@ watch(
       marcoKmStr.value = edit.marco_km !== null ? String(edit.marco_km) : ''
       valorStr.value = edit.valor_total ? Number(edit.valor_total).toFixed(2).replace('.', ',') : '0,00'
       oficinaNome.value = edit.oficina_nome ?? ''
+      numeroOs.value = edit.numero_os ?? ''
       garantiaCarimbada.value = Boolean(edit.garantia_carimbada)
       observacoes.value = edit.observacoes ?? ''
     } else if (pre) {
@@ -101,13 +108,19 @@ watch(
       titulo.value = pre.titulo
       tipo.value = pre.tipo
       categoria.value = pre.categoria
-      dataRealizacao.value = todayIsoLocal()
-      odoKmStr.value = props.currentOdoKm !== null ? String(props.currentOdoKm) : ''
+      dataRealizacao.value = pre.dataRealizacao ? pre.dataRealizacao.slice(0, 10) : todayIsoLocal()
+      odoKmStr.value =
+        pre.odoKm !== undefined && pre.odoKm !== null
+          ? String(pre.odoKm)
+          : props.currentOdoKm !== null
+            ? String(props.currentOdoKm)
+            : ''
       marcoKmStr.value = pre.marcoKm !== null ? String(pre.marcoKm) : ''
       valorStr.value = ''
-      oficinaNome.value = ''
+      oficinaNome.value = pre.oficinaNome ?? ''
+      numeroOs.value = pre.numeroOs ?? ''
       garantiaCarimbada.value = pre.tipo === 'revisao_garantia'
-      observacoes.value = ''
+      observacoes.value = pre.observacoes ?? ''
     } else {
       planoId.value = ''
       titulo.value = ''
@@ -118,6 +131,7 @@ watch(
       marcoKmStr.value = ''
       valorStr.value = ''
       oficinaNome.value = ''
+      numeroOs.value = ''
       garantiaCarimbada.value = false
       observacoes.value = ''
     }
@@ -167,7 +181,7 @@ async function handleSubmit() {
     return
   }
 
-  const odoParsed = parsePtBrNumber(odoKmStr.value)
+  const odoParsed = parseOdoKmInput(odoKmStr.value)
   if (odoParsed === null || odoParsed < 0) {
     errorMsg.value = 'Informe um odômetro válido (km).'
     return
@@ -179,7 +193,7 @@ async function handleSubmit() {
     return
   }
 
-  const marcoParsed = marcoKmStr.value.trim() ? parsePtBrNumber(marcoKmStr.value) : null
+  const marcoParsed = marcoKmStr.value.trim() ? parseOdoKmInput(marcoKmStr.value) : null
   const marcoKm = marcoParsed !== null && marcoParsed >= 0 ? Math.round(marcoParsed) : null
 
   saving.value = true
@@ -196,6 +210,7 @@ async function handleSubmit() {
       odo_km: Math.round(odoParsed),
       valor_total: Number(valorParsed.toFixed(2)),
       oficina_nome: oficinaNome.value.trim() || null,
+      numero_os: numeroOs.value.trim() || null,
       garantia_carimbada: garantiaCarimbada.value,
       observacoes: observacoes.value.trim() || null,
     }
@@ -392,17 +407,33 @@ async function handleSubmit() {
           </div>
         </div>
 
-        <div class="space-y-1">
-          <label for="maint-shop" class="block text-xs font-semibold text-slate-300">
-            Oficina / Concessionária
-          </label>
-          <input
-            id="maint-shop"
-            v-model="oficinaNome"
-            type="text"
-            placeholder="Ex.: CFMOTO Brava Motors"
-            class="w-full min-h-11 px-3 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-50"
-          />
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div class="space-y-1">
+            <label for="maint-shop" class="block text-xs font-semibold text-slate-300">
+              Oficina / Concessionária
+            </label>
+            <input
+              id="maint-shop"
+              v-model="oficinaNome"
+              type="text"
+              placeholder="Ex.: Virage CFMOTO"
+              class="w-full min-h-11 px-3 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-50"
+            />
+          </div>
+
+          <div class="space-y-1">
+            <label for="maint-os" class="block text-xs font-semibold text-slate-300">
+              Nº da O.S. (opcional)
+            </label>
+            <input
+              id="maint-os"
+              v-model="numeroOs"
+              type="text"
+              maxlength="40"
+              placeholder="Ex.: 226"
+              class="w-full min-h-11 px-3 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-50 tabular-nums"
+            />
+          </div>
         </div>
 
         <label class="flex items-center gap-2.5 min-h-11 px-3 rounded-xl bg-slate-950 border border-slate-800 cursor-pointer">

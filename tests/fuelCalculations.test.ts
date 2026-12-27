@@ -10,6 +10,7 @@ import {
   parseOdoKmInput,
   parsePtBrNumber,
   recalculateFuelTriangle,
+  suggestTankFillStatus,
   validateFuelEntry,
   type FuelEntryRecord,
   type VehicleCapacityInfo,
@@ -541,6 +542,92 @@ describe('guardrails, bounds cronológicos, prévia e atalhos', () => {
     expect(findLastFuelType(entries, IBEX_ID)).toBe('gasolina_premium')
     expect(findLastFuelType(entries, CAR_ID)).toBe('etanol')
     expect(findLastFuelType([], IBEX_ID)).toBeNull()
+  })
+})
+
+describe('suggestTankFillStatus', () => {
+  it('sugere parcial com alta confiança quando distância/média indica muito mais litros e valor é redondo', () => {
+    const res = suggestTankFillStatus({
+      litros: 5.8,
+      valorPago: 50,
+      capacidadeTanqueLitros: 20,
+      distanciaKm: 250,
+      mediaHistoricaKmPorL: 18,
+      panelGaugeLevel: null,
+      panelCapturedAfterPump: null,
+    })
+    expect(res).not.toBeNull()
+    expect(res?.suggestedTanqueCheio).toBe(false)
+    expect(res?.confidence).toBe('alta')
+    expect(res?.expectedLiters).toBeCloseTo(13.89, 2)
+  })
+
+  it('não gera falso alerta em trecho curto com tanque cheio', () => {
+    const res = suggestTankFillStatus({
+      litros: 4.5,
+      valorPago: 40,
+      capacidadeTanqueLitros: 20,
+      distanciaKm: 80,
+      mediaHistoricaKmPorL: 18,
+      panelGaugeLevel: null,
+      panelCapturedAfterPump: null,
+    })
+    expect(res).toBeNull()
+  })
+
+  it('sugere parcial quando painel fotografado depois da bomba mostra tanque incompleto', () => {
+    const res = suggestTankFillStatus({
+      litros: 10,
+      valorPago: 87.3,
+      capacidadeTanqueLitros: 20,
+      distanciaKm: null,
+      mediaHistoricaKmPorL: null,
+      panelGaugeLevel: 'incompleto',
+      panelCapturedAfterPump: true,
+    })
+    expect(res?.suggestedTanqueCheio).toBe(false)
+    expect(res?.confidence).toBe('alta')
+  })
+
+  it('ignora marcador incompleto se a foto do painel foi tirada antes da bomba', () => {
+    const res = suggestTankFillStatus({
+      litros: 15,
+      valorPago: 132.4,
+      capacidadeTanqueLitros: 20,
+      distanciaKm: 260,
+      mediaHistoricaKmPorL: 18,
+      panelGaugeLevel: 'incompleto',
+      panelCapturedAfterPump: false,
+    })
+    expect(res).toBeNull()
+  })
+
+  it('sugere tanque cheio quando painel pós-bomba está 100% cheio', () => {
+    const res = suggestTankFillStatus({
+      litros: 14,
+      valorPago: 120,
+      capacidadeTanqueLitros: 20,
+      distanciaKm: 250,
+      mediaHistoricaKmPorL: 18,
+      panelGaugeLevel: 'cheio',
+      panelCapturedAfterPump: true,
+    })
+    expect(res?.suggestedTanqueCheio).toBe(true)
+    expect(res?.confidence).toBe('media')
+  })
+
+  it('soma pendingLiters ao avaliar se o ciclo atual completou o tanque', () => {
+    const res = suggestTankFillStatus({
+      litros: 5,
+      valorPago: 40,
+      capacidadeTanqueLitros: 20,
+      distanciaKm: 250,
+      mediaHistoricaKmPorL: 18,
+      pendingLiters: 9,
+      panelGaugeLevel: null,
+      panelCapturedAfterPump: null,
+    })
+    expect(res).toBeNull()
   })
 })
 

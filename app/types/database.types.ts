@@ -509,6 +509,7 @@ export type Database = {
           garantia_carimbada: boolean
           id: string
           marco_km: number | null
+          numero_os: string | null
           observacoes: string | null
           odo_km: number
           oficina_nome: string | null
@@ -529,6 +530,7 @@ export type Database = {
           garantia_carimbada?: boolean
           id?: string
           marco_km?: number | null
+          numero_os?: string | null
           observacoes?: string | null
           odo_km: number
           oficina_nome?: string | null
@@ -548,6 +550,7 @@ export type Database = {
           garantia_carimbada?: boolean
           id?: string
           marco_km?: number | null
+          numero_os?: string | null
           observacoes?: string | null
           odo_km?: number
           oficina_nome?: string | null

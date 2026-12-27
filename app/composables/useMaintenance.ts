@@ -44,8 +44,56 @@ export interface MaintenanceEntryInput {
   odo_km: number
   valor_total: number
   oficina_nome: string | null
+  numero_os?: string | null
   garantia_carimbada: boolean
   observacoes: string | null
+}
+
+function isMissingNumeroOsColumnError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') {
+    return false
+  }
+  const e = err as { code?: string; message?: string; details?: string }
+  const text = `${e.message ?? ''} ${e.details ?? ''}`.toLowerCase()
+  return (e.code === '42703' || e.code === 'PGRST204') && text.includes('numero_os')
+}
+
+function mergeOsIntoObservations(obs: string | null, numeroOs: string | null): string | null {
+  const cleanObs = obs?.trim() || ''
+  const cleanOs = numeroOs?.trim() || ''
+  if (!cleanOs) {
+    return cleanObs || null
+  }
+  if (cleanObs.toLowerCase().includes(cleanOs.toLowerCase())) {
+    return cleanObs
+  }
+  return cleanObs ? `O.S.: ${cleanOs} · ${cleanObs}` : `O.S.: ${cleanOs}`
+}
+
+function normalizePlanKey(name: string): string {
+  return name
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+}
+
+function matchOfficialPresetKey(plan: { nome: string; tipo_regra: string }): string | null {
+  if (plan.tipo_regra === 'marco_fixo') {
+    return 'revisao_garantia'
+  }
+  const n = normalizePlanKey(plan.nome)
+  if (n.includes('filtro') && n.includes('oleo')) return 'filtro_oleo'
+  if (n.includes('filtro') && n.includes('combustivel')) return 'filtro_combustivel'
+  if (n.includes('filtro') && /\bar\b/.test(n)) return 'filtro_ar'
+  if (n.includes('amortecedor')) return 'kit_amortecedor'
+  if (n.includes('junta') && n.includes('tampa')) return 'junta_tampa'
+  if (n.includes('arrefecimento')) return 'arrefecimento'
+  if (n.includes('fluido') && n.includes('freio')) return 'fluido_freio'
+  if (n.includes('vela')) return 'vela'
+  if (n.includes('corrente')) return 'corrente'
+  if (n.includes('pastilha')) return 'pastilha'
+  if (n.includes('oleo')) return 'oleo'
+  return null
 }
 
 function readMaintenanceCache(uid: string, vehicleId: string): CachedMaintenancePayload | null {
@@ -394,26 +442,44 @@ export function useMaintenance() {
       comprovantePath = await uploadReceiptFile(uid, vehicleId, receiptFile)
     }
 
-    const { data, error: insertError } = await supabase
+    const numeroOsVal = input.numero_os?.trim() || null
+    const baseInsert = {
+      user_id: uid,
+      veiculo_id: vehicleId,
+      plano_id: input.plano_id,
+      titulo: input.titulo.trim(),
+      tipo: input.tipo,
+      categoria: input.categoria,
+      marco_km: input.marco_km,
+      data_realizacao: input.data_realizacao,
+      odo_km: Math.round(input.odo_km),
+      valor_total: input.valor_total,
+      oficina_nome: input.oficina_nome?.trim() || null,
+      numero_os: numeroOsVal,
+      garantia_carimbada: input.garantia_carimbada,
+      observacoes: input.observacoes?.trim() || null,
+      comprovante_url: comprovantePath,
+    }
+
+    let { data, error: insertError } = await supabase
       .from('manutencoes')
-      .insert({
-        user_id: uid,
-        veiculo_id: vehicleId,
-        plano_id: input.plano_id,
-        titulo: input.titulo.trim(),
-        tipo: input.tipo,
-        categoria: input.categoria,
-        marco_km: input.marco_km,
-        data_realizacao: input.data_realizacao,
-        odo_km: Math.round(input.odo_km),
-        valor_total: input.valor_total,
-        oficina_nome: input.oficina_nome?.trim() || null,
-        garantia_carimbada: input.garantia_carimbada,
-        observacoes: input.observacoes?.trim() || null,
-        comprovante_url: comprovantePath,
-      })
+      .insert(baseInsert)
       .select('*')
       .single()
+
+    if (insertError && isMissingNumeroOsColumnError(insertError)) {
+      const { numero_os: _omit, ...legacyInsert } = baseInsert
+      const fallbackRes = await supabase
+        .from('manutencoes')
+        .insert({
+          ...legacyInsert,
+          observacoes: mergeOsIntoObservations(legacyInsert.observacoes, numeroOsVal),
+        })
+        .select('*')
+        .single()
+      data = fallbackRes.data
+      insertError = fallbackRes.error
+    }
 
     if (insertError || !data) {
       throw insertError ?? new Error('Não foi possível salvar manutenção.')
@@ -444,26 +510,46 @@ export function useMaintenance() {
       await supabase.storage.from(STORAGE_BUCKET).remove([entry.comprovante_url]).catch(() => {})
     }
 
-    const { data, error: updateError } = await supabase
+    const numeroOsVal = input.numero_os?.trim() || null
+    const baseUpdate = {
+      plano_id: input.plano_id,
+      titulo: input.titulo.trim(),
+      tipo: input.tipo,
+      categoria: input.categoria,
+      marco_km: input.marco_km,
+      data_realizacao: input.data_realizacao,
+      odo_km: Math.round(input.odo_km),
+      valor_total: input.valor_total,
+      oficina_nome: input.oficina_nome?.trim() || null,
+      numero_os: numeroOsVal,
+      garantia_carimbada: input.garantia_carimbada,
+      observacoes: input.observacoes?.trim() || null,
+      comprovante_url: nextReceiptPath,
+    }
+
+    let { data, error: updateError } = await supabase
       .from('manutencoes')
-      .update({
-        plano_id: input.plano_id,
-        titulo: input.titulo.trim(),
-        tipo: input.tipo,
-        categoria: input.categoria,
-        marco_km: input.marco_km,
-        data_realizacao: input.data_realizacao,
-        odo_km: Math.round(input.odo_km),
-        valor_total: input.valor_total,
-        oficina_nome: input.oficina_nome?.trim() || null,
-        garantia_carimbada: input.garantia_carimbada,
-        observacoes: input.observacoes?.trim() || null,
-        comprovante_url: nextReceiptPath,
-      })
+      .update(baseUpdate)
       .eq('id', entry.id)
       .eq('user_id', uid)
       .select('*')
       .single()
+
+    if (updateError && isMissingNumeroOsColumnError(updateError)) {
+      const { numero_os: _omit, ...legacyUpdate } = baseUpdate
+      const fallbackRes = await supabase
+        .from('manutencoes')
+        .update({
+          ...legacyUpdate,
+          observacoes: mergeOsIntoObservations(legacyUpdate.observacoes, numeroOsVal),
+        })
+        .eq('id', entry.id)
+        .eq('user_id', uid)
+        .select('*')
+        .single()
+      data = fallbackRes.data
+      updateError = fallbackRes.error
+    }
 
     if (updateError || !data) {
       throw updateError ?? new Error('Não foi possível atualizar manutenção.')
@@ -471,6 +557,95 @@ export function useMaintenance() {
 
     await fetchMaintenance(entry.veiculo_id, true)
     return data
+  }
+
+  async function syncOfficialCfmotoPlans(
+    vehicle: Tables<'veiculos'>,
+  ): Promise<{ updated: number; added: number }> {
+    const uid = userId.value
+    if (!uid) {
+      throw new Error('Usuário não autenticado.')
+    }
+
+    const presets = getDefaultMaintenancePresets(vehicle)
+    const existingByKey = new Map<string, MaintenancePlanRecord>()
+    for (const plan of plans.value) {
+      if (plan.veiculo_id !== vehicle.id) {
+        continue
+      }
+      const key = matchOfficialPresetKey(plan)
+      if (key && !existingByKey.has(key)) {
+        existingByKey.set(key, plan)
+      }
+    }
+
+    let updated = 0
+    const toInsert: Array<Database['public']['Tables']['planos_manutencao']['Insert']> = []
+
+    for (const preset of presets) {
+      const key = matchOfficialPresetKey(preset)
+      const existing = key ? existingByKey.get(key) : null
+
+      if (!existing) {
+        toInsert.push({
+          user_id: uid,
+          veiculo_id: vehicle.id,
+          nome: preset.nome,
+          categoria: preset.categoria,
+          tipo_regra: preset.tipo_regra,
+          primeiro_marco_km: preset.primeiro_marco_km,
+          intervalo_km: preset.intervalo_km,
+          tolerancia_primeiro_km: preset.tolerancia_primeiro_km,
+          tolerancia_km: preset.tolerancia_km,
+          primeiro_prazo_meses: preset.primeiro_prazo_meses,
+          tolerancia_primeiro_dias: preset.tolerancia_primeiro_dias,
+          intervalo_meses: preset.intervalo_meses,
+          tolerancia_dias: preset.tolerancia_dias,
+          severo_reduz_metade: preset.severo_reduz_metade,
+          especificacao: preset.especificacao,
+          ativo: true,
+          ordem: preset.ordem,
+        })
+        continue
+      }
+
+      const needsIntervalUpdate =
+        existing.intervalo_km !== preset.intervalo_km ||
+        existing.intervalo_meses !== preset.intervalo_meses
+      const needsNameUpdate =
+        key === 'oleo' && !normalizePlanKey(existing.nome).includes('arruela')
+      const needsSpecUpdate =
+        key === 'revisao_garantia' &&
+        !(existing.especificacao ?? '').includes('±10%')
+
+      if (needsIntervalUpdate || needsNameUpdate || needsSpecUpdate) {
+        const { error: updErr } = await supabase
+          .from('planos_manutencao')
+          .update({
+            ...(needsNameUpdate ? { nome: preset.nome } : {}),
+            intervalo_km: preset.intervalo_km,
+            intervalo_meses: preset.intervalo_meses,
+            especificacao: preset.especificacao,
+            ordem: preset.ordem,
+          })
+          .eq('id', existing.id)
+          .eq('user_id', uid)
+        if (!updErr) {
+          updated += 1
+        }
+      }
+    }
+
+    if (toInsert.length > 0) {
+      const { error: insErr } = await supabase.from('planos_manutencao').insert(toInsert)
+      if (insErr) {
+        throw insErr
+      }
+    }
+
+    await fetchMaintenance(vehicle.id, true)
+    void triggerVehicleAlertCheck(vehicle.id)
+    return { updated, added: toInsert.length }
   }
 
   async function deleteMaintenance(entry: MaintenanceRecord): Promise<void> {
@@ -525,6 +700,7 @@ export function useMaintenance() {
     hydrateMaintenanceFromCache,
     fetchMaintenance,
     applyDefaultMaintenancePlan,
+    syncOfficialCfmotoPlans,
     createPlan,
     updatePlan,
     deletePlan,

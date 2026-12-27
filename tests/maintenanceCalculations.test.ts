@@ -61,6 +61,7 @@ function makeMaint(overrides: Partial<MaintenanceRecord> = {}): MaintenanceRecor
     tipo: overrides.tipo ?? 'revisao_garantia',
     categoria: overrides.categoria ?? 'revisao',
     marco_km: overrides.marco_km !== undefined ? overrides.marco_km : 1000,
+    numero_os: overrides.numero_os !== undefined ? overrides.numero_os : null,
     data_realizacao: overrides.data_realizacao ?? '2026-10-20',
     odo_km: overrides.odo_km ?? 1020,
     valor_total: overrides.valor_total ?? 420,
@@ -189,9 +190,12 @@ describe('evaluateAllMaintenancePlans, summarizeMaintenance e presets', () => {
   it('ordena por gravidade e consolida totais financeiros e presets da IBEX 700', () => {
     const vehicle = makeVehicle()
     const presets = getDefaultMaintenancePresets(vehicle)
-    expect(presets.length).toBe(9)
+    expect(presets.length).toBe(12)
     expect(presets[0]!.tipo_regra).toBe('marco_fixo')
     expect(presets[1]!.severo_reduz_metade).toBe(true)
+    expect(presets.find((p) => p.nome.includes('Filtro de Ar'))?.intervalo_km).toBe(20000)
+    expect(presets.find((p) => p.nome.includes('Fluido de Freio'))?.intervalo_km).toBe(20000)
+    expect(presets.find((p) => p.nome.includes('Junta de Borracha'))?.intervalo_km).toBe(40000)
 
     const p1 = makePlan({ id: 'p1', nome: 'Garantia', tipo_regra: 'marco_fixo', ordem: 1 })
     const p2 = makePlan({

@@ -15,6 +15,7 @@ import {
 } from 'lucide-vue-next'
 import {
   FUEL_TYPE_OPTIONS,
+  calculateFuelHistory,
   estimateFuelPreview,
   extractRecentStations,
   findChronologicalOdoBounds,
@@ -26,10 +27,12 @@ import {
   parseOdoKmInput,
   parsePtBrNumber,
   recalculateFuelTriangle,
+  suggestTankFillStatus,
   validateFuelEntry,
   type FuelEntryRecord,
   type FuelTriangleField,
   type FuelType,
+  type PanelFuelGaugeLevel,
   type VehicleCapacityInfo,
 } from '~/utils/fuelCalculations'
 import type { ProcessedFuelPhoto } from '~/composables/useImageExif'
@@ -51,6 +54,7 @@ interface OcrApiResponse {
   pressao_traseiro: number | null
   bateria_volts: number | null
   avg_painel: string | null
+  nivel_tanque_painel?: PanelFuelGaugeLevel
   tipo_combustivel: FuelType | null
   posto_nome: string | null
   image_roles?: OcrImageRole[]
@@ -97,6 +101,8 @@ const ocrApplied = ref(false)
 const ocrDetectedFuelLabel = ref<string | null>(null)
 const ocrFuelNotDetected = ref(false)
 const ocrIncompatibleFuel = ref<FuelType | null>(null)
+const ocrPanelGaugeLevel = ref<PanelFuelGaugeLevel>(null)
+const tankSuggestionDismissed = ref(false)
 
 const hasBombaDetected = computed(() => {
   return (
@@ -300,6 +306,8 @@ function initializeForm() {
   ocrDetectedFuelLabel.value = null
   ocrFuelNotDetected.value = false
   ocrIncompatibleFuel.value = null
+  ocrPanelGaugeLevel.value = null
+  tankSuggestionDismissed.value = false
   saving.value = false
   deleting.value = false
   confirmDelete.value = false
@@ -458,6 +466,62 @@ const previewEstimate = computed(() => {
     odoBounds.value,
   )
 })
+
+const selectedVehicleHistoricalAvg = computed<number | null>(() => {
+  const vid = selectedVehicle.value?.id
+  if (!vid) {
+    return null
+  }
+  return calculateFuelHistory(combinedEntries.value, vid).summary.mediaGeralKmPorL
+})
+
+const panelCapturedAfterPump = computed<boolean | null>(() => {
+  if (attachedPhotos.value.some((p) => p.role === 'ambos')) {
+    return null
+  }
+  const panelPhoto = attachedPhotos.value.find((p) => p.role === 'painel')
+  const pumpPhoto = attachedPhotos.value.find((p) => p.role === 'bomba')
+  if (!panelPhoto || !pumpPhoto) {
+    return null
+  }
+  if (!panelPhoto.photo.exifDateFound || !pumpPhoto.photo.exifDateFound) {
+    return null
+  }
+  return panelPhoto.photo.capturedAt.getTime() >= pumpPhoto.photo.capturedAt.getTime() - 15_000
+})
+
+const tankFillSuggestion = computed(() => {
+  if (isEditingMarcoInicial.value || !selectedVehicle.value) {
+    return null
+  }
+  const anchorOdo = odoBounds.value.anchorOdoKm
+  const distanciaKm =
+    !faltaPainel.value &&
+    parsedOdoKm.value !== null &&
+    anchorOdo !== null &&
+    parsedOdoKm.value > anchorOdo
+      ? parsedOdoKm.value - anchorOdo
+      : null
+
+  return suggestTankFillStatus({
+    litros: parsedLitros.value,
+    valorPago: parsedValorPago.value,
+    capacidadeTanqueLitros: Number(selectedVehicle.value.capacidade_tanque_litros),
+    distanciaKm,
+    mediaHistoricaKmPorL: selectedVehicleHistoricalAvg.value,
+    pendingLiters: odoBounds.value.pendingLiters,
+    panelGaugeLevel: ocrPanelGaugeLevel.value,
+    panelCapturedAfterPump: panelCapturedAfterPump.value,
+  })
+})
+
+function applyTankFillSuggestion() {
+  if (!tankFillSuggestion.value) {
+    return
+  }
+  tanqueCheio.value = tankFillSuggestion.value.suggestedTanqueCheio
+  tankSuggestionDismissed.value = true
+}
 
 function onTriangleInput(changedField: FuelTriangleField) {
   const next = recalculateFuelTriangle(
@@ -669,6 +733,8 @@ async function runOcr() {
   ocrDetectedFuelLabel.value = null
   ocrFuelNotDetected.value = false
   ocrIncompatibleFuel.value = null
+  ocrPanelGaugeLevel.value = null
+  tankSuggestionDismissed.value = false
 
   try {
     const result = await $fetch<OcrApiResponse>('/api/ocr-abastecimento', {
@@ -731,6 +797,7 @@ async function runOcr() {
       showTelemetryFields.value = true
     }
 
+    ocrPanelGaugeLevel.value = result.nivel_tanque_painel ?? null
     ocrApplied.value = true
   } catch (err) {
     const fetchErr = err as { data?: { message?: string; statusMessage?: string }; statusMessage?: string }
@@ -1531,6 +1598,54 @@ async function handleDelete() {
                   Não encheu · consolida no próximo cheio
                 </span>
               </button>
+            </div>
+
+            <!-- Sugestão inteligente de 1 toque (não sobrescreve sozinho) -->
+            <div
+              v-if="tankFillSuggestion && tankFillSuggestion.suggestedTanqueCheio !== tanqueCheio && !tankSuggestionDismissed"
+              class="rounded-xl border px-3 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
+              :class="
+                tankFillSuggestion.suggestedTanqueCheio
+                  ? 'bg-cyan-500/10 border-cyan-400/50 text-cyan-100'
+                  : 'bg-amber-500/15 border-amber-400/50 text-amber-100'
+              "
+            >
+              <div class="min-w-0 flex-1 space-y-0.5">
+                <p class="font-extrabold flex items-center gap-1.5">
+                  <Sparkles class="w-3.5 h-3.5 shrink-0" :class="tankFillSuggestion.suggestedTanqueCheio ? 'text-cyan-300' : 'text-amber-300'" />
+                  <span>
+                    {{
+                      tankFillSuggestion.suggestedTanqueCheio
+                        ? 'Parece tanque cheio'
+                        : 'Parece abastecimento parcial'
+                    }}
+                  </span>
+                </p>
+                <p class="text-[11px] opacity-90 leading-snug">
+                  {{ tankFillSuggestion.reason }}
+                </p>
+              </div>
+              <div class="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  class="min-h-9 px-3 rounded-lg font-extrabold text-[11px] text-slate-950 transition"
+                  :class="
+                    tankFillSuggestion.suggestedTanqueCheio
+                      ? 'bg-cyan-400 hover:bg-cyan-300'
+                      : 'bg-amber-400 hover:bg-amber-300'
+                  "
+                  @click="applyTankFillSuggestion"
+                >
+                  {{ tankFillSuggestion.suggestedTanqueCheio ? 'Marcar como Tanque Cheio' : 'Marcar como Parcial' }}
+                </button>
+                <button
+                  type="button"
+                  class="min-h-9 px-2 rounded-lg bg-slate-950/70 border border-slate-700 text-[11px] font-semibold text-slate-300"
+                  @click="tankSuggestionDismissed = true"
+                >
+                  Manter
+                </button>
+              </div>
             </div>
           </div>
 
