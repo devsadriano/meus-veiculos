@@ -140,6 +140,93 @@ export function parseGoogleMapsDirectionsUrl(rawUrl: string): ParsedMapsWaypoint
   })
 }
 
+export function isShortGoogleMapsUrl(raw: string): boolean {
+  const trimmed = raw.trim()
+  if (!trimmed) return false
+  try {
+    const url = new URL(trimmed)
+    const host = url.hostname.toLowerCase()
+    if (host === 'maps.app.goo.gl') return true
+    if (host === 'goo.gl' && url.pathname.startsWith('/maps')) return true
+    return false
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Extracts a single exact GPS point from either:
+ * - Direct coordinates ("-21.7801, -52.1524" or separated by ";")
+ * - Google Maps place/pin/directions URLs (prioritizing !3d<lat>!4d<lng> exact pins)
+ */
+export function parseGoogleMapsPointInput(
+  raw: string,
+): { latitude: number; longitude: number } | null {
+  const trimmed = raw.trim()
+  if (!trimmed) return null
+
+  // Direct coordinate pair ("lat, lng" or "lat; lng")
+  const normalizedPair = trimmed.replace(';', ',')
+  const direct = parseLatLngPairText(normalizedPair)
+  if (direct) return direct
+
+  let url: URL
+  try {
+    url = new URL(trimmed)
+  } catch {
+    return null
+  }
+
+  const host = url.hostname.toLowerCase()
+  const isGoogleMapsHost =
+    host.includes('google.') && (url.pathname.includes('/maps') || host.startsWith('maps.'))
+  if (!isGoogleMapsHost) return null
+
+  const fullText = `${url.pathname}${url.search}${url.hash}`
+
+  // 1. Prioridade máxima: pino exato de estabelecimento (!3d<lat>!4d<lng>)
+  const pinMatches = Array.from(fullText.matchAll(/!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)/g))
+  if (pinMatches.length > 0) {
+    const last = pinMatches[pinMatches.length - 1]!
+    const latitude = parseFiniteCoord(last[1], -90, 90)
+    const longitude = parseFiniteCoord(last[2], -180, 180)
+    if (latitude !== null && longitude !== null) {
+      return { latitude, longitude }
+    }
+  }
+
+  // 2. Waypoints de rota (!1d<lng>!2d<lat>) — usa o último (destino)
+  const dirMatches = Array.from(fullText.matchAll(/!1d(-?\d+(?:\.\d+)?)!2d(-?\d+(?:\.\d+)?)/g))
+  if (dirMatches.length > 0) {
+    const last = dirMatches[dirMatches.length - 1]!
+    const longitude = parseFiniteCoord(last[1], -180, 180)
+    const latitude = parseFiniteCoord(last[2], -90, 90)
+    if (latitude !== null && longitude !== null) {
+      return { latitude, longitude }
+    }
+  }
+
+  // 3. Parâmetros de query (destination, q, query, ll, daddr)
+  for (const paramName of ['destination', 'q', 'query', 'll', 'daddr']) {
+    const val = url.searchParams.get(paramName)
+    if (!val) continue
+    const pair = parseLatLngPairText(decodeSegmentLabel(val))
+    if (pair) return pair
+  }
+
+  // 4. Fallback: centro da câmera (/@lat,lng)
+  const cameraMatch = fullText.match(/@(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)/)
+  if (cameraMatch) {
+    const latitude = parseFiniteCoord(cameraMatch[1], -90, 90)
+    const longitude = parseFiniteCoord(cameraMatch[2], -180, 180)
+    if (latitude !== null && longitude !== null) {
+      return { latitude, longitude }
+    }
+  }
+
+  return null
+}
+
 export function detectClientPlatform(userAgent?: string): ClientPlatform {
   const ua = (userAgent ?? (typeof navigator !== 'undefined' ? navigator.userAgent : '')).toLowerCase()
   if (ua.includes('android')) return 'android'

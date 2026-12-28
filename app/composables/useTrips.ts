@@ -948,6 +948,8 @@ export function useTrips() {
     kmPrevisto?: number | null
     localBusca?: string | null
     observacoes?: string | null
+    latitude?: number | null
+    longitude?: number | null
   }): Promise<void> {
     const uid = userId.value
     if (!uid) {
@@ -971,6 +973,8 @@ export function useTrips() {
       km_previsto: params.kmPrevisto ?? null,
       local_busca: params.localBusca?.trim() || null,
       observacoes: params.observacoes?.trim() || null,
+      ...(params.latitude !== undefined ? { latitude: params.latitude } : {}),
+      ...(params.longitude !== undefined ? { longitude: params.longitude } : {}),
     })
 
     if (insertError) {
@@ -991,6 +995,8 @@ export function useTrips() {
       kmPrevisto?: number | null
       localBusca?: string | null
       observacoes?: string | null
+      latitude?: number | null
+      longitude?: number | null
     },
   ): Promise<void> {
     const uid = userId.value
@@ -998,18 +1004,26 @@ export function useTrips() {
       throw new Error('Usuário não autenticado.')
     }
 
+    const updatePayload: Database['public']['Tables']['paradas_viagem']['Update'] = {
+      titulo: updates.titulo.trim(),
+      tipo: updates.tipo,
+      dia_numero: updates.diaNumero >= 1 ? updates.diaNumero : 1,
+      data_prevista: updates.dataPrevista?.trim() || null,
+      horario_previsto: updates.horarioPrevisto?.trim() || null,
+      km_previsto: updates.kmPrevisto ?? null,
+      local_busca: updates.localBusca?.trim() || null,
+      observacoes: updates.observacoes?.trim() || null,
+    }
+    if (updates.latitude !== undefined) {
+      updatePayload.latitude = updates.latitude
+    }
+    if (updates.longitude !== undefined) {
+      updatePayload.longitude = updates.longitude
+    }
+
     const { error: updateError } = await supabase
       .from('paradas_viagem')
-      .update({
-        titulo: updates.titulo.trim(),
-        tipo: updates.tipo,
-        dia_numero: updates.diaNumero >= 1 ? updates.diaNumero : 1,
-        data_prevista: updates.dataPrevista?.trim() || null,
-        horario_previsto: updates.horarioPrevisto?.trim() || null,
-        km_previsto: updates.kmPrevisto ?? null,
-        local_busca: updates.localBusca?.trim() || null,
-        observacoes: updates.observacoes?.trim() || null,
-      })
+      .update(updatePayload)
       .eq('id', stop.id)
       .eq('user_id', uid)
 

@@ -126,8 +126,8 @@ function matchRotaBikerStop(
     return {
       data_prevista: '2027-01-15',
       horario_previsto: 'Almoço (24h)',
-      latitude: -21.766858,
-      longitude: -52.109643,
+      latitude: -21.7801,
+      longitude: -52.1524,
     }
   }
 

@@ -40,7 +40,11 @@ import TripShareCardModal from '~/components/trips/TripShareCardModal.vue'
 import type { ProcessedFuelPhoto } from '~/composables/useImageExif'
 import type { InitialTripStopInput } from '~/composables/useTrips'
 import { parsePtBrNumber, type FuelEntryRecord } from '~/utils/fuelCalculations'
-import { buildOfflineStopGpsLinks } from '~/utils/tripOfflineGps'
+import {
+  buildOfflineStopGpsLinks,
+  isShortGoogleMapsUrl,
+  parseGoogleMapsPointInput,
+} from '~/utils/tripOfflineGps'
 import type { RouteSegmentStatus } from '~/utils/tripRouteConditions'
 import {
   TRIP_CHECKLIST_CATEGORY_OPTIONS,
@@ -161,6 +165,10 @@ const stopHorarioPrevisto = ref('')
 const stopKmStr = ref('')
 const stopLocalBusca = ref('')
 const stopObs = ref('')
+const stopGpsInput = ref('')
+const stopResolvedCoords = ref<{ latitude: number; longitude: number } | null>(null)
+const resolvingStopGps = ref(false)
+const stopGpsError = ref<string | null>(null)
 const savingStop = ref(false)
 
 // Check-in de parada (com foto opcional)
@@ -661,6 +669,9 @@ function openAddStopForm() {
   stopKmStr.value = ''
   stopLocalBusca.value = ''
   stopObs.value = ''
+  stopGpsInput.value = ''
+  stopResolvedCoords.value = null
+  stopGpsError.value = null
   showStopForm.value = true
 }
 
@@ -674,7 +685,91 @@ function openEditStopForm(stop: TripStopRecord) {
   stopKmStr.value = stop.km_previsto !== null ? String(stop.km_previsto) : ''
   stopLocalBusca.value = stop.local_busca ?? ''
   stopObs.value = stop.observacoes ?? ''
+  if (stop.latitude != null && stop.longitude != null) {
+    stopGpsInput.value = `${stop.latitude}, ${stop.longitude}`
+    stopResolvedCoords.value = { latitude: stop.latitude, longitude: stop.longitude }
+  } else {
+    stopGpsInput.value = ''
+    stopResolvedCoords.value = null
+  }
+  stopGpsError.value = null
   showStopForm.value = true
+}
+
+function clearStopGps() {
+  stopGpsInput.value = ''
+  stopResolvedCoords.value = null
+  stopGpsError.value = null
+}
+
+function onStopGpsInputChange() {
+  stopGpsError.value = null
+  const raw = stopGpsInput.value.trim()
+  if (!raw) {
+    stopResolvedCoords.value = null
+    return
+  }
+  const parsed = parseGoogleMapsPointInput(raw)
+  stopResolvedCoords.value = parsed
+}
+
+async function resolveStopGpsInput(): Promise<{
+  ok: boolean
+  coords: { latitude: number; longitude: number } | null
+}> {
+  const raw = stopGpsInput.value.trim()
+  stopGpsError.value = null
+  if (!raw) {
+    stopResolvedCoords.value = null
+    return { ok: true, coords: null }
+  }
+
+  const localParsed = parseGoogleMapsPointInput(raw)
+  if (localParsed) {
+    stopResolvedCoords.value = localParsed
+    return { ok: true, coords: localParsed }
+  }
+
+  if (isShortGoogleMapsUrl(raw)) {
+    if (!isOnline.value) {
+      stopGpsError.value =
+        'Link curto precisa de internet para expandir. Cole as coordenadas (lat, lng) ou conecte-se.'
+      return { ok: false, coords: null }
+    }
+    resolvingStopGps.value = true
+    try {
+      const res = await $fetch<{
+        resolvedUrl: string
+        latitude: number | null
+        longitude: number | null
+      }>('/api/resolve-maps-link', {
+        method: 'POST',
+        body: { url: raw },
+      })
+      if (res.latitude !== null && res.longitude !== null) {
+        const coords = { latitude: res.latitude, longitude: res.longitude }
+        stopResolvedCoords.value = coords
+        stopGpsInput.value = `${res.latitude}, ${res.longitude}`
+        return { ok: true, coords }
+      }
+      stopGpsError.value =
+        'O link foi aberto, mas não continha coordenadas exatas. Cole o pino do estabelecimento ou digite "lat, lng".'
+      return { ok: false, coords: null }
+    } catch (err: unknown) {
+      const fetchErr = err as { data?: { message?: string }; message?: string }
+      stopGpsError.value =
+        fetchErr?.data?.message ||
+        fetchErr?.message ||
+        'Não foi possível resolver este link curto do Google Maps.'
+      return { ok: false, coords: null }
+    } finally {
+      resolvingStopGps.value = false
+    }
+  }
+
+  stopGpsError.value =
+    'Não foi possível extrair latitude/longitude deste link. Copie o link do pino no Google Maps ou digite "lat, lng".'
+  return { ok: false, coords: null }
 }
 
 async function handleSaveStop() {
@@ -684,8 +779,14 @@ async function handleSaveStop() {
   savingStop.value = true
   actionError.value = null
   try {
+    const gpsResult = await resolveStopGpsInput()
+    if (!gpsResult.ok) {
+      return
+    }
     const kmParsed = parsePtBrNumber(stopKmStr.value)
     const kmVal = kmParsed !== null && kmParsed >= 0 ? Math.round(kmParsed) : null
+    const latVal = gpsResult.coords?.latitude ?? null
+    const lngVal = gpsResult.coords?.longitude ?? null
 
     if (editingStopId.value) {
       const target = selectedTripStops.value.find((s) => s.id === editingStopId.value)
@@ -699,6 +800,8 @@ async function handleSaveStop() {
           kmPrevisto: kmVal,
           localBusca: stopLocalBusca.value,
           observacoes: stopObs.value,
+          latitude: latVal,
+          longitude: lngVal,
         })
       }
     } else {
@@ -712,6 +815,8 @@ async function handleSaveStop() {
         kmPrevisto: kmVal,
         localBusca: stopLocalBusca.value,
         observacoes: stopObs.value,
+        latitude: latVal,
+        longitude: lngVal,
       })
     }
 
@@ -1472,6 +1577,68 @@ useHead({
                 placeholder="Cidade/local p/ GPS (opc.)"
                 class="w-full min-h-11 px-3 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-50 placeholder:text-slate-500 focus:outline-none focus:border-cyan-400"
               />
+            </div>
+
+            <!-- Pino exato do Google Maps ou Coordenada GPS -->
+            <div class="rounded-xl bg-slate-950 border border-slate-800 p-3 space-y-2">
+              <div class="flex items-center justify-between gap-2">
+                <label for="stop-gps-input" class="text-[11px] font-bold text-slate-200 flex items-center gap-1.5">
+                  <MapPin class="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                  Link do Google Maps ou Coordenada GPS (opc.)
+                </label>
+                <button
+                  v-if="stopGpsInput.trim() || stopResolvedCoords"
+                  type="button"
+                  class="text-[11px] font-bold text-slate-400 hover:text-red-300"
+                  @click="clearStopGps"
+                >
+                  Limpar GPS
+                </button>
+              </div>
+
+              <div class="flex gap-1.5">
+                <input
+                  id="stop-gps-input"
+                  v-model="stopGpsInput"
+                  type="text"
+                  placeholder="https://maps.app.goo.gl/... ou -21.7801, -52.1524"
+                  class="flex-1 min-w-0 min-h-10 px-3 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-50 placeholder:text-slate-500 focus:outline-none focus:border-cyan-400"
+                  @input="onStopGpsInputChange"
+                  @blur="isShortGoogleMapsUrl(stopGpsInput) && !stopResolvedCoords ? resolveStopGpsInput() : null"
+                />
+                <button
+                  v-if="isShortGoogleMapsUrl(stopGpsInput) && !stopResolvedCoords"
+                  type="button"
+                  :disabled="resolvingStopGps || !isOnline"
+                  class="min-h-10 px-3 rounded-lg bg-cyan-500/20 border border-cyan-400/50 text-cyan-200 text-[11px] font-bold shrink-0 disabled:opacity-50"
+                  @click="resolveStopGpsInput"
+                >
+                  {{ resolvingStopGps ? 'Lendo...' : 'Extrair' }}
+                </button>
+              </div>
+
+              <div v-if="stopResolvedCoords" class="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/40 text-emerald-200 font-bold tabular-nums">
+                  <MapPin class="w-3 h-3" />
+                  GPS: {{ stopResolvedCoords.latitude }}, {{ stopResolvedCoords.longitude }}
+                </span>
+                <a
+                  :href="`https://www.google.com/maps/search/?api=1&query=${stopResolvedCoords.latitude},${stopResolvedCoords.longitude}`"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="inline-flex items-center gap-1 font-bold text-cyan-300 hover:text-cyan-200"
+                >
+                  Testar pino no Maps
+                  <ExternalLink class="w-3 h-3" />
+                </a>
+              </div>
+
+              <p v-if="stopGpsError" class="text-[11px] text-amber-300 leading-snug">
+                {{ stopGpsError }}
+              </p>
+              <p v-else-if="!stopResolvedCoords" class="text-[10px] text-slate-500 leading-snug">
+                No Google Maps, abra o posto exato → Compartilhar → Copiar link e cole aqui para cair na porta exata offline.
+              </p>
             </div>
 
             <input

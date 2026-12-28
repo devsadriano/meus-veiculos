@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest'
 import {
   buildOfflineStopGpsLinks,
   detectClientPlatform,
+  isShortGoogleMapsUrl,
   parseGoogleMapsDirectionsUrl,
+  parseGoogleMapsPointInput,
 } from '../app/utils/tripOfflineGps'
 import {
   classifyWeatherSeverity,
@@ -88,6 +90,42 @@ describe('tripOfflineGps', () => {
     expect(links.hasCoordinates).toBe(false)
     expect(links.nativeGoogleMapsUrl).toBe('google.navigation:q=Maring%C3%A1%2C%20PR&mode=d')
     expect(links.geoUriUrl).toBe('geo:0,0?q=Maring%C3%A1%2C%20PR')
+  })
+
+  it('extrai ponto único exato (!3d!4d, lat/lng direto, ?q= e /@lat,lng) e detecta link curto', () => {
+    expect(isShortGoogleMapsUrl('https://maps.app.goo.gl/abc123XYZ')).toBe(true)
+    expect(isShortGoogleMapsUrl('https://goo.gl/maps/xyz789')).toBe(true)
+    expect(isShortGoogleMapsUrl('https://www.google.com/maps/place/teste')).toBe(false)
+
+    // Pino exato (!3d<lat>!4d<lng>) deve ter prioridade sobre /@<lat>,<lng>
+    const placeUrl =
+      'https://www.google.com/maps/place/Auto+Posto+da+Ponte/@-21.7700,-52.1100,15z/data=!4m6!3m5!1s0x1:0x2!8m2!3d-21.780123!4d-52.152456'
+    expect(parseGoogleMapsPointInput(placeUrl)).toEqual({
+      latitude: -21.780123,
+      longitude: -52.152456,
+    })
+
+    expect(parseGoogleMapsPointInput('-21.7801, -52.1524')).toEqual({
+      latitude: -21.7801,
+      longitude: -52.1524,
+    })
+    expect(parseGoogleMapsPointInput('-21.7801; -52.1524')).toEqual({
+      latitude: -21.7801,
+      longitude: -52.1524,
+    })
+    expect(
+      parseGoogleMapsPointInput('https://www.google.com/maps?q=-21.303027,-52.826224'),
+    ).toEqual({
+      latitude: -21.303027,
+      longitude: -52.826224,
+    })
+    expect(
+      parseGoogleMapsPointInput('https://www.google.com/maps/@-20.41735,-54.638389,17z'),
+    ).toEqual({
+      latitude: -20.41735,
+      longitude: -54.638389,
+    })
+    expect(parseGoogleMapsPointInput('texto sem coordenada')).toBeNull()
   })
 })
 

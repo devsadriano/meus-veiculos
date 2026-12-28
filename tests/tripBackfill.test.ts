@@ -73,7 +73,7 @@ describe('tripBackfill', () => {
     expect(patches).toEqual([
       { data_prevista: '2027-01-15', horario_previsto: '06h00 (MS)', latitude: -20.41735, longitude: -54.638389 },
       { data_prevista: '2027-01-15', horario_previsto: '06h–22h', latitude: -21.303027, longitude: -52.826224 },
-      { data_prevista: '2027-01-15', horario_previsto: 'Almoço (24h)', latitude: -21.766858, longitude: -52.109643 },
+      { data_prevista: '2027-01-15', horario_previsto: 'Almoço (24h)', latitude: -21.7801, longitude: -52.1524 },
       { data_prevista: '2027-01-15', horario_previsto: '15h30–17h00', latitude: -23.421, longitude: -51.933056 },
       { data_prevista: '2027-01-16', horario_previsto: 'Passeio / tanque cheio', latitude: -23.421, longitude: -51.933056 },
       { data_prevista: '2027-01-17', horario_previsto: '04h00', latitude: -23.421, longitude: -51.933056 },
