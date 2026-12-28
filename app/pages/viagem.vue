@@ -44,6 +44,7 @@ import {
   buildOfflineStopGpsLinks,
   isShortGoogleMapsUrl,
   parseGoogleMapsPointInput,
+  type OfflineStopGpsLinks,
 } from '~/utils/tripOfflineGps'
 import type { RouteSegmentStatus } from '~/utils/tripRouteConditions'
 import {
@@ -348,6 +349,18 @@ const nextStopOfflineLinks = computed(() => {
   }
   return buildOfflineStopGpsLinks(nextUncheckedStop.value)
 })
+
+const stopGpsLinksById = computed<Record<string, OfflineStopGpsLinks>>(() => {
+  const map: Record<string, OfflineStopGpsLinks> = {}
+  for (const stop of selectedTripStops.value) {
+    map[stop.id] = buildOfflineStopGpsLinks(stop)
+  }
+  return map
+})
+
+function getStopGpsLinks(stop: TripStopRecord): OfflineStopGpsLinks {
+  return stopGpsLinksById.value[stop.id] ?? buildOfflineStopGpsLinks(stop)
+}
 
 const selectedTripEntries = computed(() => {
   if (!selectedTrip.value) {
@@ -1231,20 +1244,35 @@ useHead({
 
             <div
               v-if="nextStopNav"
-              class="grid grid-cols-1 sm:grid-cols-2 gap-2"
+              :class="
+                nextStopOfflineLinks?.hasCoordinates
+                  ? 'grid grid-cols-1 sm:grid-cols-3 gap-2'
+                  : 'grid grid-cols-1 sm:grid-cols-2 gap-2'
+              "
             >
               <a
-                :href="nextStopOfflineLinks ? nextStopOfflineLinks.nativeGoogleMapsUrl : nextStopNav.googleMapsUrl"
-                class="min-h-11 px-3.5 rounded-xl bg-slate-950 border border-slate-700 hover:border-cyan-400/60 text-cyan-300 text-xs font-bold flex items-center justify-center gap-2 transition"
+                v-if="nextStopOfflineLinks?.hasCoordinates"
+                :href="nextStopOfflineLinks.nativeGoogleMapsUrl"
+                class="min-h-11 px-3.5 rounded-xl bg-slate-950 border border-emerald-500/45 hover:border-emerald-400 text-emerald-200 text-xs font-bold flex items-center justify-center gap-2 transition"
               >
                 <Navigation class="w-4 h-4 shrink-0" />
                 <span class="truncate">
+                  GPS Offline (Maps) · {{ nextUncheckedStop?.titulo || nextStopNav.targetLabel }}
+                </span>
+              </a>
+
+              <a
+                :href="nextStopOfflineLinks ? nextStopOfflineLinks.webGoogleMapsUrl : nextStopNav.googleMapsUrl"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="min-h-11 px-3.5 rounded-xl bg-slate-950 border border-slate-700 hover:border-cyan-400/60 text-cyan-300 text-xs font-bold flex items-center justify-center gap-2 transition"
+              >
+                <MapPin class="w-4 h-4 shrink-0" />
+                <span class="truncate">
                   {{
-                    nextStopOfflineLinks?.hasCoordinates
-                      ? `GPS Offline (Maps) · ${nextUncheckedStop?.titulo || nextStopNav.targetLabel}`
-                      : nextStopNav.isIntermediateStop
-                        ? `Ir no Maps · Próx.: ${nextStopNav.targetLabel}`
-                        : `Ir no Maps · ${nextStopNav.targetLabel}`
+                    nextStopNav.isIntermediateStop
+                      ? `Ir no Maps · Próx.: ${nextStopNav.targetLabel}`
+                      : `Ir no Maps · ${nextStopNav.targetLabel}`
                   }}
                 </span>
                 <ExternalLink class="w-3.5 h-3.5 shrink-0" />
@@ -1895,24 +1923,29 @@ useHead({
 
                   <!-- Rodapé da parada: links GPS + Check-in -->
                   <div v-else class="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-                    <div class="flex items-center gap-1.5">
+                    <div class="flex flex-wrap items-center gap-1.5">
                       <a
-                        :href="buildOfflineStopGpsLinks(stop).nativeGoogleMapsUrl"
-                        class="min-h-9 px-2.5 rounded-lg bg-slate-950 border text-[11px] font-bold inline-flex items-center gap-1"
-                        :class="
-                          buildOfflineStopGpsLinks(stop).hasCoordinates
-                            ? 'border-emerald-500/45 text-emerald-200 hover:border-emerald-400'
-                            : 'border-slate-800 text-slate-300 hover:text-cyan-300'
-                        "
+                        v-if="getStopGpsLinks(stop).hasCoordinates"
+                        :href="getStopGpsLinks(stop).nativeGoogleMapsUrl"
+                        class="min-h-9 px-2.5 rounded-lg bg-slate-950 border border-emerald-500/45 text-[11px] font-bold text-emerald-200 hover:border-emerald-400 inline-flex items-center gap-1"
                       >
                         <Navigation class="w-3 h-3" />
-                        {{ buildOfflineStopGpsLinks(stop).hasCoordinates ? 'GPS Offline (Maps)' : 'Rota Maps' }}
+                        GPS Offline (Maps)
                       </a>
                       <a
-                        :href="buildOfflineStopGpsLinks(stop).wazeUrl"
+                        :href="getStopGpsLinks(stop).webGoogleMapsUrl"
                         target="_blank"
                         rel="noopener noreferrer"
-                        class="min-h-9 px-2.5 rounded-lg bg-slate-950 border border-slate-800 text-[11px] font-bold text-slate-300 hover:text-cyan-300 inline-flex items-center gap-1"
+                        class="min-h-9 px-2.5 rounded-lg bg-slate-950 border border-slate-800 text-[11px] font-bold text-slate-300 hover:border-cyan-400/50 hover:text-cyan-300 inline-flex items-center gap-1"
+                      >
+                        Maps
+                        <ExternalLink class="w-3 h-3" />
+                      </a>
+                      <a
+                        :href="getStopGpsLinks(stop).wazeUrl"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        class="min-h-9 px-2.5 rounded-lg bg-slate-950 border border-slate-800 text-[11px] font-bold text-slate-300 hover:border-cyan-400/50 hover:text-cyan-300 inline-flex items-center gap-1"
                       >
                         Waze
                         <ExternalLink class="w-3 h-3" />

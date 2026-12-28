@@ -237,6 +237,8 @@ export function detectClientPlatform(userAgent?: string): ClientPlatform {
 export interface StopGpsTarget {
   nome?: string | null
   localizacao?: string | null
+  titulo?: string | null
+  local_busca?: string | null
   latitude?: number | null
   longitude?: number | null
 }
@@ -250,7 +252,7 @@ export function buildOfflineStopGpsLinks(
   userAgent?: string
 ): OfflineStopGpsLinks {
   const platform = detectClientPlatform(userAgent)
-  const label = (stop.nome || stop.localizacao || 'Destino').trim()
+  const label = (stop.nome || stop.titulo || stop.localizacao || stop.local_busca || 'Destino').trim()
   const encodedLabel = encodeURIComponent(label)
   const lat = parseFiniteCoord(stop.latitude != null ? String(stop.latitude) : null, -90, 90)
   const lng = parseFiniteCoord(stop.longitude != null ? String(stop.longitude) : null, -180, 180)
@@ -277,7 +279,7 @@ export function buildOfflineStopGpsLinks(
     }
   }
 
-  const queryText = (stop.localizacao || stop.nome || '').trim()
+  const queryText = (stop.localizacao || stop.local_busca || stop.nome || stop.titulo || '').trim()
   const encodedQuery = encodeURIComponent(queryText)
   const webGoogleMapsUrl = `https://www.google.com/maps/dir/?api=1&destination=${encodedQuery}&travelmode=driving`
   const nativeGoogleMapsUrl =

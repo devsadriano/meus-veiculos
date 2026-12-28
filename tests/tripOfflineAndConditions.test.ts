@@ -90,6 +90,47 @@ describe('tripOfflineGps', () => {
     expect(links.hasCoordinates).toBe(false)
     expect(links.nativeGoogleMapsUrl).toBe('google.navigation:q=Maring%C3%A1%2C%20PR&mode=d')
     expect(links.geoUriUrl).toBe('geo:0,0?q=Maring%C3%A1%2C%20PR')
+    expect(links.webGoogleMapsUrl).toBe(
+      'https://www.google.com/maps/dir/?api=1&destination=Maring%C3%A1%2C%20PR&travelmode=driving',
+    )
+  })
+
+  it('aceita campos de TripStopRecord (titulo e local_busca) com e sem coordenadas', () => {
+    const withCoords = buildOfflineStopGpsLinks(
+      {
+        titulo: 'Auto Posto R.A Ipiranga',
+        local_busca: 'Santa Rita do Pardo, MS',
+        latitude: -21.303027,
+        longitude: -52.826224,
+      },
+      'Mozilla/5.0 (Linux; Android 14)',
+    )
+    expect(withCoords.hasCoordinates).toBe(true)
+    expect(withCoords.nativeGoogleMapsUrl).toBe('google.navigation:q=-21.303027,-52.826224&mode=d')
+    expect(withCoords.geoUriUrl).toBe(
+      'geo:-21.303027,-52.826224?q=-21.303027,-52.826224(Auto%20Posto%20R.A%20Ipiranga)',
+    )
+    expect(withCoords.webGoogleMapsUrl).toBe(
+      'https://www.google.com/maps/dir/?api=1&destination=-21.303027,-52.826224&travelmode=driving',
+    )
+    expect(withCoords.wazeUrl).toBe('https://waze.com/ul?ll=-21.303027,-52.826224&navigate=yes')
+
+    const withoutCoords = buildOfflineStopGpsLinks(
+      {
+        titulo: 'Parada do Café',
+        local_busca: 'Bataguassu, MS',
+        latitude: null,
+        longitude: null,
+      },
+      'Mozilla/5.0 (Linux; Android 14)',
+    )
+    expect(withoutCoords.hasCoordinates).toBe(false)
+    expect(withoutCoords.nativeGoogleMapsUrl).toBe('google.navigation:q=Bataguassu%2C%20MS&mode=d')
+    expect(withoutCoords.geoUriUrl).toBe('geo:0,0?q=Bataguassu%2C%20MS')
+    expect(withoutCoords.webGoogleMapsUrl).toBe(
+      'https://www.google.com/maps/dir/?api=1&destination=Bataguassu%2C%20MS&travelmode=driving',
+    )
+    expect(withoutCoords.wazeUrl).toBe('https://waze.com/ul?q=Bataguassu%2C%20MS&navigate=yes')
   })
 
   it('extrai ponto único exato (!3d!4d, lat/lng direto, ?q= e /@lat,lng) e detecta link curto', () => {
