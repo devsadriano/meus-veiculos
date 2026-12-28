@@ -36,7 +36,19 @@ export type PendingTripAction =
       longitude: number | null
       photoBlob: Blob | null
       legenda: string | null
+      relato?: string | null
       capturadaEm: string | null
+      createdAtLocal: string
+      lastError: string | null
+    }
+  | {
+      id: string
+      actionType: 'stop_relato'
+      userId: string
+      veiculoId: string
+      viagemId: string
+      stopId: string
+      relato: string | null
       createdAtLocal: string
       lastError: string | null
     }
@@ -134,6 +146,18 @@ function getTripQueueDb(): Promise<IDBPDatabase<TripQueueDB>> {
 
 function buildBundleCacheKey(userId: string, tripId: string): string {
   return `${userId}:${tripId}`
+}
+
+function isMissingColumnError(err: unknown, columnName: string): boolean {
+  if (!err || typeof err !== 'object') {
+    return false
+  }
+  const msg = String((err as { message?: unknown }).message ?? '').toLowerCase()
+  const code = String((err as { code?: unknown }).code ?? '').toLowerCase()
+  return (
+    (code === '42703' || code === 'pgrst204' || msg.includes('column')) &&
+    msg.includes(columnName.toLowerCase())
+  )
 }
 
 export function useTripQueue() {
@@ -234,6 +258,7 @@ export function useTripQueue() {
     longitude: number | null
     photoBlob: Blob | null
     legenda: string | null
+    relato?: string | null
     capturadaEm: string | null
     lastError?: string | null
   }): Promise<PendingTripAction> {
@@ -254,7 +279,36 @@ export function useTripQueue() {
       longitude: params.longitude,
       photoBlob: params.photoBlob,
       legenda: params.legenda,
+      relato: params.relato ?? null,
       capturadaEm: params.capturadaEm,
+      createdAtLocal: new Date().toISOString(),
+      lastError: params.lastError ?? null,
+    }
+    const db = await getTripQueueDb()
+    await db.put(STORE_NAME, item)
+    await refreshTripQueue()
+    return item
+  }
+
+  async function enqueueStopRelato(params: {
+    veiculoId: string
+    viagemId: string
+    stopId: string
+    relato: string | null
+    lastError?: string | null
+  }): Promise<PendingTripAction> {
+    const uid = userId.value
+    if (!uid) {
+      throw new Error('Usuário não autenticado.')
+    }
+    const item: PendingTripAction = {
+      id: crypto.randomUUID(),
+      actionType: 'stop_relato',
+      userId: uid,
+      veiculoId: params.veiculoId,
+      viagemId: params.viagemId,
+      stopId: params.stopId,
+      relato: params.relato,
       createdAtLocal: new Date().toISOString(),
       lastError: params.lastError ?? null,
     }
@@ -443,11 +497,24 @@ export function useTripQueue() {
               updatePayload.latitude = item.latitude
               updatePayload.longitude = item.longitude
             }
-            const { error: stopErr } = await supabase
+            if (item.relato !== undefined && item.relato !== null) {
+              updatePayload.relato = item.relato
+            }
+            let { error: stopErr } = await supabase
               .from('paradas_viagem')
               .update(updatePayload)
               .eq('id', item.stopId)
               .eq('user_id', uid)
+
+            if (stopErr && 'relato' in updatePayload && isMissingColumnError(stopErr, 'relato')) {
+              const { relato: _omit, ...fallbackPayload } = updatePayload
+              const retryRes = await supabase
+                .from('paradas_viagem')
+                .update(fallbackPayload)
+                .eq('id', item.stopId)
+                .eq('user_id', uid)
+              stopErr = retryRes.error
+            }
 
             if (stopErr) {
               throw stopErr
@@ -474,6 +541,16 @@ export function useTripQueue() {
               if (photoErr) {
                 throw photoErr
               }
+            }
+          } else if (item.actionType === 'stop_relato') {
+            const { error: relatoErr } = await supabase
+              .from('paradas_viagem')
+              .update({ relato: item.relato })
+              .eq('id', item.stopId)
+              .eq('user_id', uid)
+
+            if (relatoErr && !isMissingColumnError(relatoErr, 'relato')) {
+              throw relatoErr
             }
           } else if (item.actionType === 'trip_photo') {
             const photoId = item.id
@@ -575,6 +652,7 @@ export function useTripQueue() {
     refreshTripQueue,
     uploadTripPhoto,
     enqueueStopCheckin,
+    enqueueStopRelato,
     enqueueTripPhoto,
     enqueueChecklistToggle,
     enqueueTripExpense,

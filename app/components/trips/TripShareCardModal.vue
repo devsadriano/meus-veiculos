@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Calendar, Check, Compass, Copy, Share2, X } from 'lucide-vue-next'
+import { BookOpen, Calendar, Check, Compass, Copy, Share2, X } from 'lucide-vue-next'
 import {
   buildTripShareText,
   getTripDateRangeSummary,
@@ -18,6 +18,10 @@ const props = defineProps<{
   stops: readonly TripStopRecord[]
   photos: readonly TripPhotoRecord[]
   signedUrls: Readonly<Record<string, string>>
+}>()
+
+const emit = defineEmits<{
+  openStory: []
 }>()
 
 const copied = ref(false)
@@ -178,6 +182,15 @@ async function handleShare() {
             Compartilhar
           </button>
         </div>
+
+        <button
+          type="button"
+          class="w-full min-h-12 rounded-2xl bg-slate-900 border border-cyan-500/45 hover:border-cyan-400 text-cyan-200 font-extrabold text-xs flex items-center justify-center gap-2 transition"
+          @click="isOpen = false; emit('openStory')"
+        >
+          <BookOpen class="w-4 h-4" />
+          Ver História Completa & Baixar PDF
+        </button>
       </div>
     </div>
   </Teleport>

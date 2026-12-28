@@ -679,6 +679,7 @@ export type Database = {
           longitude: number | null
           observacoes: string | null
           ordem: number
+          relato: string | null
           tipo: string
           titulo: string
           updated_at: string
@@ -701,6 +702,7 @@ export type Database = {
           longitude?: number | null
           observacoes?: string | null
           ordem?: number
+          relato?: string | null
           tipo?: string
           titulo: string
           updated_at?: string
@@ -722,6 +724,7 @@ export type Database = {
           longitude?: number | null
           observacoes?: string | null
           ordem?: number
+          relato?: string | null
           tipo?: string
           titulo?: string
           updated_at?: string
@@ -1112,6 +1115,7 @@ export type Database = {
           data_prevista_fim: string | null
           data_prevista_inicio: string | null
           destino: string | null
+          historia_gerada: string | null
           id: string
           km_estimado: number | null
           observacoes: string | null
@@ -1132,6 +1136,7 @@ export type Database = {
           data_prevista_fim?: string | null
           data_prevista_inicio?: string | null
           destino?: string | null
+          historia_gerada?: string | null
           id?: string
           km_estimado?: number | null
           observacoes?: string | null
@@ -1151,6 +1156,7 @@ export type Database = {
           data_prevista_fim?: string | null
           data_prevista_inicio?: string | null
           destino?: string | null
+          historia_gerada?: string | null
           id?: string
           km_estimado?: number | null
           observacoes?: string | null

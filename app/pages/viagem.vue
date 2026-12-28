@@ -4,6 +4,7 @@ import {
   ArrowDown,
   ArrowLeft,
   ArrowUp,
+  BookOpen,
   Calendar,
   Camera,
   Check,
@@ -40,6 +41,7 @@ import TripAlbumTab from '~/components/trips/TripAlbumTab.vue'
 import TripExpensesTab from '~/components/trips/TripExpensesTab.vue'
 import TripRouteConditionsModal from '~/components/trips/TripRouteConditionsModal.vue'
 import TripShareCardModal from '~/components/trips/TripShareCardModal.vue'
+import TripStoryModal from '~/components/trips/TripStoryModal.vue'
 import type { ProcessedFuelPhoto } from '~/composables/useImageExif'
 import type { InitialTripStopInput } from '~/composables/useTrips'
 import { parsePtBrNumber, type FuelEntryRecord } from '~/utils/fuelCalculations'
@@ -83,6 +85,7 @@ const {
   pendingTripCount,
   syncing: syncingTripQueue,
   hasPendingCheckin,
+  getPendingPhotosForTrip,
   syncPendingTripActions,
 } = useTripQueue()
 const {
@@ -109,6 +112,8 @@ const {
   updateStop,
   reorderStopInDay,
   toggleStopCheckin,
+  saveStopRelato,
+  addTripPhotos,
   deleteStop,
   addChecklistItem,
   applyDefaultChecklistPreset,
@@ -152,6 +157,7 @@ const changingStatus = ref(false)
 const confirmDeleteTrip = ref(false)
 const deletingTrip = ref(false)
 const showShareModal = ref(false)
+const showStoryModal = ref(false)
 const showAiPlannerModal = ref(false)
 const showRouteConditionsModal = ref(false)
 const refreshingOffline = ref(false)
@@ -175,14 +181,17 @@ const resolvingStopGps = ref(false)
 const stopGpsError = ref<string | null>(null)
 const savingStop = ref(false)
 
-// Check-in de parada (com foto opcional)
+// Check-in de parada (com múltiplas fotos e relato opcional)
 const checkinModalStopId = ref<string | null>(null)
+const checkinEditMode = ref<'checkin' | 'supplement'>('checkin')
 const checkinOdoStr = ref('')
-const checkinPhoto = ref<ProcessedFuelPhoto | null>(null)
+const checkinPhotos = ref<ProcessedFuelPhoto[]>([])
 const checkinLegenda = ref('')
+const checkinRelato = ref('')
 const checkinCameraInputRef = ref<HTMLInputElement | null>(null)
 const checkinGalleryInputRef = ref<HTMLInputElement | null>(null)
 const checkingInId = ref<string | null>(null)
+const pendingStopBlobUrls = ref<Record<string, string>>({})
 
 // Formulário de checklist
 const newCheckTitulo = ref('')
@@ -197,11 +206,50 @@ const feedbackMsg = ref<string | null>(null)
 const actionError = ref<string | null>(null)
 
 function clearCheckinPhoto() {
-  if (checkinPhoto.value) {
-    revokePhotoPreview(checkinPhoto.value.previewUrl)
-    checkinPhoto.value = null
+  for (const ph of checkinPhotos.value) {
+    revokePhotoPreview(ph.previewUrl)
+  }
+  checkinPhotos.value = []
+}
+
+function removeCheckinPhotoAt(index: number) {
+  const [removed] = checkinPhotos.value.splice(index, 1)
+  if (removed) {
+    revokePhotoPreview(removed.previewUrl)
   }
 }
+
+const pendingPhotosForSelectedTrip = computed(() => {
+  if (!selectedTrip.value) {
+    return []
+  }
+  return getPendingPhotosForTrip(selectedTrip.value.id)
+})
+
+watch(
+  pendingPhotosForSelectedTrip,
+  (items) => {
+    if (!import.meta.client) {
+      return
+    }
+    const next: Record<string, string> = {}
+    const activeIds = new Set(items.map((i) => i.id))
+    for (const [id, url] of Object.entries(pendingStopBlobUrls.value)) {
+      if (!activeIds.has(id)) {
+        URL.revokeObjectURL(url)
+      } else {
+        next[id] = url
+      }
+    }
+    for (const item of items) {
+      if (!next[item.id] && item.photoBlob) {
+        next[item.id] = URL.createObjectURL(item.photoBlob)
+      }
+    }
+    pendingStopBlobUrls.value = next
+  },
+  { immediate: true },
+)
 
 const copiedStopAction = ref<{ stopId: string; kind: 'gps' | 'link' } | null>(null)
 let copiedStopLinkTimer: ReturnType<typeof setTimeout> | null = null
@@ -279,6 +327,11 @@ async function handleCopyStopAction(stop: TripStopRecord, kind: 'gps' | 'link') 
 
 onBeforeUnmount(() => {
   clearCheckinPhoto()
+  if (import.meta.client) {
+    for (const url of Object.values(pendingStopBlobUrls.value)) {
+      URL.revokeObjectURL(url)
+    }
+  }
   if (copiedStopLinkTimer) {
     clearTimeout(copiedStopLinkTimer)
     copiedStopLinkTimer = null
@@ -559,6 +612,13 @@ function getStatusBadgeClass(status: string): string {
 
 function photosForStop(stopId: string) {
   return selectedTripPhotos.value.filter((p) => p.parada_id === stopId)
+}
+
+function pendingPhotosForStop(stopId: string) {
+  return pendingPhotosForSelectedTrip.value.filter((p) => {
+    const targetStopId = p.actionType === 'stop_checkin' ? p.stopId : p.paradaId
+    return targetStopId === stopId && Boolean(pendingStopBlobUrls.value[p.id])
+  })
 }
 
 function openNewTripForm() {
@@ -960,16 +1020,73 @@ async function handleSaveStop() {
 
 async function handleCheckinFileSelect(event: Event) {
   const input = event.target as HTMLInputElement
-  const file = input.files?.[0]
+  const files = Array.from(input.files ?? [])
   input.value = ''
-  if (!file) {
+  if (files.length === 0) {
     return
   }
   try {
-    clearCheckinPhoto()
-    checkinPhoto.value = await processImageFile(file)
+    const remainingSlots = Math.max(0, 6 - checkinPhotos.value.length)
+    for (const file of files.slice(0, remainingSlots)) {
+      const processed = await processImageFile(file)
+      checkinPhotos.value.push(processed)
+    }
+    if (files.length > remainingSlots) {
+      feedbackMsg.value = 'Máximo de 6 fotos por vez no check-in (adicione mais pelo botão + Foto / Relato).'
+    }
   } catch (err) {
     actionError.value = err instanceof Error ? err.message : 'Erro ao processar foto do check-in.'
+  }
+}
+
+function openStopSupplementForm(stop: TripStopRecord) {
+  clearCheckinPhoto()
+  checkinEditMode.value = 'supplement'
+  checkinModalStopId.value = stop.id
+  checkinOdoStr.value = stop.checkin_odo_km !== null ? String(stop.checkin_odo_km) : ''
+  checkinLegenda.value = ''
+  checkinRelato.value = stop.relato ?? ''
+}
+
+async function handleSaveStopSupplement(stop: TripStopRecord) {
+  if (!selectedTrip.value) {
+    return
+  }
+  checkingInId.value = stop.id
+  actionError.value = null
+  try {
+    const relatoRes = await saveStopRelato(stop, checkinRelato.value)
+    let uploaded = 0
+    let queued = 0
+    if (checkinPhotos.value.length > 0) {
+      const res = await addTripPhotos({
+        trip: selectedTrip.value,
+        paradaId: stop.id,
+        photos: checkinPhotos.value.map((ph) => ({
+          blob: ph.blob,
+          legenda: checkinLegenda.value.trim() || `Parada: ${stop.titulo}`,
+          capturadaEm: ph.capturedAt,
+          gps: ph.gps,
+        })),
+      })
+      uploaded = res.uploaded
+      queued = res.queued
+    }
+    if (queued > 0 || relatoRes.queuedOffline) {
+      feedbackMsg.value = 'Relato/fotos salvos offline — serão enviados ao reconectar!'
+    } else if (uploaded > 0) {
+      feedbackMsg.value = `Relato atualizado e ${uploaded} foto(s) adicionada(s) à parada!`
+    } else {
+      feedbackMsg.value = 'Relato da parada atualizado!'
+    }
+    checkinModalStopId.value = null
+    checkinLegenda.value = ''
+    checkinRelato.value = ''
+    clearCheckinPhoto()
+  } catch (err) {
+    actionError.value = err instanceof Error ? err.message : 'Erro ao salvar foto ou relato.'
+  } finally {
+    checkingInId.value = null
   }
 }
 
@@ -980,10 +1097,12 @@ async function handleToggleCheckin(stopId: string, confirmCheckin = false) {
   }
   if (!stop.checkin_em && !confirmCheckin) {
     clearCheckinPhoto()
+    checkinEditMode.value = 'checkin'
     checkinModalStopId.value = stop.id
     const lastOdo = summary.value.ultimoOdoKm
     checkinOdoStr.value = lastOdo !== null ? String(lastOdo) : ''
     checkinLegenda.value = ''
+    checkinRelato.value = stop.relato ?? ''
     return
   }
 
@@ -992,23 +1111,36 @@ async function handleToggleCheckin(stopId: string, confirmCheckin = false) {
   try {
     const parsedOdo = confirmCheckin ? parsePtBrNumber(checkinOdoStr.value) : null
     const odoVal = parsedOdo !== null && parsedOdo >= 0 ? Math.round(parsedOdo) : null
+    const primaryPhoto = checkinPhotos.value[0] ?? null
+    const baseLegenda = checkinLegenda.value.trim() || `Check-in: ${stop.titulo}`
+    const extraPhotos = checkinPhotos.value.slice(1).map((ph) => ({
+      blob: ph.blob,
+      legenda: baseLegenda,
+      capturadaEm: ph.capturedAt,
+      gps: ph.gps,
+    }))
     const res = await toggleStopCheckin(stop, {
       odoKm: odoVal,
-      photoBlob: checkinPhoto.value?.blob ?? null,
-      legenda: checkinLegenda.value.trim() || `Check-in: ${stop.titulo}`,
-      capturadaEm: checkinPhoto.value?.capturedAt ?? null,
-      exifGps: checkinPhoto.value?.gps ?? null,
+      photoBlob: primaryPhoto?.blob ?? null,
+      legenda: baseLegenda,
+      relato: confirmCheckin ? checkinRelato.value : undefined,
+      capturadaEm: primaryPhoto?.capturedAt ?? null,
+      exifGps: primaryPhoto?.gps ?? null,
+      extraPhotos,
     })
 
     if (res.queuedOffline) {
-      feedbackMsg.value = 'Check-in salvo na fila offline — será enviado ao reconectar.'
-    } else if (checkinPhoto.value) {
-      feedbackMsg.value = 'Check-in e foto registrados na parada!'
+      feedbackMsg.value = 'Check-in, foto(s) e relato salvos offline — serão enviados ao reconectar.'
+    } else if (checkinPhotos.value.length > 0) {
+      feedbackMsg.value = `Check-in registrado com ${checkinPhotos.value.length} foto(s)!`
+    } else if (confirmCheckin && checkinRelato.value.trim()) {
+      feedbackMsg.value = 'Check-in e relato registrados na parada!'
     }
 
     checkinModalStopId.value = null
     checkinOdoStr.value = ''
     checkinLegenda.value = ''
+    checkinRelato.value = ''
     clearCheckinPhoto()
   } catch (err) {
     actionError.value = err instanceof Error ? err.message : 'Erro ao registrar check-in.'
@@ -1149,6 +1281,7 @@ useHead({
         ref="checkinGalleryInputRef"
         type="file"
         accept="image/*"
+        multiple
         class="hidden"
         @change="handleCheckinFileSelect"
       />
@@ -1216,6 +1349,14 @@ useHead({
             >
               <Pencil class="w-3.5 h-3.5 text-cyan-400" />
               Editar
+            </button>
+            <button
+              type="button"
+              class="min-h-11 px-3 rounded-xl bg-cyan-500/15 border border-cyan-400/55 hover:bg-cyan-500/25 text-cyan-200 text-xs font-extrabold inline-flex items-center gap-1.5"
+              @click="showStoryModal = true"
+            >
+              <BookOpen class="w-3.5 h-3.5" />
+              História
             </button>
             <button
               type="button"
@@ -1971,8 +2112,35 @@ useHead({
                     {{ stop.observacoes }}
                   </p>
 
-                  <!-- Miniaturas de fotos da parada -->
-                  <div v-if="photosForStop(stop.id).length > 0" class="flex gap-1.5 overflow-x-auto pb-0.5">
+                  <!-- Relato do viajante nesta parada -->
+                  <blockquote
+                    v-if="stop.relato?.trim()"
+                    class="border-l-2 border-cyan-400/70 bg-slate-950/70 rounded-r-xl px-3 py-2 text-xs text-slate-100 leading-relaxed whitespace-pre-line"
+                  >
+                    {{ stop.relato }}
+                  </blockquote>
+
+                  <!-- Miniaturas de fotos da parada (sincronizadas + offline) -->
+                  <div
+                    v-if="photosForStop(stop.id).length > 0 || pendingPhotosForStop(stop.id).length > 0"
+                    class="flex gap-1.5 overflow-x-auto pb-0.5"
+                  >
+                    <button
+                      v-for="pph in pendingPhotosForStop(stop.id)"
+                      :key="`pend-${pph.id}`"
+                      type="button"
+                      class="relative w-14 h-14 rounded-lg overflow-hidden border border-amber-400/60 shrink-0 bg-slate-950"
+                      @click="activeTab = 'album'"
+                    >
+                      <img
+                        :src="pendingStopBlobUrls[pph.id]"
+                        :alt="pph.legenda || stop.titulo"
+                        class="w-full h-full object-cover"
+                      />
+                      <span class="absolute bottom-0 inset-x-0 bg-amber-400/90 text-slate-950 text-[8px] font-black text-center leading-tight">
+                        OFFLINE
+                      </span>
+                    </button>
                     <button
                       v-for="ph in photosForStop(stop.id)"
                       :key="ph.id"
@@ -1989,13 +2157,27 @@ useHead({
                     </button>
                   </div>
 
-                  <!-- Formulário rápido de check-in com foto opcional -->
+                  <!-- Formulário rápido de check-in ou complemento (+ Foto / Relato) -->
                   <div
                     v-if="checkinModalStopId === stop.id"
                     class="rounded-xl bg-slate-950 border border-cyan-500/40 p-3 space-y-2.5"
                   >
+                    <div class="flex items-center justify-between">
+                      <span class="text-[11px] font-extrabold uppercase tracking-wider text-cyan-300">
+                        {{ checkinEditMode === 'supplement' ? 'Fotos & Relato desta parada' : 'Check-in com Fotos & Relato' }}
+                      </span>
+                      <button
+                        type="button"
+                        class="text-slate-400 hover:text-slate-200 p-0.5"
+                        @click="checkinModalStopId = null; clearCheckinPhoto()"
+                      >
+                        <X class="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+
                     <div class="grid grid-cols-2 gap-2">
                       <input
+                        v-if="checkinEditMode === 'checkin'"
                         v-model="checkinOdoStr"
                         type="text"
                         inputmode="numeric"
@@ -2005,19 +2187,49 @@ useHead({
                       <input
                         v-model="checkinLegenda"
                         type="text"
-                        placeholder="Legenda foto (opc.)"
+                        :class="checkinEditMode === 'supplement' ? 'col-span-2' : ''"
+                        placeholder="Legenda das fotos (opc.)"
                         class="w-full min-h-10 px-3 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-50"
                       />
                     </div>
 
-                    <div v-if="!checkinPhoto" class="grid grid-cols-2 gap-2">
+                    <textarea
+                      v-model="checkinRelato"
+                      rows="3"
+                      placeholder="Relato / diário deste lugar (opc. — use o microfone do teclado para ditar rápido!)"
+                      class="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-50 placeholder:text-slate-500 leading-relaxed focus:outline-none focus:border-cyan-400"
+                    />
+
+                    <div v-if="checkinPhotos.length > 0" class="flex flex-wrap gap-2">
+                      <div
+                        v-for="(ph, pIdx) in checkinPhotos"
+                        :key="ph.previewUrl"
+                        class="relative w-16 h-16 rounded-lg overflow-hidden border border-emerald-400/50 bg-slate-900"
+                      >
+                        <img
+                          :src="ph.previewUrl"
+                          alt="Prévia da foto"
+                          class="w-full h-full object-cover"
+                        />
+                        <button
+                          type="button"
+                          class="absolute top-0.5 right-0.5 w-5 h-5 rounded-full bg-slate-950/85 text-red-300 flex items-center justify-center"
+                          aria-label="Remover foto"
+                          @click="removeCheckinPhotoAt(pIdx)"
+                        >
+                          <X class="w-3 h-3" />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div class="grid grid-cols-2 gap-2">
                       <button
                         type="button"
                         class="min-h-10 rounded-lg bg-slate-900 border border-dashed border-slate-700 text-xs font-semibold text-cyan-300 flex items-center justify-center gap-1.5"
                         @click="checkinCameraInputRef?.click()"
                       >
                         <Camera class="w-3.5 h-3.5" />
-                        Foto câmera
+                        {{ checkinPhotos.length > 0 ? '+ Câmera' : 'Foto câmera' }}
                       </button>
                       <button
                         type="button"
@@ -2025,23 +2237,7 @@ useHead({
                         @click="checkinGalleryInputRef?.click()"
                       >
                         <ImageIcon class="w-3.5 h-3.5 text-cyan-400" />
-                        Foto galeria
-                      </button>
-                    </div>
-
-                    <div v-else class="flex items-center justify-between gap-2 rounded-lg bg-slate-900 border border-slate-700 p-2">
-                      <div class="flex items-center gap-2 min-w-0">
-                        <img
-                          :src="checkinPhoto.previewUrl"
-                          alt="Prévia da foto de check-in"
-                          class="w-11 h-11 rounded-md object-cover shrink-0"
-                        />
-                        <span class="text-[11px] text-emerald-300 font-semibold truncate">
-                          Foto anexada para o check-in
-                        </span>
-                      </div>
-                      <button type="button" class="text-slate-400 hover:text-red-400 p-1" @click="clearCheckinPhoto">
-                        <Trash2 class="w-4 h-4" />
+                        {{ checkinPhotos.length > 0 ? '+ Galeria' : 'Fotos galeria' }}
                       </button>
                     </div>
 
@@ -2057,11 +2253,11 @@ useHead({
                         type="button"
                         :disabled="checkingInId === stop.id"
                         class="min-h-10 rounded-lg bg-emerald-400 text-slate-950 text-xs font-extrabold flex items-center justify-center gap-1"
-                        @click="handleToggleCheckin(stop.id, true)"
+                        @click="checkinEditMode === 'supplement' ? handleSaveStopSupplement(stop) : handleToggleCheckin(stop.id, true)"
                       >
                         <LoaderCircle v-if="checkingInId === stop.id" class="w-3.5 h-3.5 animate-spin" />
                         <Navigation v-else class="w-3.5 h-3.5" />
-                        Confirmar check-in
+                        {{ checkinEditMode === 'supplement' ? 'Salvar relato/fotos' : 'Confirmar check-in' }}
                       </button>
                     </div>
                   </div>
@@ -2163,9 +2359,19 @@ useHead({
                       </span>
 
                       <button
+                        v-if="stop.checkin_em"
+                        type="button"
+                        class="min-h-10 px-3 rounded-xl bg-cyan-500/15 border border-cyan-400/55 hover:bg-cyan-500/25 text-cyan-200 text-xs font-bold inline-flex items-center gap-1.5 transition"
+                        @click="openStopSupplementForm(stop)"
+                      >
+                        <Camera class="w-3.5 h-3.5" />
+                        + Foto / Relato
+                      </button>
+
+                      <button
                         type="button"
                         :disabled="checkingInId === stop.id || hasPendingCheckin(stop.id)"
-                        class="min-h-10 px-3 rounded-xl border text-xs font-bold transition disabled:opacity-50"
+                        class="min-h-10 px-3 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 transition disabled:opacity-50"
                         :class="
                           stop.checkin_em
                             ? 'bg-slate-950 border-slate-700 text-slate-300'
@@ -2173,6 +2379,7 @@ useHead({
                         "
                         @click="handleToggleCheckin(stop.id, Boolean(stop.checkin_em))"
                       >
+                        <Camera v-if="!stop.checkin_em" class="w-3.5 h-3.5" />
                         {{ stop.checkin_em ? 'Desfazer' : 'Check-in' }}
                       </button>
                     </div>
@@ -2315,6 +2522,20 @@ useHead({
           :stops="selectedTripStops"
           :photos="selectedTripPhotos"
           :signed-urls="signedPhotoUrls"
+          @open-story="showStoryModal = true"
+        />
+
+        <TripStoryModal
+          v-model="showStoryModal"
+          :trip="selectedTrip"
+          :vehicle-label="activeVehicle.apelido"
+          :metrics="selectedTripMetrics"
+          :stops="selectedTripStops"
+          :photos="selectedTripPhotos"
+          :signed-urls="signedPhotoUrls"
+          :is-online="isOnline"
+          @notify="feedbackMsg = $event"
+          @error="actionError = $event"
         />
 
         <TripRouteConditionsModal

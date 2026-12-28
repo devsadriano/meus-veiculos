@@ -19,7 +19,56 @@ import { parseGoogleMapsDirectionsUrl } from '~/utils/tripOfflineGps'
 import type { TripRouteConditionsReport } from '~/utils/tripRouteConditions'
 
 const TRIPS_CACHE_PREFIX = 'meus_veiculos:cache:trips:'
+const TRIP_STORY_FALLBACK_PREFIX = 'meus-veiculos:trip-story-fallback:'
 const STORAGE_BUCKET = 'viagens-fotos'
+
+interface TripStoryFallbackStore {
+  relatosByStop: Record<string, string>
+  storiesByTrip: Record<string, string>
+}
+
+function readTripStoryFallback(uid: string): TripStoryFallbackStore {
+  const empty: TripStoryFallbackStore = { relatosByStop: {}, storiesByTrip: {} }
+  if (!import.meta.client || !uid) {
+    return empty
+  }
+  try {
+    const raw = localStorage.getItem(`${TRIP_STORY_FALLBACK_PREFIX}${uid}`)
+    if (!raw) {
+      return empty
+    }
+    const parsed = JSON.parse(raw) as Partial<TripStoryFallbackStore>
+    return {
+      relatosByStop: parsed?.relatosByStop && typeof parsed.relatosByStop === 'object' ? parsed.relatosByStop : {},
+      storiesByTrip: parsed?.storiesByTrip && typeof parsed.storiesByTrip === 'object' ? parsed.storiesByTrip : {},
+    }
+  } catch {
+    return empty
+  }
+}
+
+function writeTripStoryFallback(uid: string, store: TripStoryFallbackStore) {
+  if (!import.meta.client || !uid) {
+    return
+  }
+  try {
+    localStorage.setItem(`${TRIP_STORY_FALLBACK_PREFIX}${uid}`, JSON.stringify(store))
+  } catch {
+    // Ignora falha de quota
+  }
+}
+
+function isMissingTripColumnError(err: unknown, columnName: string): boolean {
+  if (!err || typeof err !== 'object') {
+    return false
+  }
+  const msg = String((err as { message?: unknown }).message ?? '').toLowerCase()
+  const code = String((err as { code?: unknown }).code ?? '').toLowerCase()
+  return (
+    (code === '42703' || code === 'pgrst204' || msg.includes('column')) &&
+    msg.includes(columnName.toLowerCase())
+  )
+}
 
 export interface InitialTripStopInput {
   titulo: string
@@ -88,6 +137,7 @@ export function useTrips() {
     writeCachedTripBundle,
     deleteCachedTripBundle,
     enqueueStopCheckin,
+    enqueueStopRelato,
     enqueueTripPhoto,
     enqueueChecklistToggle,
     enqueueTripExpense,
@@ -344,6 +394,15 @@ export function useTrips() {
         await Promise.allSettled(tripBackfillOps)
       }
 
+      const storyFallback = readTripStoryFallback(uid)
+      rows = rows.map((row) => {
+        const localStory = storyFallback.storiesByTrip[row.id]
+        if ((row.historia_gerada === undefined || row.historia_gerada === null) && localStory) {
+          return { ...row, historia_gerada: localStory }
+        }
+        return row
+      })
+
       trips.value = rows
       loadedVehicleId.value = vehicleId
       writeTripsCache(uid, vehicleId, rows)
@@ -495,6 +554,15 @@ export function useTrips() {
           await Promise.allSettled(stopBackfillOps)
         }
       }
+
+      const storyFallback = readTripStoryFallback(uid)
+      stopRows = stopRows.map((stop) => {
+        const localRelato = storyFallback.relatosByStop[stop.id]
+        if ((stop.relato === undefined || stop.relato === null) && localRelato) {
+          return { ...stop, relato: localRelato }
+        }
+        return stop
+      })
 
       stopsByTrip.value = {
         ...stopsByTrip.value,
@@ -1086,8 +1154,15 @@ export function useTrips() {
       odoKm?: number | null
       photoBlob?: Blob | null
       legenda?: string | null
+      relato?: string | null
       capturadaEm?: Date | null
       exifGps?: { latitude: number; longitude: number } | null
+      extraPhotos?: Array<{
+        blob: Blob
+        legenda?: string | null
+        capturadaEm: Date
+        gps: { latitude: number; longitude: number } | null
+      }>
     },
   ): Promise<{ queuedOffline: boolean }> {
     const uid = userId.value
@@ -1120,9 +1195,55 @@ export function useTrips() {
     const odoVal = options?.odoKm ?? stop.checkin_odo_km ?? null
     const photoBlob = options?.photoBlob ?? null
     const legenda = options?.legenda?.trim() || `Check-in: ${stop.titulo}`
+    const hasRelatoOption = options?.relato !== undefined
+    const relatoVal = hasRelatoOption ? (options?.relato?.trim() || null) : (stop.relato ?? null)
     const capturadaIso = options?.capturadaEm ? options.capturadaEm.toISOString() : nowIso
     const resolvedLat = coords?.latitude ?? stop.latitude ?? null
     const resolvedLng = coords?.longitude ?? stop.longitude ?? null
+    const extraPhotos = options?.extraPhotos ?? []
+
+    if (hasRelatoOption) {
+      const fb = readTripStoryFallback(uid)
+      if (relatoVal) {
+        fb.relatosByStop[stop.id] = relatoVal
+      } else {
+        delete fb.relatosByStop[stop.id]
+      }
+      writeTripStoryFallback(uid, fb)
+    }
+
+    const applyOptimisticStop = () => {
+      stopsByTrip.value = {
+        ...stopsByTrip.value,
+        [stop.viagem_id]: (stopsByTrip.value[stop.viagem_id] ?? []).map((s) =>
+          s.id === stop.id
+            ? {
+                ...s,
+                checkin_em: nowIso,
+                checkin_odo_km: odoVal,
+                latitude: resolvedLat,
+                longitude: resolvedLng,
+                ...(hasRelatoOption ? { relato: relatoVal } : {}),
+              }
+            : s,
+        ),
+      }
+    }
+
+    const enqueueExtraPhotos = async () => {
+      if (extraPhotos.length === 0) {
+        return
+      }
+      const matchedTrip = trips.value.find((t) => t.id === stop.viagem_id)
+      if (!matchedTrip) {
+        return
+      }
+      await addTripPhotos({
+        trip: matchedTrip,
+        paradaId: stop.id,
+        photos: extraPhotos,
+      })
+    }
 
     if (!isOnline.value) {
       await enqueueStopCheckin({
@@ -1135,23 +1256,12 @@ export function useTrips() {
         longitude: resolvedLng,
         photoBlob,
         legenda: photoBlob ? legenda : null,
+        relato: hasRelatoOption ? relatoVal : undefined,
         capturadaEm: photoBlob ? capturadaIso : null,
       })
-      stopsByTrip.value = {
-        ...stopsByTrip.value,
-        [stop.viagem_id]: (stopsByTrip.value[stop.viagem_id] ?? []).map((s) =>
-          s.id === stop.id
-            ? {
-                ...s,
-                checkin_em: nowIso,
-                checkin_odo_km: odoVal,
-                latitude: resolvedLat,
-                longitude: resolvedLng,
-              }
-            : s,
-        ),
-      }
+      applyOptimisticStop()
       await persistTripBundle(stop.viagem_id, stop.veiculo_id)
+      await enqueueExtraPhotos()
       return { queuedOffline: true }
     }
 
@@ -1164,11 +1274,24 @@ export function useTrips() {
         updatePayload.latitude = resolvedLat
         updatePayload.longitude = resolvedLng
       }
-      const { error: updateError } = await supabase
+      if (hasRelatoOption) {
+        updatePayload.relato = relatoVal
+      }
+      let { error: updateError } = await supabase
         .from('paradas_viagem')
         .update(updatePayload)
         .eq('id', stop.id)
         .eq('user_id', uid)
+
+      if (updateError && hasRelatoOption && isMissingTripColumnError(updateError, 'relato')) {
+        const { relato: _omit, ...fallbackPayload } = updatePayload
+        const retryRes = await supabase
+          .from('paradas_viagem')
+          .update(fallbackPayload)
+          .eq('id', stop.id)
+          .eq('user_id', uid)
+        updateError = retryRes.error
+      }
 
       if (updateError) {
         throw updateError
@@ -1194,6 +1317,7 @@ export function useTrips() {
         }
       }
 
+      await enqueueExtraPhotos()
       await fetchTripDetails(stop.viagem_id)
       return { queuedOffline: false }
     } catch (err) {
@@ -1208,10 +1332,113 @@ export function useTrips() {
         longitude: resolvedLng,
         photoBlob,
         legenda: photoBlob ? legenda : null,
+        relato: hasRelatoOption ? relatoVal : undefined,
         capturadaEm: photoBlob ? capturadaIso : null,
         lastError: message,
       })
+      applyOptimisticStop()
+      await persistTripBundle(stop.viagem_id, stop.veiculo_id)
+      await enqueueExtraPhotos()
       return { queuedOffline: true }
+    }
+  }
+
+  async function saveStopRelato(
+    stop: TripStopRecord,
+    relato: string | null,
+  ): Promise<{ queuedOffline: boolean }> {
+    const uid = userId.value
+    if (!uid) {
+      throw new Error('Usuário não autenticado.')
+    }
+    const cleaned = relato?.trim() || null
+
+    const fb = readTripStoryFallback(uid)
+    if (cleaned) {
+      fb.relatosByStop[stop.id] = cleaned
+    } else {
+      delete fb.relatosByStop[stop.id]
+    }
+    writeTripStoryFallback(uid, fb)
+
+    stopsByTrip.value = {
+      ...stopsByTrip.value,
+      [stop.viagem_id]: (stopsByTrip.value[stop.viagem_id] ?? []).map((s) =>
+        s.id === stop.id ? { ...s, relato: cleaned } : s,
+      ),
+    }
+    await persistTripBundle(stop.viagem_id, stop.veiculo_id)
+
+    if (!isOnline.value) {
+      await enqueueStopRelato({
+        veiculoId: stop.veiculo_id,
+        viagemId: stop.viagem_id,
+        stopId: stop.id,
+        relato: cleaned,
+      })
+      return { queuedOffline: true }
+    }
+
+    try {
+      const { error: updateErr } = await supabase
+        .from('paradas_viagem')
+        .update({ relato: cleaned })
+        .eq('id', stop.id)
+        .eq('user_id', uid)
+
+      if (updateErr && !isMissingTripColumnError(updateErr, 'relato')) {
+        throw updateErr
+      }
+      return { queuedOffline: false }
+    } catch (err) {
+      await enqueueStopRelato({
+        veiculoId: stop.veiculo_id,
+        viagemId: stop.viagem_id,
+        stopId: stop.id,
+        relato: cleaned,
+        lastError: err instanceof Error ? err.message : 'Falha de conexão ao salvar relato.',
+      })
+      return { queuedOffline: true }
+    }
+  }
+
+  async function saveTripStory(
+    trip: TripRecord,
+    historiaGerada: string | null,
+  ): Promise<void> {
+    const uid = userId.value
+    if (!uid) {
+      throw new Error('Usuário não autenticado.')
+    }
+    const cleaned = historiaGerada?.trim() || null
+
+    const fb = readTripStoryFallback(uid)
+    if (cleaned) {
+      fb.storiesByTrip[trip.id] = cleaned
+    } else {
+      delete fb.storiesByTrip[trip.id]
+    }
+    writeTripStoryFallback(uid, fb)
+
+    trips.value = trips.value.map((t) =>
+      t.id === trip.id ? { ...t, historia_gerada: cleaned } : t,
+    )
+    if (loadedVehicleId.value === trip.veiculo_id) {
+      writeTripsCache(uid, trip.veiculo_id, trips.value)
+    }
+
+    if (!isOnline.value) {
+      return
+    }
+
+    const { error: updateErr } = await supabase
+      .from('viagens')
+      .update({ historia_gerada: cleaned })
+      .eq('id', trip.id)
+      .eq('user_id', uid)
+
+    if (updateErr && !isMissingTripColumnError(updateErr, 'historia_gerada')) {
+      throw updateErr
     }
   }
 
@@ -1722,6 +1949,8 @@ export function useTrips() {
     updateStop,
     reorderStopInDay,
     toggleStopCheckin,
+    saveStopRelato,
+    saveTripStory,
     deleteStop,
     addTripPhotos,
     deleteTripPhoto,
