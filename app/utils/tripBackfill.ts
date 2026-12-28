@@ -117,8 +117,8 @@ function matchRotaBikerStop(
     return {
       data_prevista: '2027-01-15',
       horario_previsto: '06h–22h',
-      latitude: -21.303027,
-      longitude: -52.826224,
+      latitude: -21.305664,
+      longitude: -52.823934,
     }
   }
 
@@ -126,8 +126,8 @@ function matchRotaBikerStop(
     return {
       data_prevista: '2027-01-15',
       horario_previsto: 'Almoço (24h)',
-      latitude: -21.7801,
-      longitude: -52.1524,
+      latitude: -21.780334,
+      longitude: -52.152482,
     }
   }
 
@@ -291,6 +291,21 @@ function inferRotaBikerDayFallbackDate(
   return null
 }
 
+const SUPERSEDED_ROTA_BIKER_COORDS: ReadonlyArray<{ lat: number; lng: number }> = [
+  { lat: -21.303027, lng: -52.826224 }, // JM Rações / MS-338, 1617 (antes do pino exato do Auto Posto R.A Ipiranga)
+  { lat: -21.766858, lng: -52.109643 }, // Centro de Pres. Epitácio / Rancho Tudo do Pai
+  { lat: -21.7801, lng: -52.1524 }, // Estimativa anterior da ponte (antes do pino exato do Posto da Ponte)
+]
+
+function isSupersededRotaBikerCoords(lat: number | null | undefined, lng: number | null | undefined): boolean {
+  if (lat == null || lng == null || !Number.isFinite(lat) || !Number.isFinite(lng)) {
+    return false
+  }
+  return SUPERSEDED_ROTA_BIKER_COORDS.some(
+    (legacy) => Math.abs(lat - legacy.lat) <= 0.0001 && Math.abs(lng - legacy.lng) <= 0.0001,
+  )
+}
+
 export function inferLegacyStopSchedule(
   trip: Pick<TripRecord, 'titulo' | 'origem' | 'destino' | 'observacoes' | 'data_prevista_inicio'>,
   stop: MinimalStopForInference,
@@ -298,7 +313,10 @@ export function inferLegacyStopSchedule(
 ): { data_prevista?: string; horario_previsto?: string; latitude?: number; longitude?: number } | null {
   const isRotaBiker = isRotaBikerCuritibaTrip(trip)
   const missingCoords = stop.latitude == null || stop.longitude == null
-  if (stop.data_prevista && stop.horario_previsto && (!isRotaBiker || !missingCoords)) {
+  const hasSupersededCoords =
+    isRotaBiker && isSupersededRotaBikerCoords(stop.latitude, stop.longitude)
+  const needsCoordUpdate = missingCoords || hasSupersededCoords
+  if (stop.data_prevista && stop.horario_previsto && (!isRotaBiker || !needsCoordUpdate)) {
     return null
   }
 
@@ -324,7 +342,11 @@ export function inferLegacyStopSchedule(
         patch.horario_previsto = inferredTime
       }
     }
-    if (missingCoords && matched) {
+    if (
+      needsCoordUpdate &&
+      matched &&
+      (stop.latitude !== matched.latitude || stop.longitude !== matched.longitude)
+    ) {
       patch.latitude = matched.latitude
       patch.longitude = matched.longitude
     }

@@ -72,8 +72,8 @@ describe('tripBackfill', () => {
     const patches = stops.map((stop) => inferLegacyStopSchedule(rotaBikerTrip, stop, stops))
     expect(patches).toEqual([
       { data_prevista: '2027-01-15', horario_previsto: '06h00 (MS)', latitude: -20.41735, longitude: -54.638389 },
-      { data_prevista: '2027-01-15', horario_previsto: '06h–22h', latitude: -21.303027, longitude: -52.826224 },
-      { data_prevista: '2027-01-15', horario_previsto: 'Almoço (24h)', latitude: -21.7801, longitude: -52.1524 },
+      { data_prevista: '2027-01-15', horario_previsto: '06h–22h', latitude: -21.305664, longitude: -52.823934 },
+      { data_prevista: '2027-01-15', horario_previsto: 'Almoço (24h)', latitude: -21.780334, longitude: -52.152482 },
       { data_prevista: '2027-01-15', horario_previsto: '15h30–17h00', latitude: -23.421, longitude: -51.933056 },
       { data_prevista: '2027-01-16', horario_previsto: 'Passeio / tanque cheio', latitude: -23.421, longitude: -51.933056 },
       { data_prevista: '2027-01-17', horario_previsto: '04h00', latitude: -23.421, longitude: -51.933056 },
@@ -147,6 +147,63 @@ describe('tripBackfill', () => {
         [],
       ),
     ).toEqual({ horario_previsto: '08h15–08h45' })
+  })
+
+  it('corrige coordenadas legadas antigas para os pinos exatos sem sobrescrever coordenadas personalizadas', () => {
+    expect(
+      inferLegacyStopSchedule(
+        rotaBikerTrip,
+        {
+          dia_numero: 1,
+          titulo: 'Abastecimento 1 - Auto Posto R.A Ipiranga',
+          tipo: 'abastecimento',
+          local_busca: 'Santa Rita do Pardo, MS',
+          observacoes: null,
+          data_prevista: '2027-01-15',
+          horario_previsto: '06h–22h',
+          latitude: -21.303027,
+          longitude: -52.826224,
+        },
+        [],
+      ),
+    ).toEqual({ latitude: -21.305664, longitude: -52.823934 })
+
+    expect(
+      inferLegacyStopSchedule(
+        rotaBikerTrip,
+        {
+          dia_numero: 1,
+          titulo: 'Abastecimento 2 - Posto da Ponte',
+          tipo: 'abastecimento',
+          local_busca: 'Presidente Epitácio, SP',
+          observacoes: null,
+          data_prevista: '2027-01-15',
+          horario_previsto: 'Almoço (24h)',
+          latitude: -21.766858,
+          longitude: -52.109643,
+        },
+        [],
+      ),
+    ).toEqual({ latitude: -21.780334, longitude: -52.152482 })
+
+    // Coordenada personalizada pelo usuário não é sobrescrita
+    expect(
+      inferLegacyStopSchedule(
+        rotaBikerTrip,
+        {
+          dia_numero: 1,
+          titulo: 'Abastecimento 1 - Auto Posto R.A Ipiranga',
+          tipo: 'abastecimento',
+          local_busca: 'Santa Rita do Pardo, MS',
+          observacoes: null,
+          data_prevista: '2027-01-15',
+          horario_previsto: '06h–22h',
+          latitude: -21.31,
+          longitude: -52.83,
+        },
+        [],
+      ),
+    ).toBeNull()
   })
 })
 
