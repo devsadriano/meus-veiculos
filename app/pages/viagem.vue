@@ -9,8 +9,10 @@ import {
   Check,
   CheckCircle2,
   ChevronRight,
+  ClipboardPaste,
   Clock,
   Compass,
+  Copy,
   ExternalLink,
   Flag,
   Fuel,
@@ -24,6 +26,7 @@ import {
   Plus,
   RefreshCw,
   Route as RouteIcon,
+  Search,
   Share2,
   ShieldAlert,
   Sparkles,
@@ -200,8 +203,67 @@ function clearCheckinPhoto() {
   }
 }
 
+const copiedStopLinkId = ref<string | null>(null)
+let copiedStopLinkTimer: ReturnType<typeof setTimeout> | null = null
+
+async function copyTextToClipboard(text: string): Promise<boolean> {
+  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text)
+      return true
+    } catch {
+      // Fallback via textarea para WebViews/navegadores mobile restritos
+    }
+  }
+  if (typeof document === 'undefined') {
+    return false
+  }
+  const textarea = document.createElement('textarea')
+  textarea.value = text
+  textarea.setAttribute('readonly', '')
+  textarea.style.position = 'fixed'
+  textarea.style.top = '0'
+  textarea.style.left = '-9999px'
+  textarea.style.fontSize = '16px'
+  document.body.appendChild(textarea)
+  try {
+    textarea.focus()
+    textarea.select()
+    textarea.setSelectionRange(0, text.length)
+    return document.execCommand('copy')
+  } catch {
+    return false
+  } finally {
+    document.body.removeChild(textarea)
+  }
+}
+
+async function handleCopyStopLink(stop: TripStopRecord) {
+  const url = getStopGpsLinks(stop).webGoogleMapsUrl
+  const ok = await copyTextToClipboard(url)
+  if (!ok) {
+    actionError.value = 'Não foi possível copiar o link automaticamente neste navegador.'
+    return
+  }
+  if (copiedStopLinkTimer) {
+    clearTimeout(copiedStopLinkTimer)
+  }
+  copiedStopLinkId.value = stop.id
+  copiedStopLinkTimer = setTimeout(() => {
+    if (copiedStopLinkId.value === stop.id) {
+      copiedStopLinkId.value = null
+    }
+    copiedStopLinkTimer = null
+  }, 2200)
+  feedbackMsg.value = `Link de navegação de "${stop.titulo}" copiado!`
+}
+
 onBeforeUnmount(() => {
   clearCheckinPhoto()
+  if (copiedStopLinkTimer) {
+    clearTimeout(copiedStopLinkTimer)
+    copiedStopLinkTimer = null
+  }
 })
 
 watch(
@@ -336,11 +398,16 @@ const isSelectedTripOfflineReady = computed(() => {
 })
 
 const nextUncheckedStop = computed<TripStopRecord | null>(() => {
-  const list = selectedTripStops.value
-  if (list.length === 0) {
+  const ordered = groupStopsByDay(selectedTripStops.value).flatMap((g) => g.stops)
+  if (ordered.length === 0) {
     return null
   }
-  return list.find((s) => !s.checkin_em) ?? list[list.length - 1] ?? null
+  return (
+    ordered.find((s) => !s.checkin_em && s.tipo !== 'saida') ??
+    ordered.find((s) => !s.checkin_em) ??
+    ordered[ordered.length - 1] ??
+    null
+  )
 })
 
 const nextStopOfflineLinks = computed(() => {
@@ -707,6 +774,36 @@ function openEditStopForm(stop: TripStopRecord) {
   }
   stopGpsError.value = null
   showStopForm.value = true
+}
+
+const stopMapsSearchUrl = computed<string | null>(() => {
+  const query = [stopTitulo.value.trim(), stopLocalBusca.value.trim()].filter(Boolean).join(' ')
+  if (!query) {
+    return null
+  }
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`
+})
+
+async function handlePasteStopGps() {
+  stopGpsError.value = null
+  if (typeof navigator === 'undefined' || !navigator.clipboard?.readText) {
+    stopGpsError.value = 'Seu navegador bloqueou leitura automática. Segure o dedo no campo e toque em Colar.'
+    return
+  }
+  try {
+    const text = (await navigator.clipboard.readText()).trim()
+    if (!text) {
+      stopGpsError.value = 'Nenhum link ou coordenada encontrada na área de transferência.'
+      return
+    }
+    stopGpsInput.value = text
+    onStopGpsInputChange()
+    if (isShortGoogleMapsUrl(text) && !stopResolvedCoords.value) {
+      await resolveStopGpsInput()
+    }
+  } catch {
+    stopGpsError.value = 'Permissão de colar negada. Segure o dedo no campo e toque em Colar.'
+  }
 }
 
 function clearStopGps() {
@@ -1609,19 +1706,32 @@ useHead({
 
             <!-- Pino exato do Google Maps ou Coordenada GPS -->
             <div class="rounded-xl bg-slate-950 border border-slate-800 p-3 space-y-2">
-              <div class="flex items-center justify-between gap-2">
+              <div class="flex flex-wrap items-center justify-between gap-2">
                 <label for="stop-gps-input" class="text-[11px] font-bold text-slate-200 flex items-center gap-1.5">
                   <MapPin class="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                   Link do Google Maps ou Coordenada GPS (opc.)
                 </label>
-                <button
-                  v-if="stopGpsInput.trim() || stopResolvedCoords"
-                  type="button"
-                  class="text-[11px] font-bold text-slate-400 hover:text-red-300"
-                  @click="clearStopGps"
-                >
-                  Limpar GPS
-                </button>
+                <div class="flex items-center gap-2">
+                  <a
+                    v-if="stopMapsSearchUrl"
+                    :href="stopMapsSearchUrl"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="inline-flex items-center gap-1 text-[11px] font-bold text-cyan-300 hover:text-cyan-200"
+                  >
+                    <Search class="w-3 h-3" />
+                    Buscar no Maps
+                    <ExternalLink class="w-3 h-3" />
+                  </a>
+                  <button
+                    v-if="stopGpsInput.trim() || stopResolvedCoords"
+                    type="button"
+                    class="text-[11px] font-bold text-slate-400 hover:text-red-300"
+                    @click="clearStopGps"
+                  >
+                    Limpar GPS
+                  </button>
+                </div>
               </div>
 
               <div class="flex gap-1.5">
@@ -1634,6 +1744,15 @@ useHead({
                   @input="onStopGpsInputChange"
                   @blur="isShortGoogleMapsUrl(stopGpsInput) && !stopResolvedCoords ? resolveStopGpsInput() : null"
                 />
+                <button
+                  type="button"
+                  class="min-h-10 px-2.5 rounded-lg bg-slate-900 border border-slate-700 hover:border-cyan-400/60 text-slate-200 text-[11px] font-bold inline-flex items-center gap-1 shrink-0"
+                  title="Colar link ou coordenada da área de transferência"
+                  @click="handlePasteStopGps"
+                >
+                  <ClipboardPaste class="w-3.5 h-3.5 text-cyan-400" />
+                  Colar
+                </button>
                 <button
                   v-if="isShortGoogleMapsUrl(stopGpsInput) && !stopResolvedCoords"
                   type="button"
@@ -1753,6 +1872,13 @@ useHead({
                           <span v-if="stop.km_previsto !== null" class="tabular-nums">
                             · Km {{ stop.km_previsto.toLocaleString('pt-BR') }}
                           </span>
+                        </p>
+                        <p
+                          v-if="stop.local_busca"
+                          class="text-[11px] text-slate-300 flex items-start gap-1 mt-0.5 leading-snug"
+                        >
+                          <MapPin class="w-3 h-3 text-cyan-400 shrink-0 mt-0.5" />
+                          <span>{{ stop.local_busca }}</span>
                         </p>
                         <div
                           v-if="stop.horario_previsto || stop.data_prevista || resolveStopDateIso(selectedTrip, stop) || (stop.latitude != null && stop.longitude != null)"
@@ -1950,6 +2076,21 @@ useHead({
                         Waze
                         <ExternalLink class="w-3 h-3" />
                       </a>
+                      <button
+                        type="button"
+                        :title="`Copiar link de navegação: ${getStopGpsLinks(stop).webGoogleMapsUrl}`"
+                        class="min-h-9 px-2.5 rounded-lg bg-slate-950 border text-[11px] font-bold inline-flex items-center gap-1 transition"
+                        :class="
+                          copiedStopLinkId === stop.id
+                            ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-200'
+                            : 'border-slate-800 text-slate-300 hover:border-cyan-400/50 hover:text-cyan-300'
+                        "
+                        @click="handleCopyStopLink(stop)"
+                      >
+                        <Check v-if="copiedStopLinkId === stop.id" class="w-3 h-3" />
+                        <Copy v-else class="w-3 h-3" />
+                        {{ copiedStopLinkId === stop.id ? 'Copiado!' : 'Link' }}
+                      </button>
                     </div>
 
                     <div class="flex items-center gap-2">

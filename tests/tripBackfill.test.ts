@@ -71,21 +71,105 @@ describe('tripBackfill', () => {
 
     const patches = stops.map((stop) => inferLegacyStopSchedule(rotaBikerTrip, stop, stops))
     expect(patches).toEqual([
-      { data_prevista: '2027-01-15', horario_previsto: '06h00 (MS)', latitude: -20.41735, longitude: -54.638389 },
-      { data_prevista: '2027-01-15', horario_previsto: '06h–22h', latitude: -21.305664, longitude: -52.823934 },
-      { data_prevista: '2027-01-15', horario_previsto: 'Almoço (24h)', latitude: -21.780334, longitude: -52.152482 },
-      { data_prevista: '2027-01-15', horario_previsto: '15h30–17h00', latitude: -23.421, longitude: -51.933056 },
-      { data_prevista: '2027-01-16', horario_previsto: 'Passeio / tanque cheio', latitude: -23.421, longitude: -51.933056 },
-      { data_prevista: '2027-01-17', horario_previsto: '04h00', latitude: -23.421, longitude: -51.933056 },
-      { data_prevista: '2027-01-17', horario_previsto: '05h39–06h15', latitude: -23.9016, longitude: -51.2285 },
-      { data_prevista: '2027-01-17', horario_previsto: '10h32–10h47', latitude: -23.4278, longitude: -49.7214 },
-      { data_prevista: '2027-01-17', horario_previsto: '11h44–12h44', latitude: -23.6889, longitude: -49.8256 },
-      { data_prevista: '2027-01-17', horario_previsto: '14h55–15h15', latitude: -24.5322, longitude: -49.9439 },
-      { data_prevista: '2027-01-17', horario_previsto: '16h40–16h55', latitude: -25.118, longitude: -49.932 },
-      { data_prevista: '2027-01-17', horario_previsto: '~17h15', latitude: -25.0945, longitude: -50.1633 },
-      { data_prevista: '2027-01-18', horario_previsto: '07h30', latitude: -25.0945, longitude: -50.1633 },
-      { data_prevista: '2027-01-18', horario_previsto: '11h01–11h16', latitude: -25.1742, longitude: -49.0911 },
-      { data_prevista: '2027-01-18', horario_previsto: '~12h51', latitude: -25.4561, longitude: -49.2672 },
+      {
+        data_prevista: '2027-01-15',
+        horario_previsto: '06h00 (MS)',
+        latitude: -20.41735,
+        longitude: -54.638389,
+      },
+      {
+        data_prevista: '2027-01-15',
+        horario_previsto: '06h–22h',
+        local_busca: 'MS-338, 1617 - Santa Rita do Pardo - MS',
+        latitude: -21.305664,
+        longitude: -52.823934,
+      },
+      {
+        data_prevista: '2027-01-15',
+        horario_previsto: 'Almoço (24h)',
+        local_busca: 'Rod. Raposo Tavares (SP-270), s/n - Vila Recreio, Presidente Epitácio - SP',
+        latitude: -21.780334,
+        longitude: -52.152482,
+      },
+      {
+        data_prevista: '2027-01-15',
+        horario_previsto: '15h30–17h00',
+        latitude: -23.421,
+        longitude: -51.933056,
+      },
+      {
+        data_prevista: '2027-01-16',
+        horario_previsto: 'Passeio / tanque cheio',
+        latitude: -23.421,
+        longitude: -51.933056,
+      },
+      {
+        data_prevista: '2027-01-17',
+        horario_previsto: '04h00',
+        latitude: -23.421,
+        longitude: -51.933056,
+      },
+      {
+        data_prevista: '2027-01-17',
+        horario_previsto: '05h39–06h15',
+        local_busca: 'BR-376 (Rod. do Café), km 296 - Serra do Cadeado, Mauá da Serra - PR',
+        latitude: -23.912213,
+        longitude: -51.184492,
+      },
+      {
+        data_prevista: '2027-01-17',
+        horario_previsto: '10h32–10h47',
+        local_busca: 'Rod. PR-218, km 11 (R. Benedito Salles, 2639 · Caldo de Cana do Amaral) - Carlópolis - PR',
+        latitude: -23.41976,
+        longitude: -49.70885,
+      },
+      {
+        data_prevista: '2027-01-17',
+        horario_previsto: '11h44–12h44',
+        local_busca: 'Rod. PR-092, km 280,4 (Super Posto) / R. Penido Rosa, 50 - Siqueira Campos - PR',
+        latitude: -23.6889,
+        longitude: -49.8256,
+      },
+      {
+        data_prevista: '2027-01-17',
+        horario_previsto: '14h55–15h15',
+        local_busca: 'Rod. PR-090, km 147 - Piraí do Sul - PR',
+        latitude: -24.537761,
+        longitude: -49.959283,
+      },
+      {
+        data_prevista: '2027-01-17',
+        horario_previsto: '16h40–16h55',
+        local_busca: 'Rod. PR-513 (Estr. Pery Pereira Costa, 500 m do Buraco do Padre) - Itaiacoca, Ponta Grossa - PR',
+        latitude: -25.142165,
+        longitude: -49.981155,
+      },
+      {
+        data_prevista: '2027-01-17',
+        horario_previsto: '~17h15',
+        latitude: -25.0945,
+        longitude: -50.1633,
+      },
+      {
+        data_prevista: '2027-01-18',
+        horario_previsto: '07h30',
+        latitude: -25.0945,
+        longitude: -50.1633,
+      },
+      {
+        data_prevista: '2027-01-18',
+        horario_previsto: '11h01–11h16',
+        local_busca: 'BR-476 (Estr. da Ribeira / Rastro da Serpente), km 71 - Bocaiúva do Sul - PR',
+        latitude: -25.07777,
+        longitude: -49.086298,
+      },
+      {
+        data_prevista: '2027-01-18',
+        horario_previsto: '~12h51',
+        local_busca: 'Rua Desembargador Westphalen, 2747 - Loja 01, Parolin, Curitiba - PR',
+        latitude: -25.4525,
+        longitude: -49.2789,
+      },
     ])
   })
 
@@ -101,8 +185,28 @@ describe('tripBackfill', () => {
           observacoes: null,
           data_prevista: '2027-01-20',
           horario_previsto: '07:00',
-          latitude: -23.9016,
-          longitude: -51.2285,
+          latitude: -23.912213,
+          longitude: -51.184492,
+        },
+        [],
+      ),
+    ).toEqual({
+      local_busca: 'BR-376 (Rod. do Café), km 296 - Serra do Cadeado, Mauá da Serra - PR',
+    })
+
+    expect(
+      inferLegacyStopSchedule(
+        rotaBikerTrip,
+        {
+          dia_numero: 3,
+          titulo: '1. MAPY - Restaurante e Café',
+          tipo: 'abastecimento',
+          local_busca: 'BR-376, km 296 - Personalizado',
+          observacoes: null,
+          data_prevista: '2027-01-20',
+          horario_previsto: '07:00',
+          latitude: -23.912213,
+          longitude: -51.184492,
         },
         [],
       ),
@@ -124,7 +228,11 @@ describe('tripBackfill', () => {
         },
         [],
       ),
-    ).toEqual({ latitude: -23.9016, longitude: -51.2285 })
+    ).toEqual({
+      local_busca: 'BR-376 (Rod. do Café), km 296 - Serra do Cadeado, Mauá da Serra - PR',
+      latitude: -23.912213,
+      longitude: -51.184492,
+    })
 
     expect(
       inferLegacyStopSchedule(
@@ -157,7 +265,7 @@ describe('tripBackfill', () => {
           dia_numero: 1,
           titulo: 'Abastecimento 1 - Auto Posto R.A Ipiranga',
           tipo: 'abastecimento',
-          local_busca: 'Santa Rita do Pardo, MS',
+          local_busca: 'MS-338, 1617 - Santa Rita do Pardo - MS',
           observacoes: null,
           data_prevista: '2027-01-15',
           horario_previsto: '06h–22h',
@@ -184,9 +292,58 @@ describe('tripBackfill', () => {
         },
         [],
       ),
-    ).toEqual({ latitude: -21.780334, longitude: -52.152482 })
+    ).toEqual({
+      local_busca: 'Rod. Raposo Tavares (SP-270), s/n - Vila Recreio, Presidente Epitácio - SP',
+      latitude: -21.780334,
+      longitude: -52.152482,
+    })
 
-    // Coordenada personalizada pelo usuário não é sobrescrita
+    // Coordenadas antigas estimadas da Rota Biker (ex.: Rota 218 e Serpenteando Café)
+    expect(
+      inferLegacyStopSchedule(
+        rotaBikerTrip,
+        {
+          dia_numero: 3,
+          titulo: '2. Parada Rota 218',
+          tipo: 'ponto_turistico',
+          local_busca: 'Carlópolis, PR',
+          observacoes: null,
+          data_prevista: '2027-01-17',
+          horario_previsto: '10h32–10h47',
+          latitude: -23.4278,
+          longitude: -49.7214,
+        },
+        [],
+      ),
+    ).toEqual({
+      local_busca: 'Rod. PR-218, km 11 (R. Benedito Salles, 2639 · Caldo de Cana do Amaral) - Carlópolis - PR',
+      latitude: -23.41976,
+      longitude: -49.70885,
+    })
+
+    expect(
+      inferLegacyStopSchedule(
+        rotaBikerTrip,
+        {
+          dia_numero: 4,
+          titulo: '6. Serpenteando Café',
+          tipo: 'ponto_turistico',
+          local_busca: 'Bocaiúva do Sul, PR',
+          observacoes: null,
+          data_prevista: '2027-01-18',
+          horario_previsto: '11h01–11h16',
+          latitude: -25.1742,
+          longitude: -49.0911,
+        },
+        [],
+      ),
+    ).toEqual({
+      local_busca: 'BR-476 (Estr. da Ribeira / Rastro da Serpente), km 71 - Bocaiúva do Sul - PR',
+      latitude: -25.07777,
+      longitude: -49.086298,
+    })
+
+    // Coordenada e endereço detalhado personalizados pelo usuário não são sobrescritos
     expect(
       inferLegacyStopSchedule(
         rotaBikerTrip,
@@ -194,7 +351,7 @@ describe('tripBackfill', () => {
           dia_numero: 1,
           titulo: 'Abastecimento 1 - Auto Posto R.A Ipiranga',
           tipo: 'abastecimento',
-          local_busca: 'Santa Rita do Pardo, MS',
+          local_busca: 'MS-338, 1617 - Santa Rita do Pardo - MS',
           observacoes: null,
           data_prevista: '2027-01-15',
           horario_previsto: '06h–22h',

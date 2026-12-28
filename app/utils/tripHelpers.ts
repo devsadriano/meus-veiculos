@@ -438,17 +438,41 @@ export function groupStopsByDay(stops: readonly TripStopRecord[]): GroupedDaySto
     .map(([dayNumber, groupStops]) => ({ dayNumber, stops: groupStops }))
 }
 
+function formatStopCoords(
+  stop: Pick<TripStopRecord, 'latitude' | 'longitude'>,
+): string | null {
+  if (
+    typeof stop.latitude === 'number' &&
+    Number.isFinite(stop.latitude) &&
+    typeof stop.longitude === 'number' &&
+    Number.isFinite(stop.longitude)
+  ) {
+    return `${stop.latitude},${stop.longitude}`
+  }
+  return null
+}
+
+function formatStopForMapsRoute(
+  stop: Pick<TripStopRecord, 'titulo' | 'local_busca' | 'latitude' | 'longitude'>,
+): string {
+  return formatStopCoords(stop) ?? (stop.local_busca?.trim() || stop.titulo.trim())
+}
+
 export function buildGoogleMapsRouteUrl(
   trip: Pick<TripRecord, 'origem' | 'destino'>,
   stops: readonly TripStopRecord[],
 ): string | null {
   const ordered = groupStopsByDay(stops).flatMap((g) => g.stops)
-  const stopNames = ordered
-    .map((s) => (s.local_busca?.trim() || s.titulo.trim()))
-    .filter((name) => name.length > 0)
+  const stopTargets = ordered
+    .map((s) => formatStopForMapsRoute(s))
+    .filter((target) => target.length > 0)
 
-  const origin = trip.origem?.trim() || stopNames[0] || ''
-  const destination = trip.destino?.trim() || stopNames[stopNames.length - 1] || ''
+  const firstStopCoords = ordered.length > 0 ? formatStopCoords(ordered[0]!) : null
+  const lastStopCoords = ordered.length > 0 ? formatStopCoords(ordered[ordered.length - 1]!) : null
+
+  const origin = firstStopCoords || trip.origem?.trim() || stopTargets[0] || ''
+  const destination =
+    lastStopCoords || trip.destino?.trim() || stopTargets[stopTargets.length - 1] || ''
 
   if (!origin || !destination) {
     return null
@@ -456,13 +480,13 @@ export function buildGoogleMapsRouteUrl(
 
   const seenWaypoints = new Set<string>([origin.toLowerCase(), destination.toLowerCase()])
   const waypoints: string[] = []
-  for (const name of stopNames) {
-    const key = name.toLowerCase()
+  for (const target of stopTargets) {
+    const key = target.toLowerCase()
     if (seenWaypoints.has(key)) {
       continue
     }
     seenWaypoints.add(key)
-    waypoints.push(name)
+    waypoints.push(target)
     if (waypoints.length >= 9) {
       break
     }
@@ -484,17 +508,17 @@ export function buildGoogleMapsRouteUrl(
 
 export function buildGoogleMapsDayRouteUrl(dayStops: readonly TripStopRecord[]): string | null {
   const ordered = groupStopsByDay(dayStops).flatMap((g) => g.stops)
-  const rawNames = ordered
-    .map((s) => s.local_busca?.trim() || s.titulo.trim())
-    .filter((name) => name.length > 0)
+  const rawTargets = ordered
+    .map((s) => formatStopForMapsRoute(s))
+    .filter((target) => target.length > 0)
 
   const distinctSequential: string[] = []
-  for (const name of rawNames) {
+  for (const target of rawTargets) {
     const prev = distinctSequential[distinctSequential.length - 1]
-    if (prev && prev.toLowerCase() === name.toLowerCase()) {
+    if (prev && prev.toLowerCase() === target.toLowerCase()) {
       continue
     }
-    distinctSequential.push(name)
+    distinctSequential.push(target)
   }
 
   if (distinctSequential.length < 2) {
@@ -506,13 +530,13 @@ export function buildGoogleMapsDayRouteUrl(dayStops: readonly TripStopRecord[]):
   const seenWaypoints = new Set<string>([origin.toLowerCase(), destination.toLowerCase()])
   const waypoints: string[] = []
 
-  for (const name of distinctSequential.slice(1, -1)) {
-    const key = name.toLowerCase()
+  for (const target of distinctSequential.slice(1, -1)) {
+    const key = target.toLowerCase()
     if (seenWaypoints.has(key)) {
       continue
     }
     seenWaypoints.add(key)
-    waypoints.push(name)
+    waypoints.push(target)
     if (waypoints.length >= 9) {
       break
     }

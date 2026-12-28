@@ -134,6 +134,25 @@ describe('groupStopsByDay, Google Maps e Autonomia', () => {
     expect(dayUrl).toContain('waypoints=Mau')
     expect(dayUrl).toContain('Carl')
 
+    const coordStops = [
+      makeStop({ id: 'c1', dia_numero: 3, ordem: 1, titulo: 'Saída Maringá', local_busca: 'Maringá, PR', latitude: -23.421, longitude: -51.933056 }),
+      makeStop({ id: 'c2', dia_numero: 3, ordem: 2, titulo: '2. Parada Rota 218', local_busca: 'Carlópolis, PR', latitude: -23.41976, longitude: -49.70885 }),
+      makeStop({ id: 'c3', dia_numero: 3, ordem: 3, titulo: '4. Posto Rota 090', local_busca: 'Piraí do Sul, PR' }),
+      makeStop({ id: 'c4', dia_numero: 3, ordem: 4, titulo: 'Ponta Grossa', local_busca: 'Ponta Grossa, PR', latitude: -25.0945, longitude: -50.1633 }),
+    ]
+    const dayCoordUrl = buildGoogleMapsDayRouteUrl(coordStops)
+    expect(dayCoordUrl).toContain('origin=-23.421%2C-51.933056')
+    expect(dayCoordUrl).toContain('destination=-25.0945%2C-50.1633')
+    expect(dayCoordUrl).toContain('waypoints=-23.41976%2C-49.70885%7CPira')
+
+    const fullCoordUrl = buildGoogleMapsRouteUrl(
+      { origem: 'Maringá', destino: 'Ponta Grossa' },
+      coordStops,
+    )
+    expect(fullCoordUrl).toContain('origin=-23.421%2C-51.933056')
+    expect(fullCoordUrl).toContain('destination=-25.0945%2C-50.1633')
+    expect(fullCoordUrl).toContain('waypoints=-23.41976%2C-49.70885%7CPira')
+
     const nav = buildStopNavigationLinks(
       makeStop({ titulo: 'Rota Biker 1', latitude: -24.1234, longitude: -49.5678 }),
     )
