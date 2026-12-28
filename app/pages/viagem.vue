@@ -203,8 +203,20 @@ function clearCheckinPhoto() {
   }
 }
 
-const copiedStopLinkId = ref<string | null>(null)
+const copiedStopAction = ref<{ stopId: string; kind: 'gps' | 'link' } | null>(null)
 let copiedStopLinkTimer: ReturnType<typeof setTimeout> | null = null
+
+function getStopCopyableGpsText(stop: TripStopRecord): string {
+  if (
+    typeof stop.latitude === 'number' &&
+    Number.isFinite(stop.latitude) &&
+    typeof stop.longitude === 'number' &&
+    Number.isFinite(stop.longitude)
+  ) {
+    return `${stop.latitude},${stop.longitude}`
+  }
+  return stop.local_busca?.trim() || stop.titulo.trim()
+}
 
 async function copyTextToClipboard(text: string): Promise<boolean> {
   if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
@@ -238,24 +250,31 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
   }
 }
 
-async function handleCopyStopLink(stop: TripStopRecord) {
-  const url = getStopGpsLinks(stop).webGoogleMapsUrl
-  const ok = await copyTextToClipboard(url)
+async function handleCopyStopAction(stop: TripStopRecord, kind: 'gps' | 'link') {
+  const isGps = kind === 'gps'
+  const text = isGps ? getStopCopyableGpsText(stop) : getStopGpsLinks(stop).webGoogleMapsUrl
+  const ok = await copyTextToClipboard(text)
   if (!ok) {
-    actionError.value = 'Não foi possível copiar o link automaticamente neste navegador.'
+    actionError.value = isGps
+      ? 'Não foi possível copiar a coordenada automaticamente neste navegador.'
+      : 'Não foi possível copiar o link automaticamente neste navegador.'
     return
   }
   if (copiedStopLinkTimer) {
     clearTimeout(copiedStopLinkTimer)
   }
-  copiedStopLinkId.value = stop.id
+  copiedStopAction.value = { stopId: stop.id, kind }
   copiedStopLinkTimer = setTimeout(() => {
-    if (copiedStopLinkId.value === stop.id) {
-      copiedStopLinkId.value = null
+    if (copiedStopAction.value?.stopId === stop.id && copiedStopAction.value.kind === kind) {
+      copiedStopAction.value = null
     }
     copiedStopLinkTimer = null
   }, 2200)
-  feedbackMsg.value = `Link de navegação de "${stop.titulo}" copiado!`
+  feedbackMsg.value = isGps
+    ? getStopGpsLinks(stop).hasCoordinates
+      ? `GPS de "${stop.titulo}" (${text}) copiado — cole na lupa do Maps ou Waze!`
+      : `Endereço de "${stop.titulo}" copiado — cole na lupa do Maps ou Waze!`
+    : `Link de navegação de "${stop.titulo}" copiado!`
 }
 
 onBeforeUnmount(() => {
@@ -2078,18 +2097,51 @@ useHead({
                       </a>
                       <button
                         type="button"
-                        :title="`Copiar link de navegação: ${getStopGpsLinks(stop).webGoogleMapsUrl}`"
+                        :title="`Copiar ${getStopGpsLinks(stop).hasCoordinates ? 'coordenada GPS' : 'endereço'} para colar na lupa do Maps/Waze: ${getStopCopyableGpsText(stop)}`"
                         class="min-h-9 px-2.5 rounded-lg bg-slate-950 border text-[11px] font-bold inline-flex items-center gap-1 transition"
                         :class="
-                          copiedStopLinkId === stop.id
+                          copiedStopAction?.stopId === stop.id && copiedStopAction.kind === 'gps'
                             ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-200'
                             : 'border-slate-800 text-slate-300 hover:border-cyan-400/50 hover:text-cyan-300'
                         "
-                        @click="handleCopyStopLink(stop)"
+                        @click="handleCopyStopAction(stop, 'gps')"
                       >
-                        <Check v-if="copiedStopLinkId === stop.id" class="w-3 h-3" />
+                        <Check
+                          v-if="copiedStopAction?.stopId === stop.id && copiedStopAction.kind === 'gps'"
+                          class="w-3 h-3"
+                        />
+                        <MapPin v-else class="w-3 h-3" />
+                        {{
+                          copiedStopAction?.stopId === stop.id && copiedStopAction.kind === 'gps'
+                            ? getStopGpsLinks(stop).hasCoordinates
+                              ? 'GPS copiado!'
+                              : 'Copiado!'
+                            : getStopGpsLinks(stop).hasCoordinates
+                              ? 'Copiar GPS'
+                              : 'Endereço'
+                        }}
+                      </button>
+                      <button
+                        type="button"
+                        :title="`Copiar link de navegação: ${getStopGpsLinks(stop).webGoogleMapsUrl}`"
+                        class="min-h-9 px-2.5 rounded-lg bg-slate-950 border text-[11px] font-bold inline-flex items-center gap-1 transition"
+                        :class="
+                          copiedStopAction?.stopId === stop.id && copiedStopAction.kind === 'link'
+                            ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-200'
+                            : 'border-slate-800 text-slate-300 hover:border-cyan-400/50 hover:text-cyan-300'
+                        "
+                        @click="handleCopyStopAction(stop, 'link')"
+                      >
+                        <Check
+                          v-if="copiedStopAction?.stopId === stop.id && copiedStopAction.kind === 'link'"
+                          class="w-3 h-3"
+                        />
                         <Copy v-else class="w-3 h-3" />
-                        {{ copiedStopLinkId === stop.id ? 'Copiado!' : 'Link' }}
+                        {{
+                          copiedStopAction?.stopId === stop.id && copiedStopAction.kind === 'link'
+                            ? 'Link copiado!'
+                            : 'Link'
+                        }}
                       </button>
                     </div>
 
