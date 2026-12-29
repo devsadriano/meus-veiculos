@@ -219,37 +219,9 @@ function removeCheckinPhotoAt(index: number) {
   }
 }
 
-const pendingPhotosForSelectedTrip = computed(() => {
-  if (!selectedTrip.value) {
-    return []
-  }
-  return getPendingPhotosForTrip(selectedTrip.value.id)
-})
-
-watch(
-  pendingPhotosForSelectedTrip,
-  (items) => {
-    if (!import.meta.client) {
-      return
-    }
-    const next: Record<string, string> = {}
-    const activeIds = new Set(items.map((i) => i.id))
-    for (const [id, url] of Object.entries(pendingStopBlobUrls.value)) {
-      if (!activeIds.has(id)) {
-        URL.revokeObjectURL(url)
-      } else {
-        next[id] = url
-      }
-    }
-    for (const item of items) {
-      if (!next[item.id] && item.photoBlob) {
-        next[item.id] = URL.createObjectURL(item.photoBlob)
-      }
-    }
-    pendingStopBlobUrls.value = next
-  },
-  { immediate: true },
-)
+function isExternalHttpUrl(url: string): boolean {
+  return /^https?:\/\//i.test(url)
+}
 
 const copiedStopAction = ref<{ stopId: string; kind: 'gps' | 'link' } | null>(null)
 let copiedStopLinkTimer: ReturnType<typeof setTimeout> | null = null
@@ -428,6 +400,38 @@ const selectedTripPhotos = computed(() => {
   }
   return photosByTrip.value[selectedTrip.value.id] ?? []
 })
+
+const pendingPhotosForSelectedTrip = computed(() => {
+  if (!selectedTrip.value) {
+    return []
+  }
+  return getPendingPhotosForTrip(selectedTrip.value.id)
+})
+
+watch(
+  pendingPhotosForSelectedTrip,
+  (items) => {
+    if (!import.meta.client) {
+      return
+    }
+    const next: Record<string, string> = {}
+    const activeIds = new Set(items.map((i) => i.id))
+    for (const [id, url] of Object.entries(pendingStopBlobUrls.value)) {
+      if (!activeIds.has(id)) {
+        URL.revokeObjectURL(url)
+      } else {
+        next[id] = url
+      }
+    }
+    for (const item of items) {
+      if (!next[item.id] && item.photoBlob) {
+        next[item.id] = URL.createObjectURL(item.photoBlob)
+      }
+    }
+    pendingStopBlobUrls.value = next
+  },
+  { immediate: true },
+)
 
 const selectedTripExpenses = computed(() => {
   if (!selectedTrip.value) {
@@ -1510,6 +1514,8 @@ useHead({
               <a
                 v-if="nextStopOfflineLinks?.hasCoordinates"
                 :href="nextStopOfflineLinks.nativeGoogleMapsUrl"
+                :target="isExternalHttpUrl(nextStopOfflineLinks.nativeGoogleMapsUrl) ? '_blank' : undefined"
+                :rel="isExternalHttpUrl(nextStopOfflineLinks.nativeGoogleMapsUrl) ? 'noopener noreferrer' : undefined"
                 class="min-h-11 px-3.5 rounded-xl bg-slate-950 border border-emerald-500/45 hover:border-emerald-400 text-emerald-200 text-xs font-bold flex items-center justify-center gap-2 transition"
               >
                 <Navigation class="w-4 h-4 shrink-0" />
@@ -2268,6 +2274,8 @@ useHead({
                       <a
                         v-if="getStopGpsLinks(stop).hasCoordinates"
                         :href="getStopGpsLinks(stop).nativeGoogleMapsUrl"
+                        :target="isExternalHttpUrl(getStopGpsLinks(stop).nativeGoogleMapsUrl) ? '_blank' : undefined"
+                        :rel="isExternalHttpUrl(getStopGpsLinks(stop).nativeGoogleMapsUrl) ? 'noopener noreferrer' : undefined"
                         class="min-h-9 px-2.5 rounded-lg bg-slate-950 border border-emerald-500/45 text-[11px] font-bold text-emerald-200 hover:border-emerald-400 inline-flex items-center gap-1"
                       >
                         <Navigation class="w-3 h-3" />
