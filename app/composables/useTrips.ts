@@ -1,3 +1,9 @@
+import {
+  inferBrazilTimezoneIana,
+  type TripStopBinding,
+  type TripStopStatus,
+  type TripTerrainProfile,
+} from '~/utils/tripDynamics'
 import type { Database } from '~/types/database.types'
 import {
   getDefaultChecklistPreset,
@@ -79,6 +85,11 @@ export interface InitialTripStopInput {
   kmPrevisto?: number | null
   localBusca?: string | null
   observacoes?: string | null
+  tipoVinculo?: TripStopBinding | null
+  tempoParadaMin?: number | null
+  janelaFecha?: string | null
+  compromissoAte?: string | null
+  perfilTerreno?: TripTerrainProfile | null
 }
 
 function readTripsCache(uid: string, vehicleId: string): TripRecord[] | null {
@@ -138,11 +149,15 @@ export function useTrips() {
     deleteCachedTripBundle,
     enqueueStopCheckin,
     enqueueStopRelato,
+    enqueueStopStatus,
+    enqueueStopInsert,
+    enqueueTripSettings,
     enqueueTripPhoto,
     enqueueChecklistToggle,
     enqueueTripExpense,
     enqueueTripLifecycle,
   } = useTripQueue()
+  const { linkFuelEntryToStop } = useFuelQueue()
 
   const trips = useState<TripRecord[]>('trips:list', () => [])
   const loadedVehicleId = useState<string | null>('trips:loaded-vehicle-id', () => null)
@@ -660,6 +675,11 @@ export function useTrips() {
       km_previsto: number | null
       local_busca: string | null
       observacoes: string | null
+      tipo_vinculo: TripStopBinding | null
+      tempo_parada_min: number | null
+      janela_fecha: string | null
+      compromisso_ate: string | null
+      perfil_terreno: TripTerrainProfile | null
     }> = []
 
     if (params.replaceAutoEndpoints && extraStops.length > 0) {
@@ -679,6 +699,11 @@ export function useTrips() {
           km_previsto: item.kmPrevisto ?? null,
           local_busca: item.localBusca?.trim() || null,
           observacoes: item.observacoes?.trim() || null,
+          tipo_vinculo: item.tipoVinculo ?? null,
+          tempo_parada_min: item.tempoParadaMin ?? null,
+          janela_fecha: item.janelaFecha?.trim() || null,
+          compromisso_ate: item.compromissoAte?.trim() || null,
+          perfil_terreno: item.perfilTerreno ?? null,
         })
       }
     } else if (created.origem || extraStops.length > 0 || created.destino) {
@@ -697,6 +722,11 @@ export function useTrips() {
           km_previsto: 0,
           local_busca: null,
           observacoes: null,
+          tipo_vinculo: null,
+          tempo_parada_min: null,
+          janela_fecha: null,
+          compromisso_ate: null,
+          perfil_terreno: null,
         })
       }
 
@@ -717,6 +747,11 @@ export function useTrips() {
           km_previsto: item.kmPrevisto ?? null,
           local_busca: item.localBusca?.trim() || null,
           observacoes: item.observacoes?.trim() || null,
+          tipo_vinculo: item.tipoVinculo ?? null,
+          tempo_parada_min: item.tempoParadaMin ?? null,
+          janela_fecha: item.janelaFecha?.trim() || null,
+          compromisso_ate: item.compromissoAte?.trim() || null,
+          perfil_terreno: item.perfilTerreno ?? null,
         })
       }
 
@@ -734,13 +769,44 @@ export function useTrips() {
           km_previsto: created.km_estimado ?? null,
           local_busca: null,
           observacoes: null,
+          tipo_vinculo: null,
+          tempo_parada_min: null,
+          janela_fecha: null,
+          compromisso_ate: null,
+          perfil_terreno: null,
         })
       }
     }
 
     const parallelOps: PromiseLike<unknown>[] = []
     if (stopsToInsert.length > 0) {
-      parallelOps.push(supabase.from('paradas_viagem').insert(stopsToInsert))
+      parallelOps.push(
+        (async () => {
+          const { error: stopsErr } = await supabase
+            .from('paradas_viagem')
+            .insert(stopsToInsert)
+          if (
+            stopsErr &&
+            (isMissingTripColumnError(stopsErr, 'tipo_vinculo') ||
+              isMissingTripColumnError(stopsErr, 'tempo_parada_min') ||
+              isMissingTripColumnError(stopsErr, 'janela_fecha') ||
+              isMissingTripColumnError(stopsErr, 'compromisso_ate') ||
+              isMissingTripColumnError(stopsErr, 'perfil_terreno'))
+          ) {
+            const baseStops = stopsToInsert.map(
+              ({
+                tipo_vinculo: _v,
+                tempo_parada_min: _t,
+                janela_fecha: _jf,
+                compromisso_ate: _ca,
+                perfil_terreno: _pt,
+                ...rest
+              }) => rest,
+            )
+            await supabase.from('paradas_viagem').insert(baseStops)
+          }
+        })(),
+      )
     }
 
     const validCustomChecklist = (params.customChecklist ?? []).filter(
@@ -803,6 +869,10 @@ export function useTrips() {
       dataPrevistaFim?: string | null
       kmEstimado?: number | null
       observacoes?: string | null
+      velocidadeMediaKmh?: number | null
+      horaSaidaPadrao?: string | null
+      evitarNoite?: boolean
+      modoChuva?: boolean
     },
   ): Promise<TripRecord> {
     const uid = userId.value
@@ -813,17 +883,31 @@ export function useTrips() {
     const plannedStart = updates.dataPrevistaInicio?.trim() || null
     const plannedEnd = updates.dataPrevistaFim?.trim() || null
 
+    const updatePayload: Database['public']['Tables']['viagens']['Update'] = {
+      titulo: updates.titulo.trim(),
+      origem: updates.origem?.trim() || null,
+      destino: updates.destino?.trim() || null,
+      data_prevista_inicio: plannedStart,
+      data_prevista_fim: plannedEnd,
+      km_estimado: updates.kmEstimado ?? null,
+      observacoes: updates.observacoes?.trim() || null,
+    }
+    if (updates.velocidadeMediaKmh !== undefined) {
+      updatePayload.velocidade_media_kmh = updates.velocidadeMediaKmh
+    }
+    if (updates.horaSaidaPadrao !== undefined) {
+      updatePayload.hora_saida_padrao = updates.horaSaidaPadrao?.trim() || null
+    }
+    if (updates.evitarNoite !== undefined) {
+      updatePayload.evitar_noite = updates.evitarNoite
+    }
+    if (updates.modoChuva !== undefined) {
+      updatePayload.modo_chuva = updates.modoChuva
+    }
+
     const { data, error: updateError } = await supabase
       .from('viagens')
-      .update({
-        titulo: updates.titulo.trim(),
-        origem: updates.origem?.trim() || null,
-        destino: updates.destino?.trim() || null,
-        data_prevista_inicio: plannedStart,
-        data_prevista_fim: plannedEnd,
-        km_estimado: updates.kmEstimado ?? null,
-        observacoes: updates.observacoes?.trim() || null,
-      })
+      .update(updatePayload)
       .eq('id', tripId)
       .eq('user_id', uid)
       .select('*')
@@ -1018,6 +1102,13 @@ export function useTrips() {
     observacoes?: string | null
     latitude?: number | null
     longitude?: number | null
+    tipoVinculo?: TripStopBinding | null
+    tempoParadaMin?: number | null
+    janelaAbre?: string | null
+    janelaFecha?: string | null
+    compromissoAte?: string | null
+    perfilTerreno?: TripTerrainProfile | null
+    fusoIana?: string | null
   }): Promise<void> {
     const uid = userId.value
     if (!uid) {
@@ -1043,6 +1134,13 @@ export function useTrips() {
       observacoes: params.observacoes?.trim() || null,
       ...(params.latitude !== undefined ? { latitude: params.latitude } : {}),
       ...(params.longitude !== undefined ? { longitude: params.longitude } : {}),
+      ...(params.tipoVinculo !== undefined ? { tipo_vinculo: params.tipoVinculo } : {}),
+      ...(params.tempoParadaMin !== undefined ? { tempo_parada_min: params.tempoParadaMin } : {}),
+      ...(params.janelaAbre !== undefined ? { janela_abre: params.janelaAbre?.trim() || null } : {}),
+      ...(params.janelaFecha !== undefined ? { janela_fecha: params.janelaFecha?.trim() || null } : {}),
+      ...(params.compromissoAte !== undefined ? { compromisso_ate: params.compromissoAte?.trim() || null } : {}),
+      ...(params.perfilTerreno !== undefined ? { perfil_terreno: params.perfilTerreno } : {}),
+      ...(params.fusoIana !== undefined ? { fuso_iana: params.fusoIana?.trim() || null } : {}),
     })
 
     if (insertError) {
@@ -1065,6 +1163,13 @@ export function useTrips() {
       observacoes?: string | null
       latitude?: number | null
       longitude?: number | null
+      tipoVinculo?: TripStopBinding | null
+      tempoParadaMin?: number | null
+      janelaAbre?: string | null
+      janelaFecha?: string | null
+      compromissoAte?: string | null
+      perfilTerreno?: TripTerrainProfile | null
+      fusoIana?: string | null
     },
   ): Promise<void> {
     const uid = userId.value
@@ -1087,6 +1192,27 @@ export function useTrips() {
     }
     if (updates.longitude !== undefined) {
       updatePayload.longitude = updates.longitude
+    }
+    if (updates.tipoVinculo !== undefined) {
+      updatePayload.tipo_vinculo = updates.tipoVinculo
+    }
+    if (updates.tempoParadaMin !== undefined) {
+      updatePayload.tempo_parada_min = updates.tempoParadaMin
+    }
+    if (updates.janelaAbre !== undefined) {
+      updatePayload.janela_abre = updates.janelaAbre?.trim() || null
+    }
+    if (updates.janelaFecha !== undefined) {
+      updatePayload.janela_fecha = updates.janelaFecha?.trim() || null
+    }
+    if (updates.compromissoAte !== undefined) {
+      updatePayload.compromisso_ate = updates.compromissoAte?.trim() || null
+    }
+    if (updates.perfilTerreno !== undefined) {
+      updatePayload.perfil_terreno = updates.perfilTerreno
+    }
+    if (updates.fusoIana !== undefined) {
+      updatePayload.fuso_iana = updates.fusoIana?.trim() || null
     }
 
     const { error: updateError } = await supabase
@@ -1175,14 +1301,27 @@ export function useTrips() {
 
     if (!isCheckingIn) {
       // Preserva latitude/longitude planejadas da parada para manter GPS offline disponível!
-      const { error: updateError } = await supabase
+      let { error: updateError } = await supabase
         .from('paradas_viagem')
         .update({
           checkin_em: null,
           checkin_odo_km: null,
+          status_parada: 'pendente',
         })
         .eq('id', stop.id)
         .eq('user_id', uid)
+
+      if (updateError && isMissingTripColumnError(updateError, 'status_parada')) {
+        const retryRes = await supabase
+          .from('paradas_viagem')
+          .update({
+            checkin_em: null,
+            checkin_odo_km: null,
+          })
+          .eq('id', stop.id)
+          .eq('user_id', uid)
+        updateError = retryRes.error
+      }
 
       if (updateError) {
         throw updateError
@@ -1221,6 +1360,7 @@ export function useTrips() {
                 ...s,
                 checkin_em: nowIso,
                 checkin_odo_km: odoVal,
+                status_parada: 'concluida',
                 latitude: resolvedLat,
                 longitude: resolvedLng,
                 ...(hasRelatoOption ? { relato: relatoVal } : {}),
@@ -1269,6 +1409,7 @@ export function useTrips() {
       const updatePayload: Database['public']['Tables']['paradas_viagem']['Update'] = {
         checkin_em: nowIso,
         checkin_odo_km: odoVal,
+        status_parada: 'concluida',
       }
       if (resolvedLat !== null && resolvedLng !== null) {
         updatePayload.latitude = resolvedLat
@@ -1284,10 +1425,20 @@ export function useTrips() {
         .eq('user_id', uid)
 
       if (updateError && hasRelatoOption && isMissingTripColumnError(updateError, 'relato')) {
-        const { relato: _omit, ...fallbackPayload } = updatePayload
+        delete updatePayload.relato
         const retryRes = await supabase
           .from('paradas_viagem')
-          .update(fallbackPayload)
+          .update(updatePayload)
+          .eq('id', stop.id)
+          .eq('user_id', uid)
+        updateError = retryRes.error
+      }
+
+      if (updateError && isMissingTripColumnError(updateError, 'status_parada')) {
+        delete updatePayload.status_parada
+        const retryRes = await supabase
+          .from('paradas_viagem')
+          .update(updatePayload)
           .eq('id', stop.id)
           .eq('user_id', uid)
         updateError = retryRes.error
@@ -1400,6 +1551,147 @@ export function useTrips() {
       })
       return { queuedOffline: true }
     }
+  }
+
+  async function setStopStatus(
+    stop: TripStopRecord,
+    status: TripStopStatus,
+  ): Promise<{ queuedOffline: boolean }> {
+    const uid = userId.value
+    if (!uid) {
+      throw new Error('Usuário não autenticado.')
+    }
+
+    const clearCheckin = status === 'pendente' || status === 'pulada' || status === 'substituida'
+    stopsByTrip.value = {
+      ...stopsByTrip.value,
+      [stop.viagem_id]: (stopsByTrip.value[stop.viagem_id] ?? []).map((s) =>
+        s.id === stop.id
+          ? {
+              ...s,
+              status_parada: status,
+              ...(clearCheckin ? { checkin_em: null, checkin_odo_km: null } : {}),
+            }
+          : s,
+      ),
+    }
+    await persistTripBundle(stop.viagem_id, stop.veiculo_id)
+
+    if (!isOnline.value) {
+      await enqueueStopStatus({
+        veiculoId: stop.veiculo_id,
+        viagemId: stop.viagem_id,
+        stopId: stop.id,
+        statusParada: status,
+        clearCheckin,
+      })
+      return { queuedOffline: true }
+    }
+
+    try {
+      const payload: Database['public']['Tables']['paradas_viagem']['Update'] = {
+        status_parada: status,
+      }
+      if (clearCheckin) {
+        payload.checkin_em = null
+        payload.checkin_odo_km = null
+      }
+      const { error: statusErr } = await supabase
+        .from('paradas_viagem')
+        .update(payload)
+        .eq('id', stop.id)
+        .eq('user_id', uid)
+
+      if (statusErr && !isMissingTripColumnError(statusErr, 'status_parada')) {
+        throw statusErr
+      }
+      return { queuedOffline: false }
+    } catch (err) {
+      await enqueueStopStatus({
+        veiculoId: stop.veiculo_id,
+        viagemId: stop.viagem_id,
+        stopId: stop.id,
+        statusParada: status,
+        clearCheckin,
+        lastError: err instanceof Error ? err.message : 'Falha de conexão ao atualizar status.',
+      })
+      return { queuedOffline: true }
+    }
+  }
+
+  async function toggleTripRainMode(
+    trip: TripRecord,
+    nextRainMode: boolean,
+  ): Promise<{ queuedOffline: boolean }> {
+    const uid = userId.value
+    if (!uid) {
+      throw new Error('Usuário não autenticado.')
+    }
+
+    trips.value = trips.value.map((t) =>
+      t.id === trip.id ? { ...t, modo_chuva: nextRainMode } : t,
+    )
+    if (loadedVehicleId.value === trip.veiculo_id) {
+      writeTripsCache(uid, trip.veiculo_id, trips.value)
+    }
+
+    if (!isOnline.value) {
+      await enqueueTripSettings({
+        veiculoId: trip.veiculo_id,
+        viagemId: trip.id,
+        modoChuva: nextRainMode,
+      })
+      return { queuedOffline: true }
+    }
+
+    try {
+      const { error: updErr } = await supabase
+        .from('viagens')
+        .update({ modo_chuva: nextRainMode })
+        .eq('id', trip.id)
+        .eq('user_id', uid)
+      if (updErr && !isMissingTripColumnError(updErr, 'modo_chuva')) {
+        throw updErr
+      }
+      return { queuedOffline: false }
+    } catch (err) {
+      await enqueueTripSettings({
+        veiculoId: trip.veiculo_id,
+        viagemId: trip.id,
+        modoChuva: nextRainMode,
+        lastError: err instanceof Error ? err.message : 'Falha de conexão ao atualizar Modo Chuva.',
+      })
+      return { queuedOffline: true }
+    }
+  }
+
+  async function applyContingencySkipPlan(
+    trip: TripRecord,
+    params: { skipIds: string[]; restoreIds: string[]; rainMode?: boolean },
+  ): Promise<{ queuedOffline: boolean }> {
+    const allStops = stopsByTrip.value[trip.id] ?? []
+    let queuedAny = false
+
+    for (const stopId of params.skipIds) {
+      const target = allStops.find((s) => s.id === stopId)
+      if (target) {
+        const res = await setStopStatus(target, 'pulada')
+        if (res.queuedOffline) queuedAny = true
+      }
+    }
+    for (const stopId of params.restoreIds) {
+      const target = allStops.find((s) => s.id === stopId)
+      if (target) {
+        const res = await setStopStatus(target, 'pendente')
+        if (res.queuedOffline) queuedAny = true
+      }
+    }
+    if (params.rainMode !== undefined && Boolean(trip.modo_chuva) !== params.rainMode) {
+      const res = await toggleTripRainMode(trip, params.rainMode)
+      if (res.queuedOffline) queuedAny = true
+    }
+
+    return { queuedOffline: queuedAny }
   }
 
   async function saveTripStory(
@@ -1924,6 +2216,277 @@ export function useTrips() {
     await fetchTripDetails(item.viagem_id)
   }
 
+  async function completeFuelStopCheckin(
+    stop: TripStopRecord,
+    params: {
+      fuelEntryId: string
+      odoKm: number | null
+      timestampIso: string
+      coords: { latitude: number; longitude: number } | null
+    },
+  ): Promise<{ queuedOffline: boolean }> {
+    const uid = userId.value
+    if (!uid) {
+      throw new Error('Usuário não autenticado.')
+    }
+
+    // Preserva sempre o pino verificado da parada se já existir
+    const hasStopCoords = stop.latitude != null && stop.longitude != null
+    const resolvedLat = hasStopCoords ? stop.latitude : (params.coords?.latitude ?? null)
+    const resolvedLng = hasStopCoords ? stop.longitude : (params.coords?.longitude ?? null)
+
+    stopsByTrip.value = {
+      ...stopsByTrip.value,
+      [stop.viagem_id]: (stopsByTrip.value[stop.viagem_id] ?? []).map((s) =>
+        s.id === stop.id
+          ? {
+              ...s,
+              status_parada: 'concluida',
+              checkin_em: params.timestampIso,
+              checkin_odo_km: params.odoKm,
+              latitude: resolvedLat,
+              longitude: resolvedLng,
+            }
+          : s,
+      ),
+    }
+    await persistTripBundle(stop.viagem_id, stop.veiculo_id)
+    await linkFuelEntryToStop(params.fuelEntryId, stop.id)
+
+    if (!isOnline.value) {
+      await enqueueStopCheckin({
+        veiculoId: stop.veiculo_id,
+        viagemId: stop.viagem_id,
+        stopId: stop.id,
+        checkinEm: params.timestampIso,
+        checkinOdoKm: params.odoKm,
+        latitude: resolvedLat,
+        longitude: resolvedLng,
+        photoBlob: null,
+        legenda: null,
+        capturadaEm: null,
+      })
+      return { queuedOffline: true }
+    }
+
+    try {
+      const updatePayload: Database['public']['Tables']['paradas_viagem']['Update'] = {
+        status_parada: 'concluida',
+        checkin_em: params.timestampIso,
+        checkin_odo_km: params.odoKm,
+      }
+      if (!hasStopCoords && resolvedLat !== null && resolvedLng !== null) {
+        updatePayload.latitude = resolvedLat
+        updatePayload.longitude = resolvedLng
+      }
+      let { error: updErr } = await supabase
+        .from('paradas_viagem')
+        .update(updatePayload)
+        .eq('id', stop.id)
+        .eq('user_id', uid)
+
+      if (updErr && isMissingTripColumnError(updErr, 'status_parada')) {
+        delete updatePayload.status_parada
+        const retryRes = await supabase
+          .from('paradas_viagem')
+          .update(updatePayload)
+          .eq('id', stop.id)
+          .eq('user_id', uid)
+        updErr = retryRes.error
+      }
+
+      if (updErr) {
+        throw updErr
+      }
+      return { queuedOffline: false }
+    } catch (err) {
+      await enqueueStopCheckin({
+        veiculoId: stop.veiculo_id,
+        viagemId: stop.viagem_id,
+        stopId: stop.id,
+        checkinEm: params.timestampIso,
+        checkinOdoKm: params.odoKm,
+        latitude: resolvedLat,
+        longitude: resolvedLng,
+        photoBlob: null,
+        legenda: null,
+        capturadaEm: null,
+        lastError: err instanceof Error ? err.message : 'Falha de conexão no check-in do posto.',
+      })
+      return { queuedOffline: true }
+    }
+  }
+
+  async function insertImprovisedFuelStop(
+    trip: TripRecord,
+    params: {
+      fuelEntryId: string
+      replacedStop?: TripStopRecord | null
+      postoNome: string | null
+      odoKm: number | null
+      kmPrevisto: number | null
+      dayNumber: number
+      afterStopId?: string | null
+      timestampIso: string
+      coords: { latitude: number; longitude: number } | null
+      tanqueCheio: boolean
+      litros: number | null
+    },
+  ): Promise<{ stop: TripStopRecord; queuedOffline: boolean }> {
+    const uid = userId.value
+    if (!uid) {
+      throw new Error('Usuário não autenticado.')
+    }
+
+    let queuedAny = false
+    if (params.replacedStop) {
+      const repRes = await setStopStatus(params.replacedStop, 'substituida')
+      if (repRes.queuedOffline) {
+        queuedAny = true
+      }
+    }
+
+    const currentStops = stopsByTrip.value[trip.id] ?? []
+    const dayStops = currentStops.filter((s) => (s.dia_numero || 1) === params.dayNumber)
+    let targetOrder = dayStops.reduce((max, s) => Math.max(max, s.ordem), 0) + 1
+    if (params.replacedStop && (params.replacedStop.dia_numero || 1) === params.dayNumber) {
+      targetOrder = params.replacedStop.ordem
+    } else if (params.afterStopId) {
+      const afterStop = dayStops.find((s) => s.id === params.afterStopId)
+      if (afterStop) {
+        targetOrder = afterStop.ordem
+      }
+    }
+
+    const litersLabel =
+      params.litros !== null && Number.isFinite(params.litros)
+        ? `${params.litros.toFixed(2).replace('.', ',')} L`
+        : null
+    const fillDesc = params.tanqueCheio
+      ? litersLabel
+        ? `Tanque cheio (${litersLabel})`
+        : 'Tanque cheio'
+      : litersLabel
+        ? `Abastecimento parcial (${litersLabel})`
+        : 'Abastecimento parcial'
+    const obsParts = [fillDesc]
+    if (params.replacedStop) {
+      obsParts.push(`Substituiu "${params.replacedStop.titulo}"`)
+    }
+
+    const nowIso = new Date().toISOString()
+    const newId = crypto.randomUUID()
+    const resolvedTitle = params.postoNome?.trim()
+      ? `Abastecimento - ${params.postoNome.trim()}`
+      : 'Abastecimento improvisado'
+    const dataPrevista = params.replacedStop?.data_prevista ?? params.timestampIso.slice(0, 10)
+    const fusoIana =
+      params.replacedStop?.fuso_iana ??
+      inferBrazilTimezoneIana(
+        params.replacedStop?.local_busca ?? trip.origem,
+        params.coords?.longitude,
+      )
+
+    const queueStopPayload = {
+      id: newId,
+      ordem: targetOrder,
+      dia_numero: params.dayNumber >= 1 ? params.dayNumber : 1,
+      data_prevista: dataPrevista,
+      horario_previsto: null,
+      titulo: resolvedTitle,
+      tipo: 'abastecimento' as TripStopType,
+      km_previsto: params.kmPrevisto,
+      local_busca: params.postoNome?.trim() || null,
+      checkin_em: params.timestampIso,
+      checkin_odo_km: params.odoKm,
+      latitude: params.coords?.latitude ?? null,
+      longitude: params.coords?.longitude ?? null,
+      observacoes: obsParts.join(' · '),
+      tipo_vinculo: 'autonomia' as TripStopBinding,
+      status_parada: 'concluida' as TripStopStatus,
+      improvisada: true,
+      tempo_parada_min: 15,
+      fuso_iana: fusoIana,
+    }
+
+    const optimisticStop: TripStopRecord = {
+      ...queueStopPayload,
+      user_id: uid,
+      veiculo_id: trip.veiculo_id,
+      viagem_id: trip.id,
+      relato: null,
+      janela_abre: null,
+      janela_fecha: null,
+      compromisso_ate: null,
+      perfil_terreno: null,
+      created_at: nowIso,
+      updated_at: nowIso,
+    }
+
+    stopsByTrip.value = {
+      ...stopsByTrip.value,
+      [trip.id]: [...currentStops, optimisticStop],
+    }
+    await persistTripBundle(trip.id, trip.veiculo_id)
+    await linkFuelEntryToStop(params.fuelEntryId, newId)
+
+    if (!isOnline.value) {
+      await enqueueStopInsert({
+        veiculoId: trip.veiculo_id,
+        viagemId: trip.id,
+        stop: queueStopPayload,
+      })
+      return { stop: optimisticStop, queuedOffline: true }
+    }
+
+    try {
+      const fullInsert: Database['public']['Tables']['paradas_viagem']['Insert'] = {
+        ...queueStopPayload,
+        user_id: uid,
+        veiculo_id: trip.veiculo_id,
+        viagem_id: trip.id,
+      }
+      let { error: insErr } = await supabase
+        .from('paradas_viagem')
+        .upsert(fullInsert, { onConflict: 'id' })
+
+      if (
+        insErr &&
+        (isMissingTripColumnError(insErr, 'tipo_vinculo') ||
+          isMissingTripColumnError(insErr, 'status_parada') ||
+          isMissingTripColumnError(insErr, 'improvisada') ||
+          isMissingTripColumnError(insErr, 'tempo_parada_min') ||
+          isMissingTripColumnError(insErr, 'fuso_iana'))
+      ) {
+        const {
+          tipo_vinculo: _v,
+          status_parada: _st,
+          improvisada: _imp,
+          tempo_parada_min: _tm,
+          fuso_iana: _tz,
+          ...fallbackInsert
+        } = fullInsert
+        const retryRes = await supabase
+          .from('paradas_viagem')
+          .upsert(fallbackInsert, { onConflict: 'id' })
+        insErr = retryRes.error
+      }
+
+      if (insErr) {
+        throw insErr
+      }
+      return { stop: optimisticStop, queuedOffline: queuedAny }
+    } catch (err) {
+      await enqueueStopInsert({
+        veiculoId: trip.veiculo_id,
+        viagemId: trip.id,
+        stop: queueStopPayload,
+        lastError: err instanceof Error ? err.message : 'Falha de conexão ao salvar parada improvisada.',
+      })
+      return { stop: optimisticStop, queuedOffline: true }
+    }
+  }
+
   return {
     trips: readonly(trips),
     activeTrip,
@@ -1949,6 +2512,11 @@ export function useTrips() {
     updateStop,
     reorderStopInDay,
     toggleStopCheckin,
+    completeFuelStopCheckin,
+    insertImprovisedFuelStop,
+    setStopStatus,
+    toggleTripRainMode,
+    applyContingencySkipPlan,
     saveStopRelato,
     saveTripStory,
     deleteStop,

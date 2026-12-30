@@ -1,3 +1,4 @@
+import type { TripStopBinding, TripTerrainProfile } from './tripDynamics'
 import {
   TRIP_CHECKLIST_CATEGORY_OPTIONS,
   TRIP_STOP_TYPE_OPTIONS,
@@ -45,6 +46,13 @@ export function sanitizeAiHelpLevel(value: unknown): AiTripHelpLevel {
   return VALID_HELP_LEVELS.has(normalized) ? (normalized as AiTripHelpLevel) : 'medio'
 }
 
+export interface AiTripAnchorInput {
+  local: string
+  tipo_vinculo: 'pernoite' | 'compromisso' | 'obrigatorio'
+  dia_numero?: number | null
+  horario_limite?: string | null
+}
+
 export interface AiTripStopPlan {
   dia_numero: number
   titulo: string
@@ -54,6 +62,11 @@ export interface AiTripStopPlan {
   km_previsto: number | null
   local_busca: string | null
   observacoes: string | null
+  tipo_vinculo: TripStopBinding | null
+  tempo_parada_min: number | null
+  janela_fecha: string | null
+  compromisso_ate: string | null
+  perfil_terreno: TripTerrainProfile | null
 }
 
 export interface AiTripChecklistPlan {
@@ -77,9 +90,90 @@ const VALID_STOP_TYPES = new Set<string>(TRIP_STOP_TYPE_OPTIONS.map((o) => o.val
 const VALID_CHECKLIST_CATEGORIES = new Set<string>(
   TRIP_CHECKLIST_CATEGORY_OPTIONS.map((o) => o.value),
 )
+const VALID_BINDINGS = new Set<string>([
+  'pernoite',
+  'compromisso',
+  'obrigatorio',
+  'autonomia',
+  'opcional',
+])
+const VALID_ANCHOR_BINDINGS = new Set<string>(['pernoite', 'compromisso', 'obrigatorio'])
+const VALID_TERRAINS = new Set<string>(['duplicada', 'simples', 'serra', 'terra'])
 
 const MAX_STOPS = 60
 const MAX_CHECKLIST_ITEMS = 25
+const MAX_ANCHORS = 25
+
+function cleanClockHhmm(value: unknown): string | null {
+  if (typeof value !== 'string') {
+    return null
+  }
+  const trimmed = value.trim()
+  if (!trimmed || trimmed.toLowerCase() === 'null') {
+    return null
+  }
+  const match = /^(\d{1,2})[h:](\d{2})$/i.exec(trimmed)
+  if (match) {
+    const h = Number(match[1])
+    const m = Number(match[2])
+    if (Number.isInteger(h) && Number.isInteger(m) && h >= 0 && h <= 23 && m >= 0 && m <= 59) {
+      return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`
+    }
+    return null
+  }
+  const hourOnly = /^(\d{1,2})h$/i.exec(trimmed)
+  if (hourOnly) {
+    const h = Number(hourOnly[1])
+    if (Number.isInteger(h) && h >= 0 && h <= 23) {
+      return `${String(h).padStart(2, '0')}:00`
+    }
+  }
+  return null
+}
+
+function cleanDurationMinutes(value: unknown): number | null {
+  const parsed = cleanNonNegativeInt(value)
+  if (parsed === null || parsed > 720) {
+    return null
+  }
+  return parsed
+}
+
+export function sanitizeAiAnchors(raw: unknown): AiTripAnchorInput[] {
+  if (!Array.isArray(raw)) {
+    return []
+  }
+  const result: AiTripAnchorInput[] = []
+  for (const item of raw) {
+    if (result.length >= MAX_ANCHORS) {
+      break
+    }
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      continue
+    }
+    const obj = item as Record<string, unknown>
+    const local = cleanText(obj.local, 120)
+    if (!local) {
+      continue
+    }
+    const rawBinding =
+      typeof obj.tipo_vinculo === 'string' ? obj.tipo_vinculo.trim().toLowerCase() : ''
+    const tipo_vinculo: AiTripAnchorInput['tipo_vinculo'] = VALID_ANCHOR_BINDINGS.has(rawBinding)
+      ? (rawBinding as AiTripAnchorInput['tipo_vinculo'])
+      : 'obrigatorio'
+    const parsedDay = cleanNonNegativeInt(obj.dia_numero)
+    const dia_numero = parsedDay !== null && parsedDay >= 1 ? Math.min(30, parsedDay) : null
+    const horario_limite = cleanClockHhmm(obj.horario_limite)
+
+    result.push({
+      local,
+      tipo_vinculo,
+      dia_numero,
+      horario_limite,
+    })
+  }
+  return result
+}
 
 function cleanText(value: unknown, maxLength: number): string | null {
   if (typeof value !== 'string') {
@@ -192,6 +286,18 @@ export function sanitizeAiTripPlan(raw: unknown): AiTripPlanResult {
       ? (rawTipo as TripStopType)
       : 'parada'
 
+    const rawBinding =
+      typeof stopObj.tipo_vinculo === 'string' ? stopObj.tipo_vinculo.trim().toLowerCase() : ''
+    const tipo_vinculo: TripStopBinding | null = VALID_BINDINGS.has(rawBinding)
+      ? (rawBinding as TripStopBinding)
+      : null
+
+    const rawTerrain =
+      typeof stopObj.perfil_terreno === 'string' ? stopObj.perfil_terreno.trim().toLowerCase() : ''
+    const perfil_terreno: TripTerrainProfile | null = VALID_TERRAINS.has(rawTerrain)
+      ? (rawTerrain as TripTerrainProfile)
+      : null
+
     validStops.push({
       index: i,
       stop: {
@@ -203,6 +309,11 @@ export function sanitizeAiTripPlan(raw: unknown): AiTripPlanResult {
         km_previsto: cleanNonNegativeInt(stopObj.km_previsto),
         local_busca: cleanText(stopObj.local_busca, 120),
         observacoes: cleanText(stopObj.observacoes, 300),
+        tipo_vinculo,
+        tempo_parada_min: cleanDurationMinutes(stopObj.tempo_parada_min),
+        janela_fecha: cleanClockHhmm(stopObj.janela_fecha),
+        compromisso_ate: cleanClockHhmm(stopObj.compromisso_ate),
+        perfil_terreno,
       },
     })
   }

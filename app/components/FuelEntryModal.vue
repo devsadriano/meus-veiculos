@@ -36,6 +36,7 @@ import {
   type VehicleCapacityInfo,
 } from '~/utils/fuelCalculations'
 import type { ProcessedFuelPhoto } from '~/composables/useImageExif'
+import type { FuelSavedEventPayload } from '~/utils/tripDynamics'
 import {
   applyOcrRolesToPhotos,
   cyclePhotoRole,
@@ -71,12 +72,14 @@ const MAX_PHOTOS = 2
 const props = defineProps<{
   editingEntry?: FuelEntryRecord | null
   defaultTripId?: string | null
+  defaultParadaId?: string | null
+  defaultPostoNome?: string | null
 }>()
 
 const isOpen = defineModel<boolean>({ required: true })
 
 const emit = defineEmits<{
-  saved: [result: { id: string; status: 'synced' | 'pending'; vehicleId: string; isEdit: boolean }]
+  saved: [result: FuelSavedEventPayload]
   deleted: [entryId: string]
 }>()
 
@@ -284,7 +287,7 @@ function initializeForm() {
     dataStr.value = toDateInputValue(now)
     horaStr.value = toTimeInputValue(now)
     dateEditedManually.value = false
-    postoNome.value = ''
+    postoNome.value = props.defaultPostoNome?.trim() || ''
     observacoes.value = ''
     const preferredTrip =
       props.defaultTripId ||
@@ -927,9 +930,20 @@ async function handleSave() {
     const parsedRearPsi = parsePtBrNumber(pressaoTraseiroStr.value)
     const parsedBatteryVolts = parsePtBrNumber(bateriaVoltsStr.value)
 
+    const resolvedParadaId = props.editingEntry
+      ? selectedViagemId.value
+        ? (props.editingEntry.parada_id ?? null)
+        : null
+      : selectedViagemId.value &&
+          props.defaultTripId &&
+          selectedViagemId.value === props.defaultTripId
+        ? props.defaultParadaId || null
+        : null
+
     const commonFields = {
       veiculo_id: vehicle.id,
       viagem_id: selectedViagemId.value || null,
+      parada_id: resolvedParadaId,
       data_hora: targetDateIso.value,
       odo_km: faltaPainel.value ? null : parsedOdoKm.value,
       litros: isEditingMarcoInicial.value && !litrosStr.value.trim() ? null : parsedLitros.value,
@@ -976,6 +990,14 @@ async function handleSave() {
         status: updated.status,
         vehicleId: vehicle.id,
         isEdit: true,
+        viagemId: commonFields.viagem_id,
+        paradaId: resolvedParadaId,
+        odoKm: commonFields.odo_km,
+        litros: commonFields.litros,
+        tanqueCheio: commonFields.tanque_cheio,
+        postoNome: commonFields.posto_nome,
+        dataHora: commonFields.data_hora,
+        exifGps: gpsNote,
       })
       return
     }
@@ -996,6 +1018,14 @@ async function handleSave() {
       status: result.status,
       vehicleId: vehicle.id,
       isEdit: false,
+      viagemId: commonFields.viagem_id,
+      paradaId: resolvedParadaId,
+      odoKm: commonFields.odo_km,
+      litros: commonFields.litros,
+      tanqueCheio: commonFields.tanque_cheio,
+      postoNome: commonFields.posto_nome,
+      dataHora: commonFields.data_hora,
+      exifGps: gpsNote,
     })
   } catch (err) {
     submitError.value = err instanceof Error ? err.message : 'Erro ao salvar abastecimento.'

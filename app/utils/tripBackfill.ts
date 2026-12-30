@@ -78,10 +78,21 @@ export function inferLegacyTripDates(
 
 type MinimalStopForInference = Pick<
   TripStopRecord,
-  'titulo' | 'tipo' | 'dia_numero' | 'local_busca' | 'observacoes' | 'data_prevista' | 'horario_previsto'
+  | 'titulo'
+  | 'tipo'
+  | 'dia_numero'
+  | 'local_busca'
+  | 'observacoes'
+  | 'data_prevista'
+  | 'horario_previsto'
 > & {
   latitude?: number | null
   longitude?: number | null
+  tipo_vinculo?: string | null
+  tempo_parada_min?: number | null
+  janela_fecha?: string | null
+  perfil_terreno?: string | null
+  fuso_iana?: string | null
 }
 
 interface RotaBikerStopInference {
@@ -90,6 +101,11 @@ interface RotaBikerStopInference {
   local_busca: string
   latitude: number
   longitude: number
+  fuso_iana: string
+  tipo_vinculo: 'pernoite' | 'compromisso' | 'obrigatorio' | 'autonomia' | 'opcional'
+  tempo_parada_min: number
+  janela_fecha?: string
+  perfil_terreno?: 'duplicada' | 'simples' | 'serra' | 'terra'
 }
 
 function matchRotaBikerStop(
@@ -112,6 +128,9 @@ function matchRotaBikerStop(
       local_busca: 'R. Santa Gertrúdes, 60 - Vila Nasser, Campo Grande - MS',
       latitude: -20.41735,
       longitude: -54.638389,
+      fuso_iana: 'America/Campo_Grande',
+      tipo_vinculo: 'obrigatorio',
+      tempo_parada_min: 0,
     }
   }
 
@@ -122,6 +141,10 @@ function matchRotaBikerStop(
       local_busca: 'MS-338, 1617 - Santa Rita do Pardo - MS',
       latitude: -21.305664,
       longitude: -52.823934,
+      fuso_iana: 'America/Campo_Grande',
+      tipo_vinculo: 'autonomia',
+      tempo_parada_min: 15,
+      janela_fecha: '22:00',
     }
   }
 
@@ -132,6 +155,9 @@ function matchRotaBikerStop(
       local_busca: 'Rod. Raposo Tavares (SP-270), s/n - Vila Recreio, Presidente Epitácio - SP',
       latitude: -21.780334,
       longitude: -52.152482,
+      fuso_iana: 'America/Sao_Paulo',
+      tipo_vinculo: 'autonomia',
+      tempo_parada_min: 50,
     }
   }
 
@@ -143,6 +169,9 @@ function matchRotaBikerStop(
       local_busca: 'Maringá - PR',
       latitude: -23.421,
       longitude: -51.933056,
+      fuso_iana: 'America/Sao_Paulo',
+      tipo_vinculo: 'opcional',
+      tempo_parada_min: 30,
     }
   }
 
@@ -154,6 +183,9 @@ function matchRotaBikerStop(
       local_busca: 'Maringá - PR',
       latitude: -23.421,
       longitude: -51.933056,
+      fuso_iana: 'America/Sao_Paulo',
+      tipo_vinculo: 'obrigatorio',
+      tempo_parada_min: 0,
     }
   }
 
@@ -164,6 +196,9 @@ function matchRotaBikerStop(
       local_busca: 'BR-376 (Rod. do Café), km 296 - Serra do Cadeado, Mauá da Serra - PR',
       latitude: -23.912213,
       longitude: -51.184492,
+      fuso_iana: 'America/Sao_Paulo',
+      tipo_vinculo: 'autonomia',
+      tempo_parada_min: 35,
     }
   }
 
@@ -174,6 +209,10 @@ function matchRotaBikerStop(
       local_busca: 'Rod. PR-218, km 11 (R. Benedito Salles, 2639 · Caldo de Cana do Amaral) - Carlópolis - PR',
       latitude: -23.41976,
       longitude: -49.70885,
+      fuso_iana: 'America/Sao_Paulo',
+      tipo_vinculo: 'opcional',
+      tempo_parada_min: 15,
+      janela_fecha: '17:00',
     }
   }
 
@@ -184,6 +223,9 @@ function matchRotaBikerStop(
       local_busca: 'Rod. PR-092, km 280,4 (Super Posto) / R. Penido Rosa, 50 - Siqueira Campos - PR',
       latitude: -23.6889,
       longitude: -49.8256,
+      fuso_iana: 'America/Sao_Paulo',
+      tipo_vinculo: 'opcional',
+      tempo_parada_min: 50,
     }
   }
 
@@ -194,6 +236,9 @@ function matchRotaBikerStop(
       local_busca: 'Rod. PR-090, km 147 - Piraí do Sul - PR',
       latitude: -24.537761,
       longitude: -49.959283,
+      fuso_iana: 'America/Sao_Paulo',
+      tipo_vinculo: 'autonomia',
+      tempo_parada_min: 15,
     }
   }
 
@@ -204,6 +249,9 @@ function matchRotaBikerStop(
       local_busca: 'Rod. PR-513 (Estr. Pery Pereira Costa, 500 m do Buraco do Padre) - Itaiacoca, Ponta Grossa - PR',
       latitude: -25.142165,
       longitude: -49.981155,
+      fuso_iana: 'America/Sao_Paulo',
+      tipo_vinculo: 'opcional',
+      tempo_parada_min: 15,
     }
   }
 
@@ -215,6 +263,9 @@ function matchRotaBikerStop(
       local_busca: 'Ponta Grossa - PR',
       latitude: -25.0945,
       longitude: -50.1633,
+      fuso_iana: 'America/Sao_Paulo',
+      tipo_vinculo: 'obrigatorio',
+      tempo_parada_min: 0,
     }
   }
 
@@ -225,6 +276,10 @@ function matchRotaBikerStop(
       local_busca: 'BR-476 (Estr. da Ribeira / Rastro da Serpente), km 71 - Bocaiúva do Sul - PR',
       latitude: -25.07777,
       longitude: -49.086298,
+      fuso_iana: 'America/Sao_Paulo',
+      tipo_vinculo: 'opcional',
+      tempo_parada_min: 15,
+      perfil_terreno: 'serra',
     }
   }
 
@@ -239,6 +294,10 @@ function matchRotaBikerStop(
       local_busca: 'Rua Desembargador Westphalen, 2747 - Loja 01, Parolin, Curitiba - PR',
       latitude: -25.4525,
       longitude: -49.2789,
+      fuso_iana: 'America/Sao_Paulo',
+      tipo_vinculo: 'compromisso',
+      tempo_parada_min: 0,
+      janela_fecha: '18:00',
     }
   }
 
@@ -251,6 +310,9 @@ function matchRotaBikerStop(
         local_busca: 'Maringá - PR',
         latitude: -23.421,
         longitude: -51.933056,
+        fuso_iana: 'America/Sao_Paulo',
+        tipo_vinculo: 'pernoite',
+        tempo_parada_min: 0,
       }
     }
     return {
@@ -259,6 +321,9 @@ function matchRotaBikerStop(
       local_busca: 'Maringá - PR',
       latitude: -23.421,
       longitude: -51.933056,
+      fuso_iana: 'America/Sao_Paulo',
+      tipo_vinculo: 'opcional',
+      tempo_parada_min: 30,
     }
   }
 
@@ -271,6 +336,9 @@ function matchRotaBikerStop(
         local_busca: 'Ponta Grossa - PR',
         latitude: -25.0945,
         longitude: -50.1633,
+        fuso_iana: 'America/Sao_Paulo',
+        tipo_vinculo: 'pernoite',
+        tempo_parada_min: 0,
       }
     }
     return {
@@ -279,6 +347,9 @@ function matchRotaBikerStop(
       local_busca: 'Ponta Grossa - PR',
       latitude: -25.0945,
       longitude: -50.1633,
+      fuso_iana: 'America/Sao_Paulo',
+      tipo_vinculo: 'obrigatorio',
+      tempo_parada_min: 0,
     }
   }
 
@@ -357,6 +428,11 @@ export function inferLegacyStopSchedule(
   local_busca?: string
   latitude?: number
   longitude?: number
+  fuso_iana?: string
+  tipo_vinculo?: 'pernoite' | 'compromisso' | 'obrigatorio' | 'autonomia' | 'opcional'
+  tempo_parada_min?: number
+  janela_fecha?: string
+  perfil_terreno?: 'duplicada' | 'simples' | 'serra' | 'terra'
 } | null {
   const isRotaBiker = isRotaBikerCuritibaTrip(trip)
   const matched = isRotaBiker ? matchRotaBikerStop(stop) : null
@@ -370,11 +446,20 @@ export function inferLegacyStopSchedule(
       isGenericOrEmptyAddress(stop.local_busca, matched.local_busca) &&
       stop.local_busca?.trim() !== matched.local_busca,
   )
+  const needsDynamicMeta = Boolean(
+    isRotaBiker &&
+      matched &&
+      (!stop.fuso_iana ||
+        !stop.tipo_vinculo ||
+        stop.tempo_parada_min == null ||
+        (matched.janela_fecha && !stop.janela_fecha) ||
+        (matched.perfil_terreno && !stop.perfil_terreno)),
+  )
 
   if (
     stop.data_prevista &&
     stop.horario_previsto &&
-    (!isRotaBiker || (!needsCoordUpdate && !needsAddressUpdate))
+    (!isRotaBiker || (!needsCoordUpdate && !needsAddressUpdate && !needsDynamicMeta))
   ) {
     return null
   }
@@ -385,6 +470,11 @@ export function inferLegacyStopSchedule(
     local_busca?: string
     latitude?: number
     longitude?: number
+    fuso_iana?: string
+    tipo_vinculo?: 'pernoite' | 'compromisso' | 'obrigatorio' | 'autonomia' | 'opcional'
+    tempo_parada_min?: number
+    janela_fecha?: string
+    perfil_terreno?: 'duplicada' | 'simples' | 'serra' | 'terra'
   } = {}
   const obsTime = extractScheduleTimeFromText(stop.observacoes)
 
@@ -411,6 +501,23 @@ export function inferLegacyStopSchedule(
     ) {
       patch.latitude = matched.latitude
       patch.longitude = matched.longitude
+    }
+    if (matched) {
+      if (!stop.fuso_iana) {
+        patch.fuso_iana = matched.fuso_iana
+      }
+      if (!stop.tipo_vinculo) {
+        patch.tipo_vinculo = matched.tipo_vinculo
+      }
+      if (stop.tempo_parada_min == null) {
+        patch.tempo_parada_min = matched.tempo_parada_min
+      }
+      if (matched.janela_fecha && !stop.janela_fecha) {
+        patch.janela_fecha = matched.janela_fecha
+      }
+      if (matched.perfil_terreno && !stop.perfil_terreno) {
+        patch.perfil_terreno = matched.perfil_terreno
+      }
     }
   } else if (!stop.horario_previsto && obsTime) {
     patch.horario_previsto = obsTime

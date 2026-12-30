@@ -27,6 +27,7 @@ export type Database = {
           litros: number | null
           observacoes: string | null
           odo_km: number | null
+          parada_id?: string | null
           posto_nome: string | null
           preco_litro: number | null
           pressao_dianteiro_psi: number | null
@@ -53,6 +54,7 @@ export type Database = {
           litros?: number | null
           observacoes?: string | null
           odo_km?: number | null
+          parada_id?: string | null
           posto_nome?: string | null
           preco_litro?: number | null
           pressao_dianteiro_psi?: number | null
@@ -78,6 +80,7 @@ export type Database = {
           litros?: number | null
           observacoes?: string | null
           odo_km?: number | null
+          parada_id?: string | null
           posto_nome?: string | null
           preco_litro?: number | null
           pressao_dianteiro_psi?: number | null
@@ -92,6 +95,13 @@ export type Database = {
           viagem_id?: string | null
         }
         Relationships: [
+          {
+            foreignKeyName: "abastecimentos_parada_id_fkey"
+            columns: ["parada_id"]
+            isOneToOne: false
+            referencedRelation: "paradas_viagem"
+            referencedColumns: ["id"]
+          },
           {
             foreignKeyName: "abastecimentos_veiculo_id_fkey"
             columns: ["veiculo_id"]
@@ -668,19 +678,28 @@ export type Database = {
         Row: {
           checkin_em: string | null
           checkin_odo_km: number | null
+          compromisso_ate?: string | null
           created_at: string
           data_prevista: string | null
           dia_numero: number
+          fuso_iana?: string | null
           horario_previsto: string | null
           id: string
+          improvisada?: boolean | null
+          janela_abre?: string | null
+          janela_fecha?: string | null
           km_previsto: number | null
           latitude: number | null
           local_busca: string | null
           longitude: number | null
           observacoes: string | null
           ordem: number
+          perfil_terreno?: string | null
           relato: string | null
+          status_parada?: string | null
+          tempo_parada_min?: number | null
           tipo: string
+          tipo_vinculo?: string | null
           titulo: string
           updated_at: string
           user_id: string
@@ -691,19 +710,28 @@ export type Database = {
         Insert: {
           checkin_em?: string | null
           checkin_odo_km?: number | null
+          compromisso_ate?: string | null
           created_at?: string
           data_prevista?: string | null
           dia_numero?: number
+          fuso_iana?: string | null
           horario_previsto?: string | null
           id?: string
+          improvisada?: boolean | null
+          janela_abre?: string | null
+          janela_fecha?: string | null
           km_previsto?: number | null
           latitude?: number | null
           local_busca?: string | null
           longitude?: number | null
           observacoes?: string | null
           ordem?: number
+          perfil_terreno?: string | null
           relato?: string | null
+          status_parada?: string | null
+          tempo_parada_min?: number | null
           tipo?: string
+          tipo_vinculo?: string | null
           titulo: string
           updated_at?: string
           user_id: string
@@ -713,19 +741,28 @@ export type Database = {
         Update: {
           checkin_em?: string | null
           checkin_odo_km?: number | null
+          compromisso_ate?: string | null
           created_at?: string
           data_prevista?: string | null
           dia_numero?: number
+          fuso_iana?: string | null
           horario_previsto?: string | null
           id?: string
+          improvisada?: boolean | null
+          janela_abre?: string | null
+          janela_fecha?: string | null
           km_previsto?: number | null
           latitude?: number | null
           local_busca?: string | null
           longitude?: number | null
           observacoes?: string | null
           ordem?: number
+          perfil_terreno?: string | null
           relato?: string | null
+          status_parada?: string | null
+          tempo_parada_min?: number | null
           tipo?: string
+          tipo_vinculo?: string | null
           titulo?: string
           updated_at?: string
           user_id?: string
@@ -1115,9 +1152,12 @@ export type Database = {
           data_prevista_fim: string | null
           data_prevista_inicio: string | null
           destino: string | null
+          evitar_noite?: boolean | null
           historia_gerada: string | null
+          hora_saida_padrao?: string | null
           id: string
           km_estimado: number | null
+          modo_chuva?: boolean | null
           observacoes: string | null
           odo_fim: number | null
           odo_inicio: number | null
@@ -1127,6 +1167,7 @@ export type Database = {
           updated_at: string
           user_id: string
           veiculo_id: string
+          velocidade_media_kmh?: number | null
         }
         ComputedFields: never
         Insert: {
@@ -1136,9 +1177,12 @@ export type Database = {
           data_prevista_fim?: string | null
           data_prevista_inicio?: string | null
           destino?: string | null
+          evitar_noite?: boolean | null
           historia_gerada?: string | null
+          hora_saida_padrao?: string | null
           id?: string
           km_estimado?: number | null
+          modo_chuva?: boolean | null
           observacoes?: string | null
           odo_fim?: number | null
           odo_inicio?: number | null
@@ -1148,6 +1192,7 @@ export type Database = {
           updated_at?: string
           user_id: string
           veiculo_id: string
+          velocidade_media_kmh?: number | null
         }
         Update: {
           created_at?: string
@@ -1156,9 +1201,12 @@ export type Database = {
           data_prevista_fim?: string | null
           data_prevista_inicio?: string | null
           destino?: string | null
+          evitar_noite?: boolean | null
           historia_gerada?: string | null
+          hora_saida_padrao?: string | null
           id?: string
           km_estimado?: number | null
+          modo_chuva?: boolean | null
           observacoes?: string | null
           odo_fim?: number | null
           odo_inicio?: number | null
@@ -1168,6 +1216,7 @@ export type Database = {
           updated_at?: string
           user_id?: string
           veiculo_id?: string
+          velocidade_media_kmh?: number | null
         }
         Relationships: [
           {

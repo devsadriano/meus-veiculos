@@ -1,11 +1,13 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb'
 import type { Database } from '~/types/database.types'
+import type { TripStopBinding, TripStopStatus } from '~/utils/tripDynamics'
 import type {
   TripChecklistRecord,
   TripExpenseCategory,
   TripExpenseRecord,
   TripPhotoRecord,
   TripStopRecord,
+  TripStopType,
 } from '~/utils/tripHelpers'
 import type { TripRouteConditionsReport } from '~/utils/tripRouteConditions'
 
@@ -49,6 +51,61 @@ export type PendingTripAction =
       viagemId: string
       stopId: string
       relato: string | null
+      createdAtLocal: string
+      lastError: string | null
+    }
+  | {
+      id: string
+      actionType: 'stop_status'
+      userId: string
+      veiculoId: string
+      viagemId: string
+      stopId: string
+      statusParada: TripStopStatus
+      clearCheckin?: boolean
+      createdAtLocal: string
+      lastError: string | null
+    }
+  | {
+      id: string
+      actionType: 'stop_insert'
+      userId: string
+      veiculoId: string
+      viagemId: string
+      stop: {
+        id: string
+        ordem: number
+        dia_numero: number
+        data_prevista: string | null
+        horario_previsto: string | null
+        titulo: string
+        tipo: TripStopType
+        km_previsto: number | null
+        local_busca: string | null
+        checkin_em: string | null
+        checkin_odo_km: number | null
+        latitude: number | null
+        longitude: number | null
+        observacoes: string | null
+        tipo_vinculo: TripStopBinding | null
+        status_parada: TripStopStatus
+        improvisada: boolean
+        tempo_parada_min: number | null
+        fuso_iana: string | null
+      }
+      createdAtLocal: string
+      lastError: string | null
+    }
+  | {
+      id: string
+      actionType: 'trip_settings'
+      userId: string
+      veiculoId: string
+      viagemId: string
+      modoChuva?: boolean
+      velocidadeMediaKmh?: number | null
+      evitarNoite?: boolean
+      horaSaidaPadrao?: string | null
       createdAtLocal: string
       lastError: string | null
     }
@@ -318,6 +375,94 @@ export function useTripQueue() {
     return item
   }
 
+  async function enqueueStopStatus(params: {
+    veiculoId: string
+    viagemId: string
+    stopId: string
+    statusParada: TripStopStatus
+    clearCheckin?: boolean
+    lastError?: string | null
+  }): Promise<PendingTripAction> {
+    const uid = userId.value
+    if (!uid) {
+      throw new Error('Usuário não autenticado.')
+    }
+    const item: PendingTripAction = {
+      id: crypto.randomUUID(),
+      actionType: 'stop_status',
+      userId: uid,
+      veiculoId: params.veiculoId,
+      viagemId: params.viagemId,
+      stopId: params.stopId,
+      statusParada: params.statusParada,
+      clearCheckin: params.clearCheckin,
+      createdAtLocal: new Date().toISOString(),
+      lastError: params.lastError ?? null,
+    }
+    const db = await getTripQueueDb()
+    await db.put(STORE_NAME, item)
+    await refreshTripQueue()
+    return item
+  }
+
+  async function enqueueStopInsert(params: {
+    veiculoId: string
+    viagemId: string
+    stop: Extract<PendingTripAction, { actionType: 'stop_insert' }>['stop']
+    lastError?: string | null
+  }): Promise<PendingTripAction> {
+    const uid = userId.value
+    if (!uid) {
+      throw new Error('Usuário não autenticado.')
+    }
+    const item: PendingTripAction = {
+      id: crypto.randomUUID(),
+      actionType: 'stop_insert',
+      userId: uid,
+      veiculoId: params.veiculoId,
+      viagemId: params.viagemId,
+      stop: params.stop,
+      createdAtLocal: new Date().toISOString(),
+      lastError: params.lastError ?? null,
+    }
+    const db = await getTripQueueDb()
+    await db.put(STORE_NAME, item)
+    await refreshTripQueue()
+    return item
+  }
+
+  async function enqueueTripSettings(params: {
+    veiculoId: string
+    viagemId: string
+    modoChuva?: boolean
+    velocidadeMediaKmh?: number | null
+    evitarNoite?: boolean
+    horaSaidaPadrao?: string | null
+    lastError?: string | null
+  }): Promise<PendingTripAction> {
+    const uid = userId.value
+    if (!uid) {
+      throw new Error('Usuário não autenticado.')
+    }
+    const item: PendingTripAction = {
+      id: crypto.randomUUID(),
+      actionType: 'trip_settings',
+      userId: uid,
+      veiculoId: params.veiculoId,
+      viagemId: params.viagemId,
+      modoChuva: params.modoChuva,
+      velocidadeMediaKmh: params.velocidadeMediaKmh,
+      evitarNoite: params.evitarNoite,
+      horaSaidaPadrao: params.horaSaidaPadrao,
+      createdAtLocal: new Date().toISOString(),
+      lastError: params.lastError ?? null,
+    }
+    const db = await getTripQueueDb()
+    await db.put(STORE_NAME, item)
+    await refreshTripQueue()
+    return item
+  }
+
   async function enqueueTripPhoto(params: {
     veiculoId: string
     viagemId: string
@@ -492,6 +637,7 @@ export function useTripQueue() {
             const updatePayload: Database['public']['Tables']['paradas_viagem']['Update'] = {
               checkin_em: item.checkinEm,
               checkin_odo_km: item.checkinOdoKm,
+              status_parada: 'concluida',
             }
             if (item.latitude !== null && item.longitude !== null) {
               updatePayload.latitude = item.latitude
@@ -507,10 +653,20 @@ export function useTripQueue() {
               .eq('user_id', uid)
 
             if (stopErr && 'relato' in updatePayload && isMissingColumnError(stopErr, 'relato')) {
-              const { relato: _omit, ...fallbackPayload } = updatePayload
+              delete updatePayload.relato
               const retryRes = await supabase
                 .from('paradas_viagem')
-                .update(fallbackPayload)
+                .update(updatePayload)
+                .eq('id', item.stopId)
+                .eq('user_id', uid)
+              stopErr = retryRes.error
+            }
+
+            if (stopErr && 'status_parada' in updatePayload && isMissingColumnError(stopErr, 'status_parada')) {
+              delete updatePayload.status_parada
+              const retryRes = await supabase
+                .from('paradas_viagem')
+                .update(updatePayload)
                 .eq('id', item.stopId)
                 .eq('user_id', uid)
               stopErr = retryRes.error
@@ -551,6 +707,82 @@ export function useTripQueue() {
 
             if (relatoErr && !isMissingColumnError(relatoErr, 'relato')) {
               throw relatoErr
+            }
+          } else if (item.actionType === 'stop_status') {
+            const payload: Database['public']['Tables']['paradas_viagem']['Update'] = {
+              status_parada: item.statusParada,
+            }
+            if (item.clearCheckin) {
+              payload.checkin_em = null
+              payload.checkin_odo_km = null
+            }
+            const { error: statusErr } = await supabase
+              .from('paradas_viagem')
+              .update(payload)
+              .eq('id', item.stopId)
+              .eq('user_id', uid)
+
+            if (statusErr && !isMissingColumnError(statusErr, 'status_parada')) {
+              throw statusErr
+            }
+          } else if (item.actionType === 'stop_insert') {
+            const fullRow: Database['public']['Tables']['paradas_viagem']['Insert'] = {
+              ...item.stop,
+              user_id: uid,
+              veiculo_id: item.veiculoId,
+              viagem_id: item.viagemId,
+            }
+            let { error: insErr } = await supabase
+              .from('paradas_viagem')
+              .upsert(fullRow, { onConflict: 'id' })
+
+            if (
+              insErr &&
+              (isMissingColumnError(insErr, 'tipo_vinculo') ||
+                isMissingColumnError(insErr, 'status_parada') ||
+                isMissingColumnError(insErr, 'improvisada') ||
+                isMissingColumnError(insErr, 'tempo_parada_min') ||
+                isMissingColumnError(insErr, 'fuso_iana'))
+            ) {
+              const {
+                tipo_vinculo: _v,
+                status_parada: _st,
+                improvisada: _imp,
+                tempo_parada_min: _tm,
+                fuso_iana: _tz,
+                ...fallbackRow
+              } = fullRow
+              const retryRes = await supabase
+                .from('paradas_viagem')
+                .upsert(fallbackRow, { onConflict: 'id' })
+              insErr = retryRes.error
+            }
+
+            if (insErr) {
+              throw insErr
+            }
+          } else if (item.actionType === 'trip_settings') {
+            const payload: Database['public']['Tables']['viagens']['Update'] = {}
+            if (item.modoChuva !== undefined) payload.modo_chuva = item.modoChuva
+            if (item.velocidadeMediaKmh !== undefined) payload.velocidade_media_kmh = item.velocidadeMediaKmh
+            if (item.evitarNoite !== undefined) payload.evitar_noite = item.evitarNoite
+            if (item.horaSaidaPadrao !== undefined) payload.hora_saida_padrao = item.horaSaidaPadrao
+            if (Object.keys(payload).length > 0) {
+              const { error: setErr } = await supabase
+                .from('viagens')
+                .update(payload)
+                .eq('id', item.viagemId)
+                .eq('user_id', uid)
+
+              if (
+                setErr &&
+                !isMissingColumnError(setErr, 'modo_chuva') &&
+                !isMissingColumnError(setErr, 'velocidade_media_kmh') &&
+                !isMissingColumnError(setErr, 'evitar_noite') &&
+                !isMissingColumnError(setErr, 'hora_saida_padrao')
+              ) {
+                throw setErr
+              }
             }
           } else if (item.actionType === 'trip_photo') {
             const photoId = item.id
@@ -653,6 +885,9 @@ export function useTripQueue() {
     uploadTripPhoto,
     enqueueStopCheckin,
     enqueueStopRelato,
+    enqueueStopStatus,
+    enqueueStopInsert,
+    enqueueTripSettings,
     enqueueTripPhoto,
     enqueueChecklistToggle,
     enqueueTripExpense,

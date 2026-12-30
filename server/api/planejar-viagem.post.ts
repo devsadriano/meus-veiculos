@@ -1,6 +1,7 @@
 import { GoogleGenAI, Type } from '@google/genai'
 import { serverSupabaseUser } from '#supabase/server'
 import {
+  sanitizeAiAnchors,
   sanitizeAiHelpLevel,
   sanitizeAiTripPlan,
   type AiTripHelpLevel,
@@ -33,6 +34,7 @@ interface PlanTripRequestBody {
   dataPrevistaInicio?: string | null
   pdfBase64?: string | null
   pdfFileName?: string | null
+  anchors?: unknown
   vehicleContext?: VehicleContextInput | null
 }
 
@@ -162,12 +164,14 @@ export default defineEventHandler(async (event): Promise<AiTripPlanResult> => {
     })
   }
 
-  if (!cleanedPdfBase64 && prompt.length < 8) {
+  const anchors = sanitizeAiAnchors(body?.anchors)
+
+  if (!cleanedPdfBase64 && prompt.length < 8 && anchors.length === 0) {
     throw createError({
       statusCode: 400,
       statusMessage: 'INVALID_PROMPT',
       message:
-        'Anexe um PDF de roteiro ou descreva a rota desejada com pelo menos 8 caracteres.',
+        'Anexe um PDF, informe pontos obrigatórios ou descreva a rota desejada com pelo menos 8 caracteres.',
     })
   }
 
@@ -246,12 +250,32 @@ export default defineEventHandler(async (event): Promise<AiTripPlanResult> => {
     '- Sempre que o texto ou PDF informar horários previstos (ex.: "05h39–06h15", "~12h51") ou horários de funcionamento/expediente (ex.: "Abre 06h–22h", "Aberto 24h", "Fecha na segunda", "Oficina 08h30–18h00"), inclua esses horários no início de observacoes da parada correspondente. Preserve também alertas críticos (ex.: tolerância de revisão, fuso horário, risco de pane seca) nas observacoes gerais da viagem.',
     '- DATAS E HORÁRIOS ESTRUTURADOS: extraia data_prevista_inicio e data_prevista_fim no formato YYYY-MM-DD sempre que informados no texto/PDF ou usando a data de saída fornecida pelo usuário. Para cada parada, preencha data_prevista (YYYY-MM-DD, quando conhecida ou derivável da data de saída + dia_numero - 1) e horario_previsto (texto curto, ex.: "06:00", "08h30–09h15" ou "~12h50", quando informado). Se não houver datas no plano nem data de saída informada, retorne null nesses campos.',
     '- Quando uma parada no plano indicar abastecimento obrigatório ou estratégico (mesmo que também seja restaurante/café), defina tipo como "abastecimento" para que o alerta de autonomia do app contabilize o reabastecimento.',
+    '- VÍNCULO / OBRIGATORIEDADE (tipo_vinculo): use "pernoite" para dormidas/hospedagens; "compromisso" para agendamentos com hora marcada (ex.: revisão em concessionária, check-in rígido); "obrigatorio" para pontos de passagem/carimbo obrigatórios (ex.: pontos da Rota Biker ou qualquer local que o usuário exigiu passar); "autonomia" para paradas de abastecimento; "opcional" para mirantes, cafés ou passeios extras sugeridos pela IA.',
+    '- HORÁRIOS DINÂMICOS E TERRENO: preencha janela_fecha ("HH:MM" ou null) quando houver horário de fechamento conhecido/citado (ex.: "17:00"); compromisso_ate ("HH:MM" ou null) quando houver horário-limite rígido (ex.: "12:30"); tempo_parada_min (inteiro em minutos ou null — ex.: 0 em saída/chegada/pernoite, 15 abastecimento/foto, 50 almoço); perfil_terreno ("serra" em trechos sinuosos como Rastro da Serpente, "duplicada", "simples", "terra" ou null).',
     '- Distribua as paradas cronologicamente com dia_numero (1, 2, 3...), iniciando com "saida" e terminando com "chegada" quando aplicável.',
     '- Preencha local_busca com cidade/ponto pesquisável no Google Maps e Waze (ex.: "Maringá, PR", "Rota da Serpente, Capão Bonito, SP").',
   ].join('\n\n')
 
+  const anchorLines = anchors.map((a) => {
+    const parts = [`- ${a.local} · vínculo obrigatório: ${a.tipo_vinculo}`]
+    if (a.dia_numero) {
+      parts.push(`Dia ${a.dia_numero}`)
+    }
+    if (a.horario_limite) {
+      parts.push(`limite ${a.horario_limite}`)
+    }
+    return parts.join(' · ')
+  })
+
   const userMessage = [
-    prompt ? `Especificações / instruções do usuário:\n${prompt}` : 'Use integralmente o plano de viagem contido no arquivo PDF anexado.',
+    prompt
+      ? `Especificações / instruções do usuário:\n${prompt}`
+      : cleanedPdfBase64
+        ? 'Use integralmente o plano de viagem contido no arquivo PDF anexado.'
+        : 'Monte o roteiro ligando todos os pontos obrigatórios / âncoras informados abaixo.',
+    anchorLines.length > 0
+      ? `PONTOS OBRIGATÓRIOS / ÂNCORAS DEFINIDOS PELO USUÁRIO (NUNCA OMITIR NEM REBAIXAR PARA OPCIONAL):\n${anchorLines.join('\n')}`
+      : null,
     cleanedPdfBase64
       ? `Documento PDF anexado${pdfFileName ? ` (${pdfFileName})` : ''}: leia todas as páginas e extraia fielmente o plano de viagem.`
       : null,
@@ -315,6 +339,19 @@ export default defineEventHandler(async (event): Promise<AiTripPlanResult> => {
             km_previsto: { type: Type.INTEGER, nullable: true },
             local_busca: { type: Type.STRING, nullable: true },
             observacoes: { type: Type.STRING, nullable: true },
+            tipo_vinculo: {
+              type: Type.STRING,
+              nullable: true,
+              enum: ['pernoite', 'compromisso', 'obrigatorio', 'autonomia', 'opcional'],
+            },
+            tempo_parada_min: { type: Type.INTEGER, nullable: true },
+            janela_fecha: { type: Type.STRING, nullable: true },
+            compromisso_ate: { type: Type.STRING, nullable: true },
+            perfil_terreno: {
+              type: Type.STRING,
+              nullable: true,
+              enum: ['duplicada', 'simples', 'serra', 'terra'],
+            },
           },
           required: [
             'dia_numero',
@@ -325,6 +362,11 @@ export default defineEventHandler(async (event): Promise<AiTripPlanResult> => {
             'km_previsto',
             'local_busca',
             'observacoes',
+            'tipo_vinculo',
+            'tempo_parada_min',
+            'janela_fecha',
+            'compromisso_ate',
+            'perfil_terreno',
           ],
         },
       },

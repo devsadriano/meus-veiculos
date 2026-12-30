@@ -6,6 +6,7 @@ import {
   buildGoogleMapsRouteUrl,
   buildNextStopNavigation,
   buildPrimaryGoogleMapsRoute,
+  buildRemainingDayRouteInfo,
   buildStopNavigationLinks,
   buildTripShareText,
   buildWazeTripNavigation,
@@ -66,6 +67,8 @@ function makeStop(overrides: Partial<TripStopRecord>): TripStopRecord {
     latitude: overrides.latitude ?? null,
     longitude: overrides.longitude ?? null,
     observacoes: null,
+    relato: overrides.relato ?? null,
+    status_parada: overrides.status_parada ?? 'pendente',
     created_at: '2026-12-10T07:00:00Z',
     updated_at: '2026-12-10T07:00:00Z',
   }
@@ -152,6 +155,27 @@ describe('groupStopsByDay, Google Maps e Autonomia', () => {
     expect(fullCoordUrl).toContain('origin=-23.421%2C-51.933056')
     expect(fullCoordUrl).toContain('destination=-25.0945%2C-50.1633')
     expect(fullCoordUrl).toContain('waypoints=-23.41976%2C-49.70885%7CPira')
+
+    // Rota Restante do Dia ignora paradas concluídas anteriores e paradas puladas/substituídas
+    const midDayStops = [
+      makeStop({ id: 'm1', dia_numero: 1, ordem: 1, titulo: 'Saída', tipo: 'saida', latitude: -20.417, longitude: -54.638, checkin_em: '2027-01-15T10:00:00Z' }),
+      makeStop({ id: 'm2', dia_numero: 1, ordem: 2, titulo: 'Posto 1', tipo: 'abastecimento', latitude: -21.305, longitude: -52.823, status_parada: 'substituida' }),
+      makeStop({ id: 'm3', dia_numero: 1, ordem: 3, titulo: 'Posto 2', tipo: 'abastecimento', latitude: -21.780, longitude: -52.152, checkin_em: '2027-01-15T14:00:00Z' }),
+      makeStop({ id: 'm4', dia_numero: 1, ordem: 4, titulo: 'Mirante', tipo: 'ponto_turistico', latitude: -22.5, longitude: -52.0, status_parada: 'pulada' }),
+      makeStop({ id: 'm5', dia_numero: 1, ordem: 5, titulo: 'Maringá', tipo: 'hospedagem', latitude: -23.421, longitude: -51.933 }),
+    ]
+    const remainingInfo = buildRemainingDayRouteInfo(midDayStops)
+    expect(remainingInfo?.isRemainingOnly).toBe(true)
+    expect(remainingInfo?.url).toContain('origin=-21.78%2C-52.152')
+    expect(remainingInfo?.url).toContain('destination=-23.421%2C-51.933')
+    expect(remainingInfo?.url).not.toContain('-21.305')
+    expect(remainingInfo?.url).not.toContain('-22.5')
+
+    const nextAfterSkips = buildNextStopNavigation(
+      { origem: 'Campo Grande', destino: 'Maringá' },
+      midDayStops,
+    )
+    expect(nextAfterSkips?.targetLabel).toBe('Maringá')
 
     const nav = buildStopNavigationLinks(
       makeStop({ titulo: 'Rota Biker 1', latitude: -24.1234, longitude: -49.5678 }),

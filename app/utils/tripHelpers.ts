@@ -506,9 +506,52 @@ export function buildGoogleMapsRouteUrl(
   return `https://www.google.com/maps/dir/?${params.toString()}`
 }
 
-export function buildGoogleMapsDayRouteUrl(dayStops: readonly TripStopRecord[]): string | null {
-  const ordered = groupStopsByDay(dayStops).flatMap((g) => g.stops)
-  const rawTargets = ordered
+function getEffectiveStopStatus(
+  stop: Pick<TripStopRecord, 'status_parada' | 'checkin_em'>,
+): 'pendente' | 'concluida' | 'pulada' | 'substituida' {
+  const raw = stop.status_parada?.trim().toLowerCase() ?? ''
+  if (raw === 'pulada' || raw === 'substituida') {
+    return raw
+  }
+  if (raw === 'concluida' || stop.checkin_em) {
+    return 'concluida'
+  }
+  return 'pendente'
+}
+
+export interface RemainingDayRouteInfo {
+  url: string
+  isRemainingOnly: boolean
+  pendingCount: number
+}
+
+export function buildGoogleMapsDayRouteUrl(
+  dayStops: readonly TripStopRecord[],
+  options?: { remainingOnly?: boolean },
+): string | null {
+  const ordered = groupStopsByDay(dayStops)
+    .flatMap((g) => g.stops)
+    .filter((s) => {
+      const st = getEffectiveStopStatus(s)
+      return st !== 'pulada' && st !== 'substituida'
+    })
+
+  let targetStops = ordered
+  if (options?.remainingOnly) {
+    let lastCompletedIdx = -1
+    ordered.forEach((s, idx) => {
+      if (getEffectiveStopStatus(s) === 'concluida') {
+        lastCompletedIdx = idx
+      }
+    })
+    const pendingAfter =
+      lastCompletedIdx >= 0 ? ordered.slice(lastCompletedIdx + 1) : ordered
+    if (lastCompletedIdx >= 0 && pendingAfter.length > 0) {
+      targetStops = [ordered[lastCompletedIdx]!, ...pendingAfter]
+    }
+  }
+
+  const rawTargets = targetStops
     .map((s) => formatStopForMapsRoute(s))
     .filter((target) => target.length > 0)
 
@@ -519,6 +562,15 @@ export function buildGoogleMapsDayRouteUrl(dayStops: readonly TripStopRecord[]):
       continue
     }
     distinctSequential.push(target)
+  }
+
+  if (distinctSequential.length === 1 && options?.remainingOnly) {
+    const params = new URLSearchParams({
+      api: '1',
+      destination: distinctSequential[0]!,
+      travelmode: 'driving',
+    })
+    return `https://www.google.com/maps/dir/?${params.toString()}`
   }
 
   if (distinctSequential.length < 2) {
@@ -556,6 +608,25 @@ export function buildGoogleMapsDayRouteUrl(dayStops: readonly TripStopRecord[]):
   return `https://www.google.com/maps/dir/?${params.toString()}`
 }
 
+export function buildRemainingDayRouteInfo(
+  dayStops: readonly TripStopRecord[],
+): RemainingDayRouteInfo | null {
+  const activeStops = groupStopsByDay(dayStops)
+    .flatMap((g) => g.stops)
+    .filter((s) => {
+      const st = getEffectiveStopStatus(s)
+      return st !== 'pulada' && st !== 'substituida'
+    })
+  const completedCount = activeStops.filter((s) => getEffectiveStopStatus(s) === 'concluida').length
+  const pendingCount = activeStops.filter((s) => getEffectiveStopStatus(s) === 'pendente').length
+  const isRemainingOnly = completedCount > 0 && pendingCount > 0
+  const url = buildGoogleMapsDayRouteUrl(activeStops, { remainingOnly: isRemainingOnly })
+  if (!url) {
+    return null
+  }
+  return { url, isRemainingOnly, pendingCount }
+}
+
 export function buildStopNavigationLinks(
   stop: Pick<TripStopRecord, 'titulo' | 'local_busca' | 'latitude' | 'longitude'>,
 ): { googleMapsUrl: string; wazeUrl: string } {
@@ -585,7 +656,9 @@ export function buildNextStopNavigation(
   stops: readonly TripStopRecord[],
 ): TripNextNavigationTarget | null {
   const ordered = groupStopsByDay(stops).flatMap((g) => g.stops)
-  const pendingNonStart = ordered.filter((s) => !s.checkin_em && s.tipo !== 'saida')
+  const pendingNonStart = ordered.filter(
+    (s) => getEffectiveStopStatus(s) === 'pendente' && s.tipo !== 'saida',
+  )
   const nextStop = pendingNonStart[0] ?? null
 
   if (nextStop) {
@@ -659,11 +732,13 @@ export function buildPrimaryGoogleMapsRoute(
   if (grouped.length > 1) {
     const activeDayNum = buildNextStopNavigation(trip, stops)?.activeDayNumber ?? grouped[0]!.dayNumber
     const activeGroup = grouped.find((g) => g.dayNumber === activeDayNum) ?? grouped[0]!
-    const dayUrl = buildGoogleMapsDayRouteUrl(activeGroup.stops)
-    if (dayUrl) {
+    const dayRouteInfo = buildRemainingDayRouteInfo(activeGroup.stops)
+    if (dayRouteInfo) {
       return {
-        url: dayUrl,
-        label: `Rota completa · Dia ${activeGroup.dayNumber} (Maps)`,
+        url: dayRouteInfo.url,
+        label: dayRouteInfo.isRemainingOnly
+          ? `Rota Restante · Dia ${activeGroup.dayNumber} (Maps)`
+          : `Rota completa · Dia ${activeGroup.dayNumber} (Maps)`,
         isDayRoute: true,
         dayNumber: activeGroup.dayNumber,
       }

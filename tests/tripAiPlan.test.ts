@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { sanitizeAiHelpLevel, sanitizeAiTripPlan } from '../app/utils/tripAiPlan'
+import {
+  sanitizeAiAnchors,
+  sanitizeAiHelpLevel,
+  sanitizeAiTripPlan,
+} from '../app/utils/tripAiPlan'
 
 describe('sanitizeAiTripPlan', () => {
   it('sanitiza resposta válida completa e ordena paradas por dia', () => {
@@ -128,6 +132,108 @@ describe('sanitizeAiHelpLevel', () => {
     expect(sanitizeAiHelpLevel(' avancado ')).toBe('avancado')
     expect(sanitizeAiHelpLevel('extremo')).toBe('medio')
     expect(sanitizeAiHelpLevel(null)).toBe('medio')
+  })
+})
+
+describe('paradas obrigatórias e metadados dinâmicos no plano IA', () => {
+  it('preserva tipo_vinculo, tempo_parada_min, janela_fecha, compromisso_ate e perfil_terreno', () => {
+    const result = sanitizeAiTripPlan({
+      titulo: 'Campo Grande → Curitiba (Rota Biker)',
+      paradas: [
+        {
+          dia_numero: 1,
+          titulo: 'Maringá (casa do parente)',
+          tipo: 'hospedagem',
+          tipo_vinculo: 'pernoite',
+          tempo_parada_min: 0,
+          perfil_terreno: 'simples',
+        },
+        {
+          dia_numero: 3,
+          titulo: 'Parada Rota 218',
+          tipo: 'ponto_turistico',
+          tipo_vinculo: 'obrigatorio',
+          tempo_parada_min: 20,
+          janela_fecha: '17h',
+          perfil_terreno: 'serra',
+        },
+        {
+          dia_numero: 4,
+          titulo: 'CFMOTO Brava Motors',
+          tipo: 'chegada',
+          tipo_vinculo: 'compromisso',
+          compromisso_ate: '12h30',
+          janela_fecha: '25:99',
+          tempo_parada_min: 999,
+          perfil_terreno: 'invalido',
+        },
+      ],
+    })
+
+    expect(result.paradas[0]).toMatchObject({
+      tipo_vinculo: 'pernoite',
+      tempo_parada_min: 0,
+      perfil_terreno: 'simples',
+      janela_fecha: null,
+      compromisso_ate: null,
+    })
+    expect(result.paradas[1]).toMatchObject({
+      tipo_vinculo: 'obrigatorio',
+      tempo_parada_min: 20,
+      janela_fecha: '17:00',
+      perfil_terreno: 'serra',
+    })
+    expect(result.paradas[2]).toMatchObject({
+      tipo_vinculo: 'compromisso',
+      compromisso_ate: '12:30',
+      janela_fecha: null,
+      tempo_parada_min: null,
+      perfil_terreno: null,
+    })
+  })
+
+  it('sanitizeAiAnchors limpa âncoras, aplica fallback obrigatorio e ignora vazios', () => {
+    const anchors = sanitizeAiAnchors([
+      {
+        local: '  Maringá (casa do parente) ',
+        tipo_vinculo: 'pernoite',
+        dia_numero: 1,
+      },
+      {
+        local: 'Todos os pontos da Rota Biker (carimbos)',
+        tipo_vinculo: 'desconhecido',
+        dia_numero: 3,
+        horario_limite: '17h00',
+      },
+      {
+        local: 'CFMOTO Brava Motors',
+        tipo_vinculo: 'COMPROMISSO',
+        dia_numero: 4,
+        horario_limite: '12:30',
+      },
+      { local: '   ', tipo_vinculo: 'obrigatorio' },
+    ])
+
+    expect(anchors).toEqual([
+      {
+        local: 'Maringá (casa do parente)',
+        tipo_vinculo: 'pernoite',
+        dia_numero: 1,
+        horario_limite: null,
+      },
+      {
+        local: 'Todos os pontos da Rota Biker (carimbos)',
+        tipo_vinculo: 'obrigatorio',
+        dia_numero: 3,
+        horario_limite: '17:00',
+      },
+      {
+        local: 'CFMOTO Brava Motors',
+        tipo_vinculo: 'compromisso',
+        dia_numero: 4,
+        horario_limite: '12:30',
+      },
+    ])
   })
 })
 

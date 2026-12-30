@@ -538,6 +538,44 @@ export function useFuelQueue() {
     }
   }
 
+  async function linkFuelEntryToStop(
+    entryId: string,
+    paradaId: string | null,
+  ): Promise<{ status: 'synced' | 'pending' }> {
+    if (!entryId) {
+      return { status: 'synced' }
+    }
+
+    const updatedPending = await updatePendingItem(entryId, {
+      payload: { parada_id: paradaId },
+    })
+    if (updatedPending) {
+      return { status: 'pending' }
+    }
+
+    const uid = userId.value
+    if (!isOnline.value || !uid) {
+      return { status: 'pending' }
+    }
+
+    try {
+      const { error } = await withNetworkTimeout(
+        supabase
+          .from('abastecimentos')
+          .update({ parada_id: paradaId })
+          .eq('id', entryId)
+          .eq('user_id', uid),
+        7_000,
+      )
+      if (error) {
+        return { status: 'pending' }
+      }
+      return { status: 'synced' }
+    } catch {
+      return { status: 'pending' }
+    }
+  }
+
   return {
     pendingItems: readonly(pendingItems),
     syncing: readonly(syncing),
@@ -545,6 +583,7 @@ export function useFuelQueue() {
     refreshQueue,
     saveFuelEntry,
     updateFuelEntry,
+    linkFuelEntryToStop,
     enqueueSyncedEntryPatch,
     updatePendingOdo,
     getPendingItem,

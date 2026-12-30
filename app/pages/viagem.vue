@@ -12,6 +12,7 @@ import {
   ChevronRight,
   ClipboardPaste,
   Clock,
+  CloudRain,
   Compass,
   Copy,
   ExternalLink,
@@ -20,16 +21,20 @@ import {
   Image as ImageIcon,
   ListChecks,
   LoaderCircle,
+  Lock,
   MapPin,
+  Moon,
   Navigation,
   Pencil,
   Play,
   Plus,
   RefreshCw,
+  RotateCcw,
   Route as RouteIcon,
   Search,
   Share2,
   ShieldAlert,
+  SkipForward,
   Sparkles,
   Trash2,
   Warehouse,
@@ -38,7 +43,9 @@ import {
 } from 'lucide-vue-next'
 import TripAiPlannerModal from '~/components/trips/TripAiPlannerModal.vue'
 import TripAlbumTab from '~/components/trips/TripAlbumTab.vue'
+import TripContingencyModal from '~/components/trips/TripContingencyModal.vue'
 import TripExpensesTab from '~/components/trips/TripExpensesTab.vue'
+import TripRidingModeCard from '~/components/trips/TripRidingModeCard.vue'
 import TripRouteConditionsModal from '~/components/trips/TripRouteConditionsModal.vue'
 import TripShareCardModal from '~/components/trips/TripShareCardModal.vue'
 import TripStoryModal from '~/components/trips/TripStoryModal.vue'
@@ -53,12 +60,28 @@ import {
 } from '~/utils/tripOfflineGps'
 import type { RouteSegmentStatus } from '~/utils/tripRouteConditions'
 import {
+  TRIP_STOP_BINDING_OPTIONS,
+  TRIP_TERRAIN_PROFILE_OPTIONS,
+  computeRidingModeSnapshot,
+  computeTripDynamicAutonomy,
+  computeTripDynamicTimeline,
+  evaluateRefuelAgainstRoadbook,
+  getStopBindingMeta,
+  isProtectedStopBinding,
+  resolveStopBinding,
+  resolveStopStatus,
+  type FuelSavedEventPayload,
+  type RefuelRoadbookDecision,
+  type TripStopBinding,
+  type TripTerrainProfile,
+} from '~/utils/tripDynamics'
+import {
   TRIP_CHECKLIST_CATEGORY_OPTIONS,
   TRIP_STOP_TYPE_OPTIONS,
-  analyzeRoadbookAutonomy,
   buildGoogleMapsDayRouteUrl,
   buildNextStopNavigation,
   buildPrimaryGoogleMapsRoute,
+  buildRemainingDayRouteInfo,
   calculateTripMetrics,
   extractIsoDate,
   formatTripIsoDateBr,
@@ -112,6 +135,10 @@ const {
   updateStop,
   reorderStopInDay,
   toggleStopCheckin,
+  completeFuelStopCheckin,
+  insertImprovisedFuelStop,
+  setStopStatus,
+  toggleTripRainMode,
   saveStopRelato,
   addTripPhotos,
   deleteStop,
@@ -136,8 +163,43 @@ const newDataPrevistaFim = ref('')
 const newKmEstimadoStr = ref('')
 const newObs = ref('')
 const newIncludePreset = ref(true)
-const newIntermediateStops = ref<Array<{ titulo: string; tipo: TripStopType; diaNumero: number }>>([])
+const newIntermediateStops = ref<
+  Array<{
+    titulo: string
+    tipo: TripStopType
+    diaNumero: number
+    tipoVinculo: TripStopBinding | ''
+    janelaFecha: string
+    compromissoAte: string
+  }>
+>([])
 const creatingTrip = ref(false)
+
+const newProtectedIntermediateCount = computed(() => {
+  return newIntermediateStops.value.filter((s) =>
+    isProtectedStopBinding(
+      resolveStopBinding({
+        tipo: s.tipo,
+        tipo_vinculo: s.tipoVinculo || null,
+        compromisso_ate: s.compromissoAte.trim() || null,
+      }),
+    ),
+  ).length
+})
+
+function isDraftIntermediateProtected(draft: {
+  tipo: TripStopType
+  tipoVinculo: TripStopBinding | ''
+  compromissoAte: string
+}): boolean {
+  return isProtectedStopBinding(
+    resolveStopBinding({
+      tipo: draft.tipo,
+      tipo_vinculo: draft.tipoVinculo || null,
+      compromisso_ate: draft.compromissoAte.trim() || null,
+    }),
+  )
+}
 
 // Modal Editar Viagem (datas, título, rota, km e observações)
 const showEditTripModal = ref(false)
@@ -148,6 +210,9 @@ const editDataPrevistaInicio = ref('')
 const editDataPrevistaFim = ref('')
 const editKmEstimadoStr = ref('')
 const editObs = ref('')
+const editVelocidadeStr = ref('80')
+const editHoraSaida = ref('06:00')
+const editEvitarNoite = ref(true)
 const savingEditTrip = ref(false)
 
 // Ações de ciclo de vida + Share Card
@@ -158,6 +223,9 @@ const confirmDeleteTrip = ref(false)
 const deletingTrip = ref(false)
 const showShareModal = ref(false)
 const showStoryModal = ref(false)
+const showContingencyModal = ref(false)
+const showRidingModePreview = ref(false)
+const confirmSkipStopId = ref<string | null>(null)
 const showAiPlannerModal = ref(false)
 const showRouteConditionsModal = ref(false)
 const refreshingOffline = ref(false)
@@ -175,6 +243,11 @@ const stopHorarioPrevisto = ref('')
 const stopKmStr = ref('')
 const stopLocalBusca = ref('')
 const stopObs = ref('')
+const stopTipoVinculo = ref<TripStopBinding | ''>('')
+const stopTempoParadaStr = ref('')
+const stopPerfilTerreno = ref<TripTerrainProfile | ''>('')
+const stopJanelaFecha = ref('')
+const stopCompromissoAte = ref('')
 const stopGpsInput = ref('')
 const stopResolvedCoords = ref<{ latitude: number; longitude: number } | null>(null)
 const resolvingStopGps = ref(false)
@@ -201,6 +274,13 @@ const savingChecklist = ref(false)
 // Modal de abastecimento vinculado à viagem
 const isFuelModalOpen = ref(false)
 const editingEntry = ref<FuelEntryRecord | null>(null)
+const fuelModalParadaId = ref<string | null>(null)
+const fuelModalPostoNome = ref<string | null>(null)
+const pendingFuelRoadbookPrompt = ref<{
+  event: FuelSavedEventPayload
+  decision: Extract<RefuelRoadbookDecision, { kind: 'suggest_substitute' | 'improvised_only' }>
+} | null>(null)
+const applyingFuelPrompt = ref(false)
 
 const feedbackMsg = ref<string | null>(null)
 const actionError = ref<string | null>(null)
@@ -225,6 +305,14 @@ function isExternalHttpUrl(url: string): boolean {
 
 const copiedStopAction = ref<{ stopId: string; kind: 'gps' | 'link' } | null>(null)
 let copiedStopLinkTimer: ReturnType<typeof setTimeout> | null = null
+const nowMs = ref(Date.now())
+let clockInterval: ReturnType<typeof setInterval> | null = null
+
+onMounted(() => {
+  clockInterval = setInterval(() => {
+    nowMs.value = Date.now()
+  }, 60_000)
+})
 
 function getStopCopyableGpsText(stop: TripStopRecord): string {
   if (
@@ -308,6 +396,10 @@ onBeforeUnmount(() => {
     clearTimeout(copiedStopLinkTimer)
     copiedStopLinkTimer = null
   }
+  if (clockInterval) {
+    clearInterval(clockInterval)
+    clockInterval = null
+  }
 })
 
 watch(
@@ -347,6 +439,8 @@ watch(
     showStopForm.value = false
     editingStopId.value = null
     checkinModalStopId.value = null
+    pendingFuelRoadbookPrompt.value = null
+    showRidingModePreview.value = false
     clearCheckinPhoto()
     actionError.value = null
     if (trip) {
@@ -479,11 +573,22 @@ const nextUncheckedStop = computed<TripStopRecord | null>(() => {
     return null
   }
   return (
-    ordered.find((s) => !s.checkin_em && s.tipo !== 'saida') ??
-    ordered.find((s) => !s.checkin_em) ??
+    ordered.find((s) => resolveStopStatus(s) === 'pendente' && s.tipo !== 'saida') ??
+    ordered.find((s) => resolveStopStatus(s) === 'pendente') ??
     ordered[ordered.length - 1] ??
     null
   )
+})
+
+const dynamicTimeline = computed(() => {
+  if (!selectedTrip.value) {
+    return null
+  }
+  return computeTripDynamicTimeline({
+    trip: selectedTrip.value,
+    stops: selectedTripStops.value,
+    nowMs: nowMs.value,
+  })
 })
 
 const nextStopOfflineLinks = computed(() => {
@@ -560,9 +665,75 @@ const safeAutonomyKm = computed<number | null>(() => {
   return usableLiters * avg
 })
 
-const autonomyAlerts = computed(() => {
-  return analyzeRoadbookAutonomy(selectedTripStops.value, safeAutonomyKm.value)
+const dynamicAutonomy = computed(() => {
+  if (!selectedTrip.value) {
+    return null
+  }
+  return computeTripDynamicAutonomy({
+    trip: selectedTrip.value,
+    stops: selectedTripStops.value,
+    linkedEntries: entriesForTrip(selectedTrip.value.id),
+    safeAutonomyKm: safeAutonomyKm.value,
+    avgKmPerL: summary.value.mediaGeralKmPorL,
+  })
 })
+
+function getAutonomyCalibrationLabel(calibratedBy: 'odometro' | 'gps' | 'checkin' | 'plano'): string {
+  switch (calibratedBy) {
+    case 'odometro':
+      return 'Calibrado pelo odômetro'
+    case 'gps':
+      return 'Calibrado por GPS'
+    case 'checkin':
+      return 'Calibrado por check-in'
+    default:
+      return 'Baseado no plano'
+  }
+}
+
+const ridingModeSnapshot = computed(() => {
+  if (!selectedTrip.value || !dynamicTimeline.value) {
+    return null
+  }
+  return computeRidingModeSnapshot({
+    trip: selectedTrip.value,
+    stops: selectedTripStops.value,
+    timeline: dynamicTimeline.value,
+    autonomy: dynamicAutonomy.value,
+  })
+})
+
+const ridingModeRemainingRoute = computed(() => {
+  if (!ridingModeSnapshot.value) {
+    return null
+  }
+  const dayStops =
+    groupedStopsByDay.value.find((g) => g.dayNumber === ridingModeSnapshot.value!.activeDayNumber)
+      ?.stops ?? []
+  return buildRemainingDayRouteInfo(dayStops)
+})
+
+const ridingModeNextStopGpsLinks = computed(() => {
+  const stop = ridingModeSnapshot.value?.nextStop
+  return stop ? getStopGpsLinks(stop) : null
+})
+
+const shouldShowRidingMode = computed(() => {
+  return Boolean(
+    selectedTrip.value &&
+      ridingModeSnapshot.value &&
+      (selectedTrip.value.status === 'em_andamento' || showRidingModePreview.value),
+  )
+})
+
+async function handleCopyFamilyStatus(text: string) {
+  const ok = await copyTextToClipboard(text)
+  if (!ok) {
+    actionError.value = 'Não foi possível copiar a mensagem automaticamente neste navegador.'
+    return
+  }
+  feedbackMsg.value = 'Status da viagem copiado — cole no WhatsApp ou SMS para avisar a família!'
+}
 
 const primaryMapsRoute = computed(() => {
   if (!selectedTrip.value) {
@@ -651,6 +822,9 @@ function openEditTripForm() {
   editKmEstimadoStr.value =
     selectedTrip.value.km_estimado !== null ? String(selectedTrip.value.km_estimado) : ''
   editObs.value = selectedTrip.value.observacoes ?? ''
+  editVelocidadeStr.value = String(selectedTrip.value.velocidade_media_kmh ?? 80)
+  editHoraSaida.value = selectedTrip.value.hora_saida_padrao ?? '06:00'
+  editEvitarNoite.value = selectedTrip.value.evitar_noite !== false
   actionError.value = null
   showEditTripModal.value = true
 }
@@ -663,6 +837,7 @@ async function handleSaveEditTrip() {
   savingEditTrip.value = true
   try {
     const kmParsed = parsePtBrNumber(editKmEstimadoStr.value)
+    const speedParsed = parsePtBrNumber(editVelocidadeStr.value)
     await updateTrip(selectedTrip.value.id, {
       titulo: editTitulo.value,
       origem: editOrigem.value,
@@ -671,14 +846,45 @@ async function handleSaveEditTrip() {
       dataPrevistaFim: editDataPrevistaFim.value.trim() || null,
       kmEstimado: kmParsed !== null && kmParsed >= 0 ? Math.round(kmParsed) : null,
       observacoes: editObs.value,
+      velocidadeMediaKmh:
+        speedParsed !== null && speedParsed >= 15 ? Math.round(speedParsed) : 80,
+      horaSaidaPadrao: editHoraSaida.value.trim() || null,
+      evitarNoite: editEvitarNoite.value,
     })
     showEditTripModal.value = false
-    feedbackMsg.value = 'Dados e datas da viagem atualizados.'
+    feedbackMsg.value = 'Dados e ritmo da viagem atualizados.'
   } catch (err) {
     actionError.value = err instanceof Error ? err.message : 'Erro ao atualizar viagem.'
   } finally {
     savingEditTrip.value = false
   }
+}
+
+async function handleToggleRainMode() {
+  if (!selectedTrip.value) {
+    return
+  }
+  const next = !selectedTrip.value.modo_chuva
+  const res = await toggleTripRainMode(selectedTrip.value, next)
+  feedbackMsg.value = next
+    ? `Modo Chuva ativado (-20% velocidade)${res.queuedOffline ? ' · salvo offline' : ''}.`
+    : `Modo Chuva desativado${res.queuedOffline ? ' · salvo offline' : ''}.`
+}
+
+async function handleSkipStop(stop: TripStopRecord, confirmed = false) {
+  const binding = resolveStopBinding(stop)
+  if (isProtectedStopBinding(binding) && !confirmed) {
+    confirmSkipStopId.value = stop.id
+    return
+  }
+  confirmSkipStopId.value = null
+  const res = await setStopStatus(stop, 'pulada')
+  feedbackMsg.value = `"${stop.titulo}" marcada como pulada${res.queuedOffline ? ' (offline)' : ''} — ETAs recalculados.`
+}
+
+async function handleRestoreStop(stop: TripStopRecord) {
+  const res = await setStopStatus(stop, 'pendente')
+  feedbackMsg.value = `"${stop.titulo}" restaurada ao roteiro${res.queuedOffline ? ' (offline)' : ''}.`
 }
 
 function openAiPlannerFromNewModal() {
@@ -717,6 +923,9 @@ function addIntermediateStopDraft() {
     titulo: '',
     tipo: 'parada',
     diaNumero: lastDay,
+    tipoVinculo: '',
+    janelaFecha: '',
+    compromissoAte: '',
   })
 }
 
@@ -738,6 +947,9 @@ async function handleCreateTrip() {
         titulo: s.titulo.trim(),
         tipo: s.tipo,
         diaNumero: s.diaNumero,
+        tipoVinculo: s.tipoVinculo || null,
+        janelaFecha: s.janelaFecha.trim() || null,
+        compromissoAte: s.compromissoAte.trim() || null,
       }))
 
     const created = await createTrip({
@@ -832,6 +1044,11 @@ function openAddStopForm() {
   stopKmStr.value = ''
   stopLocalBusca.value = ''
   stopObs.value = ''
+  stopTipoVinculo.value = ''
+  stopTempoParadaStr.value = ''
+  stopPerfilTerreno.value = ''
+  stopJanelaFecha.value = ''
+  stopCompromissoAte.value = ''
   stopGpsInput.value = ''
   stopResolvedCoords.value = null
   stopGpsError.value = null
@@ -848,6 +1065,14 @@ function openEditStopForm(stop: TripStopRecord) {
   stopKmStr.value = stop.km_previsto !== null ? String(stop.km_previsto) : ''
   stopLocalBusca.value = stop.local_busca ?? ''
   stopObs.value = stop.observacoes ?? ''
+  stopTipoVinculo.value = (stop.tipo_vinculo as TripStopBinding) || ''
+  stopTempoParadaStr.value =
+    stop.tempo_parada_min !== null && stop.tempo_parada_min !== undefined
+      ? String(stop.tempo_parada_min)
+      : ''
+  stopPerfilTerreno.value = (stop.perfil_terreno as TripTerrainProfile) || ''
+  stopJanelaFecha.value = stop.janela_fecha ?? ''
+  stopCompromissoAte.value = stop.compromisso_ate ?? ''
   if (stop.latitude != null && stop.longitude != null) {
     stopGpsInput.value = `${stop.latitude}, ${stop.longitude}`
     stopResolvedCoords.value = { latitude: stop.latitude, longitude: stop.longitude }
@@ -978,8 +1203,17 @@ async function handleSaveStop() {
     }
     const kmParsed = parsePtBrNumber(stopKmStr.value)
     const kmVal = kmParsed !== null && kmParsed >= 0 ? Math.round(kmParsed) : null
+    const stayParsed = parsePtBrNumber(stopTempoParadaStr.value)
+    const stayVal = stayParsed !== null && stayParsed >= 0 ? Math.round(stayParsed) : null
     const latVal = gpsResult.coords?.latitude ?? null
     const lngVal = gpsResult.coords?.longitude ?? null
+    const metaPayload = {
+      tipoVinculo: stopTipoVinculo.value || null,
+      tempoParadaMin: stayVal,
+      perfilTerreno: stopPerfilTerreno.value || null,
+      janelaFecha: stopJanelaFecha.value.trim() || null,
+      compromissoAte: stopCompromissoAte.value.trim() || null,
+    }
 
     if (editingStopId.value) {
       const target = selectedTripStops.value.find((s) => s.id === editingStopId.value)
@@ -995,6 +1229,7 @@ async function handleSaveStop() {
           observacoes: stopObs.value,
           latitude: latVal,
           longitude: lngVal,
+          ...metaPayload,
         })
       }
     } else {
@@ -1010,6 +1245,7 @@ async function handleSaveStop() {
         observacoes: stopObs.value,
         latitude: latVal,
         longitude: lngVal,
+        ...metaPayload,
       })
     }
 
@@ -1216,20 +1452,80 @@ async function handleLoadPresetChecklist() {
 
 function openFuelForTrip() {
   editingEntry.value = null
+  fuelModalParadaId.value = null
+  fuelModalPostoNome.value = null
+  isFuelModalOpen.value = true
+}
+
+function openFuelForStop(stop: TripStopRecord) {
+  editingEntry.value = null
+  fuelModalParadaId.value = stop.id
+  fuelModalPostoNome.value = stop.titulo
   isFuelModalOpen.value = true
 }
 
 function openEditFuelFromTrip(entry: FuelEntryRecord) {
   editingEntry.value = entry
+  fuelModalParadaId.value = entry.parada_id ?? null
+  fuelModalPostoNome.value = entry.posto_nome ?? null
   isFuelModalOpen.value = true
 }
 
-async function handleFuelSavedFromTrip(result?: { status: 'synced' | 'pending' }) {
+function dismissFuelRoadbookPrompt() {
+  pendingFuelRoadbookPrompt.value = null
+}
+
+async function handleApplyFuelRoadbookPrompt(mode: 'substitute' | 'extra') {
+  const prompt = pendingFuelRoadbookPrompt.value
+  const trip = selectedTrip.value
+  if (!prompt || !trip || applyingFuelPrompt.value) {
+    return
+  }
+
+  applyingFuelPrompt.value = true
+  actionError.value = null
+  try {
+    const { event, decision } = prompt
+    const replacedStop =
+      mode === 'substitute' && decision.kind === 'suggest_substitute'
+        ? decision.candidateStop
+        : null
+    const res = await insertImprovisedFuelStop(trip, {
+      fuelEntryId: event.id,
+      replacedStop,
+      postoNome: event.postoNome,
+      odoKm: event.odoKm,
+      kmPrevisto: decision.estimatedRoadbookKm,
+      dayNumber: decision.activeDayNumber,
+      afterStopId: decision.suggestedOrderAfterStopId,
+      timestampIso: event.dataHora,
+      coords: event.exifGps,
+      tanqueCheio: event.tanqueCheio,
+      litros: event.litros,
+    })
+    pendingFuelRoadbookPrompt.value = null
+    if (replacedStop) {
+      feedbackMsg.value = res.queuedOffline
+        ? `"${replacedStop.titulo}" marcada como substituída e parada real registrada offline! Autonomia recalculada.`
+        : `"${replacedStop.titulo}" substituída por "${res.stop.titulo}" e autonomia recalculada!`
+    } else {
+      feedbackMsg.value = res.queuedOffline
+        ? `Parada "${res.stop.titulo}" registrada offline no roadbook! Autonomia recalculada.`
+        : `Parada "${res.stop.titulo}" registrada no roadbook e autonomia recalculada!`
+    }
+  } catch (err) {
+    actionError.value = err instanceof Error ? err.message : 'Erro ao atualizar roadbook com o abastecimento.'
+  } finally {
+    applyingFuelPrompt.value = false
+  }
+}
+
+async function handleFuelSavedFromTrip(result: FuelSavedEventPayload) {
   editingEntry.value = null
-  const isPending = result?.status === 'pending'
-  feedbackMsg.value = isPending
-    ? 'Abastecimento salvo na fila offline e vinculado à viagem!'
-    : 'Abastecimento salvo e vinculado à viagem.'
+  fuelModalParadaId.value = null
+  fuelModalPostoNome.value = null
+  const isPending = result.status === 'pending'
+
   if (activeVehicle.value) {
     if (isPending) {
       void fetchEntries(activeVehicle.value.id)
@@ -1237,6 +1533,49 @@ async function handleFuelSavedFromTrip(result?: { status: 'synced' | 'pending' }
       await fetchEntries(activeVehicle.value.id)
     }
   }
+
+  if (!result.isEdit && selectedTrip.value && result.viagemId === selectedTrip.value.id) {
+    const decision = evaluateRefuelAgainstRoadbook({
+      trip: selectedTrip.value,
+      stops: selectedTripStops.value,
+      fuelEvent: {
+        fuelEntryId: result.id,
+        odoKm: result.odoKm,
+        litros: result.litros,
+        tanqueCheio: result.tanqueCheio,
+        postoNome: result.postoNome,
+        dataHora: result.dataHora,
+        coords: result.exifGps,
+        paradaId: result.paradaId,
+      },
+    })
+
+    if (decision.kind === 'already_linked' || decision.kind === 'auto_checkin') {
+      if (resolveStopStatus(decision.matchedStop) === 'pendente') {
+        await completeFuelStopCheckin(decision.matchedStop, {
+          fuelEntryId: result.id,
+          odoKm: result.odoKm,
+          timestampIso: result.dataHora,
+          coords: result.exifGps,
+        })
+      }
+      pendingFuelRoadbookPrompt.value = null
+      feedbackMsg.value = isPending
+        ? `Abastecimento salvo offline e check-in automático em "${decision.matchedStop.titulo}"! Autonomia recalculada.`
+        : `Abastecimento salvo e check-in automático em "${decision.matchedStop.titulo}"! Autonomia recalculada.`
+      return
+    }
+
+    pendingFuelRoadbookPrompt.value = { event: result, decision }
+    feedbackMsg.value = isPending
+      ? 'Abastecimento salvo offline! Confirme abaixo como atualizar o roadbook.'
+      : 'Abastecimento salvo! Confirme abaixo como atualizar o roadbook.'
+    return
+  }
+
+  feedbackMsg.value = isPending
+    ? 'Abastecimento salvo na fila offline e vinculado à viagem!'
+    : 'Abastecimento salvo e vinculado à viagem.'
 }
 
 useHead({
@@ -1323,6 +1662,103 @@ useHead({
         </button>
       </div>
 
+      <!-- Banner 1-toque: posto trocado ou abastecimento improvisado -->
+      <div
+        v-if="pendingFuelRoadbookPrompt && selectedTrip"
+        class="rounded-2xl bg-cyan-500/10 border border-cyan-400/55 p-4 space-y-3"
+        role="region"
+        aria-label="Atualizar roadbook após abastecimento"
+      >
+        <div class="flex items-start justify-between gap-2">
+          <div class="space-y-1 min-w-0">
+            <p class="text-xs font-extrabold uppercase tracking-wider text-cyan-300 flex items-center gap-1.5">
+              <Fuel class="w-4 h-4 shrink-0" />
+              {{
+                pendingFuelRoadbookPrompt.decision.kind === 'suggest_substitute'
+                  ? 'Você abasteceu em outro posto'
+                  : 'Registrar parada de abastecimento?'
+              }}
+            </p>
+            <p class="text-xs text-slate-100 leading-relaxed">
+              <template v-if="pendingFuelRoadbookPrompt.decision.kind === 'suggest_substitute'">
+                Você abasteceu em
+                <strong>{{ pendingFuelRoadbookPrompt.event.postoNome?.trim() || 'outro posto' }}</strong>
+                ({{
+                  pendingFuelRoadbookPrompt.event.tanqueCheio
+                    ? 'tanque cheio'
+                    : pendingFuelRoadbookPrompt.event.litros !== null
+                      ? `parcial ${formatDecimal(pendingFuelRoadbookPrompt.event.litros, 1)} L`
+                      : 'parcial'
+                }}<span v-if="pendingFuelRoadbookPrompt.decision.estimatedRoadbookKm !== null" class="tabular-nums">
+                  · km ~{{ pendingFuelRoadbookPrompt.decision.estimatedRoadbookKm.toLocaleString('pt-BR') }}</span>).
+                Substituir <strong>"{{ pendingFuelRoadbookPrompt.decision.candidateStop.titulo }}"</strong>,
+                registrar a parada real no diário e recalcular a autonomia?
+              </template>
+              <template v-else>
+                Deseja registrar
+                <strong>{{ pendingFuelRoadbookPrompt.event.postoNome?.trim() || 'este abastecimento' }}</strong>
+                ({{
+                  pendingFuelRoadbookPrompt.event.tanqueCheio
+                    ? 'tanque cheio'
+                    : pendingFuelRoadbookPrompt.event.litros !== null
+                      ? `parcial ${formatDecimal(pendingFuelRoadbookPrompt.event.litros, 1)} L`
+                      : 'parcial'
+                }}<span v-if="pendingFuelRoadbookPrompt.decision.estimatedRoadbookKm !== null" class="tabular-nums">
+                  · km ~{{ pendingFuelRoadbookPrompt.decision.estimatedRoadbookKm.toLocaleString('pt-BR') }}</span>)
+                como parada realizada no diário da viagem?
+              </template>
+            </p>
+          </div>
+          <button
+            type="button"
+            class="text-slate-400 hover:text-slate-200 p-1 shrink-0"
+            aria-label="Fechar aviso"
+            @click="dismissFuelRoadbookPrompt"
+          >
+            <X class="w-4 h-4" />
+          </button>
+        </div>
+
+        <div class="flex flex-wrap gap-2">
+          <button
+            v-if="pendingFuelRoadbookPrompt.decision.kind === 'suggest_substitute'"
+            type="button"
+            :disabled="applyingFuelPrompt"
+            class="flex-1 min-h-11 px-3 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-extrabold text-xs disabled:opacity-50"
+            @click="handleApplyFuelRoadbookPrompt('substitute')"
+          >
+            {{ applyingFuelPrompt ? 'Aplicando...' : 'Sim, substituir e recalcular' }}
+          </button>
+          <button
+            type="button"
+            :disabled="applyingFuelPrompt"
+            class="min-h-11 px-3 rounded-xl border text-xs font-bold disabled:opacity-50"
+            :class="
+              pendingFuelRoadbookPrompt.decision.kind === 'suggest_substitute'
+                ? 'bg-slate-950 border-slate-700 text-slate-200 hover:border-cyan-400/60'
+                : 'flex-1 bg-cyan-400 hover:bg-cyan-300 border-cyan-300 text-slate-950 font-extrabold'
+            "
+            @click="handleApplyFuelRoadbookPrompt('extra')"
+          >
+            {{
+              pendingFuelRoadbookPrompt.decision.kind === 'suggest_substitute'
+                ? 'Só registrar parada extra'
+                : applyingFuelPrompt
+                  ? 'Registrando...'
+                  : 'Registrar parada no diário'
+            }}
+          </button>
+          <button
+            type="button"
+            :disabled="applyingFuelPrompt"
+            class="min-h-11 px-3 rounded-xl bg-slate-900 border border-slate-800 text-slate-400 hover:text-slate-200 text-xs font-bold"
+            @click="dismissFuelRoadbookPrompt"
+          >
+            {{ pendingFuelRoadbookPrompt.decision.kind === 'suggest_substitute' ? 'Manter roteiro' : 'Dispensar' }}
+          </button>
+        </div>
+      </div>
+
       <div
         v-if="actionError || error"
         class="rounded-xl bg-red-500/15 border border-red-500/40 px-3.5 py-2.5 text-xs text-red-200 flex items-center gap-2"
@@ -1344,7 +1780,21 @@ useHead({
             Todas as viagens
           </button>
 
-          <div class="flex items-center gap-1.5">
+          <div class="flex flex-wrap items-center justify-end gap-1.5">
+            <button
+              v-if="selectedTrip.status === 'planejada'"
+              type="button"
+              class="min-h-11 px-3 rounded-xl border text-xs font-extrabold inline-flex items-center gap-1.5 transition"
+              :class="
+                showRidingModePreview
+                  ? 'bg-cyan-400 border-cyan-300 text-slate-950'
+                  : 'bg-slate-900 border-cyan-500/45 text-cyan-200 hover:border-cyan-400'
+              "
+              @click="showRidingModePreview = !showRidingModePreview"
+            >
+              <Navigation class="w-3.5 h-3.5" />
+              {{ showRidingModePreview ? 'Fechar Pilotagem' : 'Modo Pilotagem' }}
+            </button>
             <button
               type="button"
               :disabled="!isOnline"
@@ -1378,6 +1828,28 @@ useHead({
             </span>
           </div>
         </div>
+
+        <!-- Modo Pilotagem (automático quando em andamento ou prévia manual) -->
+        <TripRidingModeCard
+          v-if="shouldShowRidingMode && ridingModeSnapshot"
+          :trip="selectedTrip"
+          :vehicle-label="activeVehicle.apelido"
+          :snapshot="ridingModeSnapshot"
+          :next-stop-gps-links="ridingModeNextStopGpsLinks"
+          :remaining-day-route-url="ridingModeRemainingRoute?.url ?? null"
+          :remaining-day-is-partial="Boolean(ridingModeRemainingRoute?.isRemainingOnly)"
+          :is-online="isOnline"
+          :is-planned-preview="selectedTrip.status === 'planejada' && showRidingModePreview"
+          @checkin="handleToggleCheckin($event.id, false)"
+          @refuel="openFuelForStop($event)"
+          @open-contingency="showContingencyModal = true"
+          @toggle-rain="handleToggleRainMode"
+          @copy-gps="handleCopyStopAction($event, 'gps')"
+          @copy-link="handleCopyStopAction($event, 'link')"
+          @copy-family-status="handleCopyFamilyStatus"
+          @skip-stop="handleSkipStop($event)"
+          @close-preview="showRidingModePreview = false"
+        />
 
         <!-- Cartão de Cabeçalho da Viagem -->
         <section class="rounded-2xl bg-slate-900 border border-slate-800 p-4 space-y-3">
@@ -1486,6 +1958,29 @@ useHead({
                 >
                   Atenção
                 </span>
+              </button>
+
+              <button
+                type="button"
+                class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-extrabold transition"
+                :class="
+                  selectedTrip.modo_chuva
+                    ? 'bg-sky-500/20 border-sky-400/70 text-sky-200'
+                    : 'bg-slate-950 border-slate-700 text-slate-300 hover:border-sky-400/50'
+                "
+                @click="handleToggleRainMode"
+              >
+                <CloudRain class="w-3.5 h-3.5 shrink-0" />
+                {{ selectedTrip.modo_chuva ? 'Chuva (-20%)' : 'Modo Chuva' }}
+              </button>
+
+              <button
+                type="button"
+                class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-950 border border-amber-400/45 hover:border-amber-300 text-amber-200 text-[11px] font-extrabold transition"
+                @click="showContingencyModal = true"
+              >
+                <SkipForward class="w-3.5 h-3.5 shrink-0" />
+                Imprevisto / Replanejar
               </button>
             </div>
           </div>
@@ -1772,19 +2267,44 @@ useHead({
 
         <!-- ABA 1: ROADBOOK DE PARADAS MULTI-DIA -->
         <section v-else-if="activeTab === 'roadbook'" class="space-y-3.5">
-          <!-- Alerta de autonomia -->
+          <!-- Resumo e alerta dinâmico de autonomia (tanque real ↔ roadbook) -->
           <div
-            v-if="autonomyAlerts.length > 0"
-            class="rounded-2xl bg-amber-500/15 border border-amber-500/40 p-3.5 space-y-1 text-xs text-amber-200"
+            v-if="dynamicAutonomy?.safeAutonomyKm"
+            class="rounded-2xl border p-3.5 space-y-2 text-xs"
+            :class="
+              dynamicAutonomy.alerts.length > 0
+                ? 'bg-amber-500/15 border-amber-500/45 text-amber-200'
+                : 'bg-slate-900 border-slate-800 text-slate-200'
+            "
           >
-            <p class="font-extrabold text-amber-300 flex items-center gap-1.5">
-              <AlertTriangle class="w-4 h-4 shrink-0" />
-              Alerta de autonomia no roadbook (segura ~{{ autonomyAlerts[0]!.safeAutonomyKm }} km)
-            </p>
-            <p v-for="al in autonomyAlerts" :key="al.stopId" class="leading-relaxed">
-              • Até <strong>{{ al.stopTitle }}</strong> (km {{ al.kmPrevisto }}): trecho de
-              <strong class="tabular-nums">{{ al.gapKm }} km</strong> sem parada de abastecimento marcada.
-            </p>
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <p class="font-extrabold flex items-center gap-1.5" :class="dynamicAutonomy.alerts.length > 0 ? 'text-amber-300' : 'text-cyan-300'">
+                <AlertTriangle v-if="dynamicAutonomy.alerts.length > 0" class="w-4 h-4 shrink-0" />
+                <Fuel v-else class="w-4 h-4 shrink-0" />
+                <span>
+                  Autonomia est. ~{{ Math.round(dynamicAutonomy.estimatedFuelKmRemaining ?? 0).toLocaleString('pt-BR') }} km restantes
+                </span>
+              </p>
+              <div class="flex flex-wrap items-center gap-1.5 text-[10px] font-bold tabular-nums">
+                <span
+                  v-if="dynamicAutonomy.maxReachableRoadbookKm !== null"
+                  class="px-1.5 py-0.5 rounded bg-slate-950 border border-slate-700 text-slate-300"
+                >
+                  Alcance até km {{ Math.round(dynamicAutonomy.maxReachableRoadbookKm).toLocaleString('pt-BR') }}
+                </span>
+                <span class="px-1.5 py-0.5 rounded bg-slate-950 border border-slate-700 text-slate-400">
+                  {{ getAutonomyCalibrationLabel(dynamicAutonomy.calibratedBy) }}
+                </span>
+              </div>
+            </div>
+
+            <div v-if="dynamicAutonomy.alerts.length > 0" class="space-y-1 pt-0.5">
+              <p v-for="al in dynamicAutonomy.alerts" :key="al.stopId" class="leading-relaxed">
+                • Até <strong>{{ al.stopTitle }}</strong> (km {{ al.kmPrevisto.toLocaleString('pt-BR') }}): trecho de
+                <strong class="tabular-nums">{{ al.gapKm.toLocaleString('pt-BR') }} km</strong>
+                — <strong class="text-red-300 tabular-nums">faltam ~{{ Math.round(al.deficitKm).toLocaleString('pt-BR') }} km de tanque</strong>.
+              </p>
+            </div>
           </div>
 
           <button
@@ -1961,6 +2481,56 @@ useHead({
               class="w-full min-h-11 px-3 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-50 placeholder:text-slate-500 focus:outline-none focus:border-cyan-400"
             />
 
+            <!-- Dinâmica da parada (ETA, vínculo, duração, janela e terreno) -->
+            <div class="rounded-xl bg-slate-950 border border-slate-800 p-3 space-y-2">
+              <span class="block text-[11px] font-bold text-slate-300">
+                ETA & Vínculo no roteiro (opcional)
+              </span>
+              <div class="grid grid-cols-2 gap-2">
+                <select
+                  v-model="stopTipoVinculo"
+                  class="min-h-10 px-2.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100"
+                >
+                  <option value="">Vínculo automático</option>
+                  <option v-for="opt in TRIP_STOP_BINDING_OPTIONS" :key="opt.value" :value="opt.value">
+                    {{ opt.label }}
+                  </option>
+                </select>
+                <select
+                  v-model="stopPerfilTerreno"
+                  class="min-h-10 px-2.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100"
+                >
+                  <option value="">Terreno padrão</option>
+                  <option v-for="opt in TRIP_TERRAIN_PROFILE_OPTIONS" :key="opt.value" :value="opt.value">
+                    {{ opt.label }} ({{ opt.speedKmh }} km/h)
+                  </option>
+                </select>
+              </div>
+              <div class="grid grid-cols-3 gap-2">
+                <input
+                  v-model="stopTempoParadaStr"
+                  type="text"
+                  inputmode="numeric"
+                  placeholder="Parada (min)"
+                  class="min-h-10 px-2.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-50 tabular-nums"
+                />
+                <input
+                  v-model="stopJanelaFecha"
+                  type="text"
+                  maxlength="5"
+                  placeholder="Fecha (17:00)"
+                  class="min-h-10 px-2.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-50 tabular-nums"
+                />
+                <input
+                  v-model="stopCompromissoAte"
+                  type="text"
+                  maxlength="5"
+                  placeholder="Limite (12:30)"
+                  class="min-h-10 px-2.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-50 tabular-nums"
+                />
+              </div>
+            </div>
+
             <button
               type="submit"
               :disabled="savingStop || !stopTitulo.trim()"
@@ -1979,28 +2549,55 @@ useHead({
 
           <div v-else class="space-y-4">
             <div v-for="group in groupedStopsByDay" :key="group.dayNumber" class="space-y-2.5">
-              <div class="flex items-center justify-between gap-2 px-1">
-                <span class="text-xs font-extrabold uppercase tracking-wider text-cyan-300 tabular-nums">
-                  Dia {{ group.dayNumber }}
-                  <span
-                    v-if="resolveTripDayDateIso(selectedTrip, group.dayNumber, group.stops)"
-                    class="text-slate-200 font-bold normal-case"
-                  >
-                    · {{ formatTripIsoDateBr(resolveTripDayDateIso(selectedTrip, group.dayNumber, group.stops), { includeWeekday: true }) }}
+              <div class="flex flex-wrap items-center justify-between gap-2 px-1">
+                <div class="space-y-0.5">
+                  <span class="block text-xs font-extrabold uppercase tracking-wider text-cyan-300 tabular-nums">
+                    Dia {{ group.dayNumber }}
+                    <span
+                      v-if="resolveTripDayDateIso(selectedTrip, group.dayNumber, group.stops)"
+                      class="text-slate-200 font-bold normal-case"
+                    >
+                      · {{ formatTripIsoDateBr(resolveTripDayDateIso(selectedTrip, group.dayNumber, group.stops), { includeWeekday: true }) }}
+                    </span>
                   </span>
-                </span>
+                  <span
+                    v-if="dynamicTimeline?.byDayNumber[group.dayNumber]?.endEstimatedLocalTime"
+                    class="flex flex-wrap items-center gap-1.5 text-[10px] font-bold text-slate-400 tabular-nums"
+                  >
+                    <span>
+                      Saída {{ dynamicTimeline.byDayNumber[group.dayNumber]!.startLocalTime || '—' }} → Est. {{ dynamicTimeline.byDayNumber[group.dayNumber]!.endEstimatedLocalTime }} {{ dynamicTimeline.byDayNumber[group.dayNumber]!.endTimezoneShortLabel }}
+                    </span>
+                    <span
+                      v-if="(dynamicTimeline.byDayNumber[group.dayNumber]!.delayMinutes ?? 0) >= 10"
+                      class="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-200"
+                    >
+                      +{{ dynamicTimeline.byDayNumber[group.dayNumber]!.delayMinutes }} min
+                    </span>
+                    <span
+                      v-if="dynamicTimeline.byDayNumber[group.dayNumber]!.hasAfterSunsetAlert"
+                      class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-200"
+                    >
+                      <Moon class="w-2.5 h-2.5" />
+                      Após pôr do sol
+                    </span>
+                  </span>
+                </div>
                 <div class="flex items-center gap-2">
                   <span class="text-[11px] text-slate-500">
                     {{ group.stops.length }} parada(s)
                   </span>
                   <a
-                    v-if="buildGoogleMapsDayRouteUrl(group.stops)"
-                    :href="buildGoogleMapsDayRouteUrl(group.stops)!"
+                    v-if="buildRemainingDayRouteInfo(group.stops)"
+                    :href="buildRemainingDayRouteInfo(group.stops)!.url"
                     target="_blank"
                     rel="noopener noreferrer"
                     class="px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-700 hover:border-cyan-400/60 text-[11px] font-bold text-cyan-300 inline-flex items-center gap-1 transition"
                   >
-                    Rota Dia {{ group.dayNumber }} (Maps)
+                    {{
+                      buildRemainingDayRouteInfo(group.stops)!.isRemainingOnly
+                        ? `Rota Restante · Dia ${group.dayNumber} (Maps)`
+                        : `Rota Dia ${group.dayNumber} (Maps)`
+                    }}
                     <ExternalLink class="w-3 h-3" />
                   </a>
                 </div>
@@ -2012,9 +2609,11 @@ useHead({
                   :key="stop.id"
                   class="rounded-2xl bg-slate-900 border p-3.5 space-y-2.5"
                   :class="
-                    stop.checkin_em || hasPendingCheckin(stop.id)
-                      ? 'border-emerald-500/45'
-                      : 'border-slate-800'
+                    resolveStopStatus(stop) === 'pulada' || resolveStopStatus(stop) === 'substituida'
+                      ? 'border-slate-800/70 opacity-65'
+                      : stop.checkin_em || hasPendingCheckin(stop.id)
+                        ? 'border-emerald-500/45'
+                        : 'border-slate-800'
                   "
                 >
                   <div class="flex items-start justify-between gap-2">
@@ -2046,10 +2645,61 @@ useHead({
                           <MapPin class="w-3 h-3 text-cyan-400 shrink-0 mt-0.5" />
                           <span>{{ stop.local_busca }}</span>
                         </p>
-                        <div
-                          v-if="stop.horario_previsto || stop.data_prevista || resolveStopDateIso(selectedTrip, stop) || (stop.latitude != null && stop.longitude != null)"
-                          class="flex flex-wrap items-center gap-1.5 pt-1 text-[10px] font-bold tabular-nums"
-                        >
+                        <div class="flex flex-wrap items-center gap-1.5 pt-1 text-[10px] font-bold tabular-nums">
+                          <span
+                            class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded border"
+                            :class="
+                              isProtectedStopBinding(resolveStopBinding(stop))
+                                ? 'bg-amber-500/15 border-amber-400/40 text-amber-200'
+                                : resolveStopBinding(stop) === 'autonomia'
+                                  ? 'bg-cyan-500/15 border-cyan-400/40 text-cyan-200'
+                                  : 'bg-slate-950 border-slate-700 text-slate-300'
+                            "
+                          >
+                            <Lock v-if="isProtectedStopBinding(resolveStopBinding(stop))" class="w-2.5 h-2.5" />
+                            {{ getStopBindingMeta(resolveStopBinding(stop)).shortLabel }}
+                          </span>
+                          <span
+                            v-if="resolveStopStatus(stop) === 'pulada'"
+                            class="px-1.5 py-0.5 rounded bg-slate-800 border border-slate-600 text-slate-300 uppercase"
+                          >
+                            Pulada
+                          </span>
+                          <span
+                            v-else-if="resolveStopStatus(stop) === 'substituida'"
+                            class="px-1.5 py-0.5 rounded bg-sky-500/15 border border-sky-400/40 text-sky-200 uppercase"
+                          >
+                            Substituída
+                          </span>
+                          <span
+                            v-if="stop.improvisada"
+                            class="px-1.5 py-0.5 rounded bg-cyan-500/15 border border-cyan-400/45 text-cyan-200 uppercase"
+                          >
+                            Improvisada
+                          </span>
+                          <span
+                            v-if="
+                              stop.tipo === 'abastecimento' &&
+                              resolveStopStatus(stop) === 'pendente' &&
+                              dynamicAutonomy?.fuelStopUrgencyById[stop.id]
+                            "
+                            class="px-1.5 py-0.5 rounded border"
+                            :class="
+                              dynamicAutonomy.fuelStopUrgencyById[stop.id] === 'critico'
+                                ? 'bg-red-500/20 border-red-400/50 text-red-200'
+                                : dynamicAutonomy.fuelStopUrgencyById[stop.id] === 'recomendado'
+                                  ? 'bg-amber-500/20 border-amber-400/50 text-amber-200'
+                                  : 'bg-emerald-500/15 border-emerald-400/45 text-emerald-200'
+                            "
+                          >
+                            {{
+                              dynamicAutonomy.fuelStopUrgencyById[stop.id] === 'critico'
+                                ? 'Abast. crítico'
+                                : dynamicAutonomy.fuelStopUrgencyById[stop.id] === 'recomendado'
+                                  ? 'Recomendado'
+                                  : 'Folga · Pode pular'
+                            }}
+                          </span>
                           <span
                             v-if="resolveStopDateIso(selectedTrip, stop)"
                             class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-950 border border-slate-800 text-slate-300"
@@ -2058,11 +2708,50 @@ useHead({
                             {{ formatTripIsoDateBr(resolveStopDateIso(selectedTrip, stop), { omitYear: true }) }}
                           </span>
                           <span
-                            v-if="stop.horario_previsto"
+                            v-if="dynamicTimeline?.byStopId[stop.id]?.estimatedLocalTime && resolveStopStatus(stop) === 'pendente'"
+                            class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border"
+                            :class="
+                              dynamicTimeline.byStopId[stop.id]!.missesHardDeadline || dynamicTimeline.byStopId[stop.id]!.missesClosingWindow
+                                ? 'bg-red-500/20 border-red-400/50 text-red-200'
+                                : dynamicTimeline.byStopId[stop.id]!.arrivesAfterSunset
+                                  ? 'bg-amber-500/20 border-amber-400/50 text-amber-200'
+                                  : 'bg-cyan-500/15 border-cyan-500/40 text-cyan-200'
+                            "
+                          >
+                            <Clock class="w-2.5 h-2.5" />
+                            Est. {{ dynamicTimeline.byStopId[stop.id]!.estimatedLocalTime }} {{ dynamicTimeline.byStopId[stop.id]!.timezoneShortLabel }}
+                            <template v-if="dynamicTimeline.byStopId[stop.id]!.timezoneDiffMinutesFromPrev > 0">
+                              (+{{ Math.round(dynamicTimeline.byStopId[stop.id]!.timezoneDiffMinutesFromPrev / 60) }}h fuso)
+                            </template>
+                            <template v-else-if="dynamicTimeline.byStopId[stop.id]!.timezoneDiffMinutesFromPrev < 0">
+                              ({{ Math.round(dynamicTimeline.byStopId[stop.id]!.timezoneDiffMinutesFromPrev / 60) }}h fuso)
+                            </template>
+                          </span>
+                          <span
+                            v-else-if="stop.horario_previsto"
                             class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-950 border border-cyan-500/35 text-cyan-300"
                           >
                             <Clock class="w-2.5 h-2.5" />
                             {{ stop.horario_previsto }}
+                          </span>
+                          <span
+                            v-if="dynamicTimeline?.byStopId[stop.id]?.arrivesAfterSunset && resolveStopStatus(stop) === 'pendente'"
+                            class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-400/45 text-amber-200"
+                          >
+                            <Moon class="w-2.5 h-2.5" />
+                            Sol {{ dynamicTimeline.byStopId[stop.id]!.sunsetLocalTime }}
+                          </span>
+                          <span
+                            v-if="dynamicTimeline?.byStopId[stop.id]?.missesHardDeadline"
+                            class="px-1.5 py-0.5 rounded bg-red-500/20 border border-red-400/50 text-red-200"
+                          >
+                            Limite {{ dynamicTimeline.byStopId[stop.id]!.deadlineTimeLocal }}
+                          </span>
+                          <span
+                            v-else-if="dynamicTimeline?.byStopId[stop.id]?.missesClosingWindow"
+                            class="px-1.5 py-0.5 rounded bg-red-500/20 border border-red-400/50 text-red-200"
+                          >
+                            Fecha {{ dynamicTimeline.byStopId[stop.id]!.closingTimeLocal }}
                           </span>
                           <span
                             v-if="stop.latitude != null && stop.longitude != null"
@@ -2349,7 +3038,7 @@ useHead({
                       </button>
                     </div>
 
-                    <div class="flex items-center gap-2">
+                    <div class="flex flex-wrap items-center gap-2">
                       <span
                         v-if="hasPendingCheckin(stop.id)"
                         class="px-2 py-0.5 rounded bg-amber-400 text-slate-950 text-[10px] font-extrabold"
@@ -2367,29 +3056,70 @@ useHead({
                       </span>
 
                       <button
-                        v-if="stop.checkin_em"
+                        v-if="resolveStopStatus(stop) === 'pulada' || resolveStopStatus(stop) === 'substituida'"
                         type="button"
-                        class="min-h-10 px-3 rounded-xl bg-cyan-500/15 border border-cyan-400/55 hover:bg-cyan-500/25 text-cyan-200 text-xs font-bold inline-flex items-center gap-1.5 transition"
-                        @click="openStopSupplementForm(stop)"
+                        class="min-h-10 px-3 rounded-xl bg-slate-950 border border-cyan-500/45 text-cyan-200 text-xs font-bold inline-flex items-center gap-1.5"
+                        @click="handleRestoreStop(stop)"
                       >
-                        <Camera class="w-3.5 h-3.5" />
-                        + Foto / Relato
+                        <RotateCcw class="w-3.5 h-3.5" />
+                        Restaurar
                       </button>
 
-                      <button
-                        type="button"
-                        :disabled="checkingInId === stop.id || hasPendingCheckin(stop.id)"
-                        class="min-h-10 px-3 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 transition disabled:opacity-50"
-                        :class="
-                          stop.checkin_em
-                            ? 'bg-slate-950 border-slate-700 text-slate-300'
-                            : 'bg-cyan-500/15 border-cyan-400/60 text-cyan-200 hover:bg-cyan-500/25'
-                        "
-                        @click="handleToggleCheckin(stop.id, Boolean(stop.checkin_em))"
-                      >
-                        <Camera v-if="!stop.checkin_em" class="w-3.5 h-3.5" />
-                        {{ stop.checkin_em ? 'Desfazer' : 'Check-in' }}
-                      </button>
+                      <template v-else>
+                        <button
+                          v-if="!stop.checkin_em && confirmSkipStopId !== stop.id"
+                          type="button"
+                          class="min-h-10 px-2.5 rounded-xl bg-slate-950 border border-slate-700 hover:border-amber-400/50 text-slate-300 hover:text-amber-200 text-xs font-bold inline-flex items-center gap-1"
+                          @click="handleSkipStop(stop)"
+                        >
+                          <SkipForward class="w-3.5 h-3.5" />
+                          Pular
+                        </button>
+
+                        <button
+                          v-if="!stop.checkin_em && confirmSkipStopId === stop.id"
+                          type="button"
+                          class="min-h-10 px-2.5 rounded-xl bg-amber-400 text-slate-950 text-xs font-extrabold"
+                          @click="handleSkipStop(stop, true)"
+                        >
+                          Confirmar pular ({{ getStopBindingMeta(resolveStopBinding(stop)).shortLabel }})
+                        </button>
+
+                        <button
+                          v-if="stop.tipo === 'abastecimento' && !stop.checkin_em"
+                          type="button"
+                          class="min-h-10 px-3 rounded-xl bg-amber-500/15 border border-amber-400/50 hover:bg-amber-500/25 text-amber-200 text-xs font-bold inline-flex items-center gap-1.5 transition"
+                          @click="openFuelForStop(stop)"
+                        >
+                          <Fuel class="w-3.5 h-3.5" />
+                          Abastecer
+                        </button>
+
+                        <button
+                          v-if="stop.checkin_em"
+                          type="button"
+                          class="min-h-10 px-3 rounded-xl bg-cyan-500/15 border border-cyan-400/55 hover:bg-cyan-500/25 text-cyan-200 text-xs font-bold inline-flex items-center gap-1.5 transition"
+                          @click="openStopSupplementForm(stop)"
+                        >
+                          <Camera class="w-3.5 h-3.5" />
+                          + Foto / Relato
+                        </button>
+
+                        <button
+                          type="button"
+                          :disabled="checkingInId === stop.id || hasPendingCheckin(stop.id)"
+                          class="min-h-10 px-3 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 transition disabled:opacity-50"
+                          :class="
+                            stop.checkin_em
+                              ? 'bg-slate-950 border-slate-700 text-slate-300'
+                              : 'bg-cyan-500/15 border-cyan-400/60 text-cyan-200 hover:bg-cyan-500/25'
+                          "
+                          @click="handleToggleCheckin(stop.id, Boolean(stop.checkin_em))"
+                        >
+                          <Camera v-if="!stop.checkin_em" class="w-3.5 h-3.5" />
+                          {{ stop.checkin_em ? 'Desfazer' : 'Check-in' }}
+                        </button>
+                      </template>
                     </div>
                   </div>
                 </li>
@@ -2978,10 +3708,19 @@ useHead({
 
             <!-- Paradas intermediárias já no planejamento -->
             <div class="rounded-2xl bg-slate-950 border border-slate-800 p-3 space-y-2.5">
-              <div class="flex items-center justify-between gap-2">
-                <span class="text-xs font-bold text-slate-200">
-                  Paradas intermediárias (opcional)
-                </span>
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="flex flex-wrap items-center gap-2">
+                  <span class="text-xs font-bold text-slate-200">
+                    Paradas intermediárias (opcional)
+                  </span>
+                  <span
+                    v-if="newProtectedIntermediateCount > 0"
+                    class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-400/45 text-[10px] font-extrabold text-amber-200 tabular-nums"
+                  >
+                    <Lock class="w-2.5 h-2.5" />
+                    {{ newProtectedIntermediateCount }} obrigatória(s)
+                  </span>
+                </div>
                 <button
                   type="button"
                   class="px-2.5 py-1 rounded-lg bg-cyan-500/15 border border-cyan-400/50 text-cyan-300 text-[11px] font-bold inline-flex items-center gap-1"
@@ -2993,43 +3732,86 @@ useHead({
               </div>
 
               <p v-if="newIntermediateStops.length === 0" class="text-[11px] text-slate-500">
-                Ex.: Maringá (Dia 1), Rota da Serpente (Dia 2)...
+                Ex.: Maringá (Pernoite, Dia 1), Pontos da Rota Biker (Obrigatório, Dia 3)...
               </p>
 
               <div
                 v-for="(draft, idx) in newIntermediateStops"
                 :key="idx"
-                class="grid grid-cols-12 gap-1.5 items-center"
+                class="rounded-xl bg-slate-900 border p-2.5 space-y-2"
+                :class="isDraftIntermediateProtected(draft) ? 'border-amber-400/45' : 'border-slate-800'"
               >
-                <input
-                  v-model="draft.titulo"
-                  type="text"
-                  :placeholder="`Parada ${idx + 1}`"
-                  class="col-span-6 min-h-10 px-2.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-50"
-                />
-                <select
-                  v-model="draft.tipo"
-                  class="col-span-3 min-h-10 px-1.5 rounded-lg bg-slate-900 border border-slate-700 text-[11px] text-slate-200"
-                >
-                  <option v-for="opt in TRIP_STOP_TYPE_OPTIONS" :key="opt.value" :value="opt.value">
-                    {{ opt.label }}
-                  </option>
-                </select>
-                <select
-                  v-model.number="draft.diaNumero"
-                  class="col-span-2 min-h-10 px-1 rounded-lg bg-slate-900 border border-slate-700 text-[11px] text-slate-200"
-                >
-                  <option v-for="d in 10" :key="d" :value="d">D{{ d }}</option>
-                </select>
-                <button
-                  type="button"
-                  class="col-span-1 text-slate-500 hover:text-red-400 flex justify-center"
-                  aria-label="Remover parada intermediária"
-                  @click="removeIntermediateStopDraft(idx)"
-                >
-                  <Trash2 class="w-3.5 h-3.5" />
-                </button>
+                <div class="grid grid-cols-12 gap-1.5 items-center">
+                  <input
+                    v-model="draft.titulo"
+                    type="text"
+                    :placeholder="`Parada ${idx + 1}`"
+                    class="col-span-6 min-h-10 px-2.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-50"
+                  />
+                  <select
+                    v-model="draft.tipo"
+                    class="col-span-3 min-h-10 px-1.5 rounded-lg bg-slate-950 border border-slate-700 text-[11px] text-slate-200"
+                  >
+                    <option v-for="opt in TRIP_STOP_TYPE_OPTIONS" :key="opt.value" :value="opt.value">
+                      {{ opt.label }}
+                    </option>
+                  </select>
+                  <select
+                    v-model.number="draft.diaNumero"
+                    class="col-span-2 min-h-10 px-1 rounded-lg bg-slate-950 border border-slate-700 text-[11px] text-slate-200"
+                  >
+                    <option v-for="d in 10" :key="d" :value="d">D{{ d }}</option>
+                  </select>
+                  <button
+                    type="button"
+                    class="col-span-1 text-slate-500 hover:text-red-400 flex justify-center"
+                    aria-label="Remover parada intermediária"
+                    @click="removeIntermediateStopDraft(idx)"
+                  >
+                    <Trash2 class="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                <div class="grid grid-cols-12 gap-1.5">
+                  <select
+                    v-model="draft.tipoVinculo"
+                    class="col-span-6 min-h-9 px-2 rounded-lg bg-slate-950 border text-[11px] font-semibold"
+                    :class="
+                      isDraftIntermediateProtected(draft)
+                        ? 'border-amber-400/45 text-amber-200'
+                        : 'border-slate-700 text-slate-300'
+                    "
+                    aria-label="Vínculo da parada"
+                  >
+                    <option value="">Vínculo: Auto (por tipo)</option>
+                    <option
+                      v-for="opt in TRIP_STOP_BINDING_OPTIONS"
+                      :key="opt.value"
+                      :value="opt.value"
+                    >
+                      {{ opt.label }}
+                    </option>
+                  </select>
+                  <input
+                    v-model="draft.janelaFecha"
+                    type="text"
+                    maxlength="5"
+                    placeholder="Fecha 17:00"
+                    class="col-span-3 min-h-9 px-2 rounded-lg bg-slate-950 border border-slate-700 text-[11px] text-slate-100 tabular-nums"
+                  />
+                  <input
+                    v-model="draft.compromissoAte"
+                    type="text"
+                    maxlength="5"
+                    placeholder="Lim. 12:30"
+                    class="col-span-3 min-h-9 px-2 rounded-lg bg-slate-950 border border-slate-700 text-[11px] text-slate-100 tabular-nums"
+                  />
+                </div>
               </div>
+
+              <p class="text-[10px] text-slate-500 leading-snug">
+                Pontos obrigatórios ficam protegidos no planejamento, mas você pode pular qualquer um na estrada se estiver cansado ou fechado.
+              </p>
             </div>
 
             <div class="grid grid-cols-2 gap-2.5">
@@ -3198,6 +3980,47 @@ useHead({
                 />
               </div>
             </div>
+
+            <div class="rounded-xl bg-slate-950 border border-slate-800 p-3 space-y-2.5">
+              <span class="block text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                Ritmo & ETA da viagem
+              </span>
+              <div class="grid grid-cols-2 gap-2">
+                <div class="space-y-1">
+                  <label for="edit-trip-speed" class="block text-[11px] text-slate-300">
+                    Vel. média (km/h)
+                  </label>
+                  <input
+                    id="edit-trip-speed"
+                    v-model="editVelocidadeStr"
+                    type="text"
+                    inputmode="numeric"
+                    class="w-full min-h-10 px-3 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-50 tabular-nums"
+                  />
+                </div>
+                <div class="space-y-1">
+                  <label for="edit-trip-depart" class="block text-[11px] text-slate-300">
+                    Saída padrão (HH:MM)
+                  </label>
+                  <input
+                    id="edit-trip-depart"
+                    v-model="editHoraSaida"
+                    type="text"
+                    maxlength="5"
+                    placeholder="06:00"
+                    class="w-full min-h-10 px-3 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-50 tabular-nums"
+                  />
+                </div>
+              </div>
+              <label class="flex items-center gap-2 text-xs text-slate-200 cursor-pointer">
+                <input
+                  v-model="editEvitarNoite"
+                  type="checkbox"
+                  class="w-4 h-4 accent-cyan-400 rounded"
+                />
+                Alertar quando a chegada passar do pôr do sol
+              </label>
+            </div>
           </div>
 
           <div class="grid grid-cols-2 gap-2">
@@ -3221,6 +4044,17 @@ useHead({
       </div>
     </Teleport>
 
+    <TripContingencyModal
+      v-if="selectedTrip"
+      v-model="showContingencyModal"
+      :trip="selectedTrip"
+      :stops="selectedTripStops"
+      :active-day-number="nextStopNav?.activeDayNumber ?? 1"
+      :now-ms="nowMs"
+      @notify="feedbackMsg = $event"
+      @error="actionError = $event"
+    />
+
     <TripAiPlannerModal
       v-if="activeVehicle"
       v-model="showAiPlannerModal"
@@ -3235,6 +4069,8 @@ useHead({
       v-model="isFuelModalOpen"
       :editing-entry="editingEntry"
       :default-trip-id="selectedTrip?.id ?? null"
+      :default-parada-id="fuelModalParadaId"
+      :default-posto-nome="fuelModalPostoNome"
       @saved="handleFuelSavedFromTrip"
     />
   </div>
