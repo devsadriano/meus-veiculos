@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {
   AlertTriangle,
+  BookOpen,
   Camera,
   Check,
   CheckCircle2,
@@ -10,11 +11,14 @@ import {
   Compass,
   Copy,
   ExternalLink,
+  Flag,
   Fuel,
   Lock,
   MapPin,
   MessageCircle,
+  Moon,
   Navigation,
+  Plus,
   Route as RouteIcon,
   SkipForward,
   X,
@@ -48,12 +52,17 @@ const props = defineProps<{
 const emit = defineEmits<{
   checkin: [stop: TripStopRecord]
   refuel: [stop: TripStopRecord]
+  openFuelGeneric: []
   openContingency: []
   toggleRain: []
   copyGps: [stop: TripStopRecord]
   copyLink: [stop: TripStopRecord]
   copyFamilyStatus: [text: string]
   skipStop: [stop: TripStopRecord]
+  skipMissedStops: [stops: TripStopRecord[]]
+  finishTrip: []
+  addStop: []
+  openStory: []
   closePreview: []
 }>()
 
@@ -192,6 +201,45 @@ function handleCopyFamily() {
     <div class="lg:grid lg:grid-cols-12 lg:gap-4 space-y-3.5 lg:space-y-0">
       <!-- Coluna esquerda: próxima parada + telemetria + alertas -->
       <div class="lg:col-span-7 space-y-3 min-w-0">
+        <!-- Virada de dia (ex.: chegou no Pernoite do Dia 1 e próxima parada é no Dia 2) -->
+        <div
+          v-if="snapshot.dayCompletedTransition"
+          class="rounded-xl bg-emerald-500/15 border border-emerald-400/50 px-3 py-2 text-xs text-emerald-100 flex items-start gap-2"
+        >
+          <Moon class="w-4 h-4 text-emerald-300 shrink-0 mt-0.5" />
+          <span class="leading-snug">
+            <strong>Dia {{ snapshot.dayCompletedTransition.completedDayNumber }} concluído</strong>
+            ({{ snapshot.dayCompletedTransition.completedStopTitle }}) · Próxima saída:
+            <strong>
+              Dia {{ snapshot.dayCompletedTransition.nextDayNumber }}
+              <template v-if="snapshot.dayCompletedTransition.nextDayDateIso">
+                ({{ formatTripIsoDateBr(snapshot.dayCompletedTransition.nextDayDateIso, { omitYear: true }) }}<template v-if="snapshot.dayCompletedTransition.nextDayStartTime"> às {{ snapshot.dayCompletedTransition.nextDayStartTime }}</template>)
+              </template>
+              <template v-else-if="snapshot.dayCompletedTransition.nextDayStartTime">
+                (às {{ snapshot.dayCompletedTransition.nextDayStartTime }})
+              </template>
+            </strong>
+          </span>
+        </div>
+
+        <!-- Aviso discreto de parada(s) anterior(es) sem check-in -->
+        <div
+          v-if="snapshot.missedEarlierStops.length > 0"
+          class="rounded-xl bg-amber-500/10 border border-amber-400/40 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-amber-200"
+        >
+          <span class="inline-flex items-center gap-1.5">
+            <AlertTriangle class="w-3.5 h-3.5 text-amber-300 shrink-0" />
+            {{ snapshot.missedEarlierStops.length }} parada(s) anterior(es) sem check-in
+          </span>
+          <button
+            type="button"
+            class="px-2.5 py-1 rounded-lg bg-amber-400/20 border border-amber-400/50 hover:bg-amber-400/30 text-amber-100 font-extrabold text-[10px]"
+            @click="emit('skipMissedStops', snapshot.missedEarlierStops)"
+          >
+            Marcar como pulada(s)
+          </button>
+        </div>
+
         <template v-if="snapshot.nextStop">
           <div class="space-y-1">
             <div class="flex flex-wrap items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-wider">
@@ -365,7 +413,37 @@ function handleCopyFamily() {
 
       <!-- Coluna direita: 3 botões grandes para luvas + folha Navegar + atalhos -->
       <div class="lg:col-span-5 flex flex-col justify-between gap-2.5">
-        <div class="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-1 gap-2">
+        <div v-if="!snapshot.nextStop" class="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-1 gap-2">
+          <button
+            v-if="trip.status === 'em_andamento'"
+            type="button"
+            class="min-h-14 px-4 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-black text-sm flex items-center justify-center gap-2 transition"
+            @click="emit('finishTrip')"
+          >
+            <Flag class="w-5 h-5 shrink-0" />
+            <span>Concluir viagem</span>
+          </button>
+
+          <button
+            type="button"
+            class="min-h-14 px-4 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-black text-sm flex items-center justify-center gap-2 transition"
+            @click="emit('addStop')"
+          >
+            <Plus class="w-5 h-5 shrink-0" />
+            <span>Adicionar outra parada</span>
+          </button>
+
+          <button
+            type="button"
+            class="min-h-14 px-4 rounded-xl bg-slate-950 border-2 border-cyan-400/55 hover:border-cyan-300 text-cyan-200 font-extrabold text-sm flex items-center justify-center gap-2 transition"
+            @click="emit('openStory')"
+          >
+            <BookOpen class="w-5 h-5 shrink-0" />
+            <span>Ver História / Resumo</span>
+          </button>
+        </div>
+
+        <div v-else class="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-1 gap-2">
           <!-- Botão 1: Navegar ▾ -->
           <button
             type="button"
@@ -524,6 +602,16 @@ function handleCopyFamily() {
           >
             <Camera class="w-3.5 h-3.5 text-cyan-400" />
             Só Check-in
+          </button>
+
+          <button
+            v-else-if="snapshot.nextStop"
+            type="button"
+            class="min-h-11 px-3 rounded-xl bg-amber-500/15 border border-amber-400/50 hover:bg-amber-500/25 text-amber-200 text-xs font-bold inline-flex items-center gap-1.5"
+            @click="emit('openFuelGeneric')"
+          >
+            <Fuel class="w-3.5 h-3.5" />
+            Abastecer
           </button>
 
           <button

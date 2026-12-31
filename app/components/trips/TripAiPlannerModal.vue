@@ -650,7 +650,7 @@ async function handleSaveGeneratedTrip() {
                 <input
                   v-model="anchor.local"
                   type="text"
-                  :placeholder="`Ponto obrigatório ${idx + 1}`"
+                  :placeholder="`Local ou endereço obrigatório ${idx + 1} (ex.: Maringá, Av. Brasil, 100)`"
                   class="col-span-11 min-h-9 px-2.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-50 placeholder:text-slate-500"
                 />
                 <button

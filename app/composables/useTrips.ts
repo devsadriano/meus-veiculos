@@ -1,5 +1,6 @@
 import {
   inferBrazilTimezoneIana,
+  resolveStopStatus,
   type TripStopBinding,
   type TripStopStatus,
   type TripTerrainProfile,
@@ -84,6 +85,8 @@ export interface InitialTripStopInput {
   horarioPrevisto?: string | null
   kmPrevisto?: number | null
   localBusca?: string | null
+  latitude?: number | null
+  longitude?: number | null
   observacoes?: string | null
   tipoVinculo?: TripStopBinding | null
   tempoParadaMin?: number | null
@@ -622,7 +625,11 @@ export function useTrips() {
     vehicleType: string
     titulo: string
     origem?: string | null
+    origemEndereco?: string | null
+    origemCoords?: { latitude: number; longitude: number } | null
     destino?: string | null
+    destinoEndereco?: string | null
+    destinoCoords?: { latitude: number; longitude: number } | null
     dataPrevistaInicio?: string | null
     dataPrevistaFim?: string | null
     kmEstimado?: number | null
@@ -674,6 +681,8 @@ export function useTrips() {
       tipo: TripStopType
       km_previsto: number | null
       local_busca: string | null
+      latitude: number | null
+      longitude: number | null
       observacoes: string | null
       tipo_vinculo: TripStopBinding | null
       tempo_parada_min: number | null
@@ -698,6 +707,8 @@ export function useTrips() {
           tipo: item.tipo,
           km_previsto: item.kmPrevisto ?? null,
           local_busca: item.localBusca?.trim() || null,
+          latitude: item.latitude ?? null,
+          longitude: item.longitude ?? null,
           observacoes: item.observacoes?.trim() || null,
           tipo_vinculo: item.tipoVinculo ?? null,
           tempo_parada_min: item.tempoParadaMin ?? null,
@@ -720,7 +731,9 @@ export function useTrips() {
           titulo: created.origem,
           tipo: 'saida',
           km_previsto: 0,
-          local_busca: null,
+          local_busca: params.origemEndereco?.trim() || created.origem,
+          latitude: params.origemCoords?.latitude ?? null,
+          longitude: params.origemCoords?.longitude ?? null,
           observacoes: null,
           tipo_vinculo: null,
           tempo_parada_min: null,
@@ -746,6 +759,8 @@ export function useTrips() {
           tipo: item.tipo,
           km_previsto: item.kmPrevisto ?? null,
           local_busca: item.localBusca?.trim() || null,
+          latitude: item.latitude ?? null,
+          longitude: item.longitude ?? null,
           observacoes: item.observacoes?.trim() || null,
           tipo_vinculo: item.tipoVinculo ?? null,
           tempo_parada_min: item.tempoParadaMin ?? null,
@@ -767,7 +782,9 @@ export function useTrips() {
           titulo: created.destino,
           tipo: 'chegada',
           km_previsto: created.km_estimado ?? null,
-          local_busca: null,
+          local_busca: params.destinoEndereco?.trim() || created.destino,
+          latitude: params.destinoCoords?.latitude ?? null,
+          longitude: params.destinoCoords?.longitude ?? null,
           observacoes: null,
           tipo_vinculo: null,
           tempo_parada_min: null,
@@ -927,6 +944,99 @@ export function useTrips() {
     return data
   }
 
+  async function markInitialDepartureStopDone(
+    tripId: string,
+    veiculoId: string,
+    startIso: string,
+    resolvedOdo: number | null,
+  ): Promise<void> {
+    const uid = userId.value
+    if (!uid) {
+      return
+    }
+    if (!stopsByTrip.value[tripId]) {
+      await hydrateTripBundleFromCache(tripId)
+    }
+    const stops = stopsByTrip.value[tripId] ?? []
+    const depStop = stops.find(
+      (s) => (s.dia_numero || 1) === 1 && s.tipo === 'saida' && resolveStopStatus(s) === 'pendente',
+    )
+    if (!depStop) {
+      return
+    }
+
+    stopsByTrip.value = {
+      ...stopsByTrip.value,
+      [tripId]: stops.map((s) =>
+        s.id === depStop.id
+          ? {
+              ...s,
+              status_parada: 'concluida',
+              checkin_em: startIso,
+              checkin_odo_km: resolvedOdo,
+            }
+          : s,
+      ),
+    }
+    await persistTripBundle(tripId, veiculoId)
+
+    if (!isOnline.value) {
+      await enqueueStopCheckin({
+        veiculoId,
+        viagemId: tripId,
+        stopId: depStop.id,
+        checkinEm: startIso,
+        checkinOdoKm: resolvedOdo,
+        latitude: depStop.latitude,
+        longitude: depStop.longitude,
+        photoBlob: null,
+        legenda: null,
+        capturadaEm: null,
+      })
+      return
+    }
+
+    try {
+      const updatePayload: Database['public']['Tables']['paradas_viagem']['Update'] = {
+        status_parada: 'concluida',
+        checkin_em: startIso,
+        checkin_odo_km: resolvedOdo,
+      }
+      let { error: updErr } = await supabase
+        .from('paradas_viagem')
+        .update(updatePayload)
+        .eq('id', depStop.id)
+        .eq('user_id', uid)
+
+      if (updErr && isMissingTripColumnError(updErr, 'status_parada')) {
+        delete updatePayload.status_parada
+        const retryRes = await supabase
+          .from('paradas_viagem')
+          .update(updatePayload)
+          .eq('id', depStop.id)
+          .eq('user_id', uid)
+        updErr = retryRes.error
+      }
+      if (updErr) {
+        throw updErr
+      }
+    } catch (err) {
+      await enqueueStopCheckin({
+        veiculoId,
+        viagemId: tripId,
+        stopId: depStop.id,
+        checkinEm: startIso,
+        checkinOdoKm: resolvedOdo,
+        latitude: depStop.latitude,
+        longitude: depStop.longitude,
+        photoBlob: null,
+        legenda: null,
+        capturadaEm: null,
+        lastError: err instanceof Error ? err.message : 'Falha de conexão no check-in da saída.',
+      })
+    }
+  }
+
   async function startTrip(trip: TripRecord, odoInicio?: number | null): Promise<TripRecord> {
     const uid = userId.value
     if (!uid) {
@@ -952,6 +1062,7 @@ export function useTrips() {
         odoKm: resolvedOdo,
         timestampIso: startIso,
       })
+      await markInitialDepartureStopDone(trip.id, trip.veiculo_id, startIso, resolvedOdo)
       return optimistic
     }
 
@@ -977,6 +1088,7 @@ export function useTrips() {
         throw updateError
       }
 
+      await markInitialDepartureStopDone(trip.id, trip.veiculo_id, startIso, resolvedOdo)
       await fetchTrips(trip.veiculo_id, true)
       return data
     } catch (err) {
@@ -993,6 +1105,7 @@ export function useTrips() {
         timestampIso: startIso,
         lastError: err instanceof Error ? err.message : 'Falha de conexão ao iniciar viagem.',
       })
+      await markInitialDepartureStopDone(trip.id, trip.veiculo_id, startIso, resolvedOdo)
       return optimistic
     }
   }

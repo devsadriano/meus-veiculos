@@ -157,7 +157,9 @@ const activeTab = ref<'roadbook' | 'album' | 'gastos' | 'checklist'>('roadbook')
 const showNewTripModal = ref(false)
 const newTitulo = ref('')
 const newOrigem = ref('')
+const newOrigemEndereco = ref('')
 const newDestino = ref('')
+const newDestinoEndereco = ref('')
 const newDataPrevistaInicio = ref('')
 const newDataPrevistaFim = ref('')
 const newKmEstimadoStr = ref('')
@@ -168,6 +170,7 @@ const newIntermediateStops = ref<
     titulo: string
     tipo: TripStopType
     diaNumero: number
+    localBusca: string
     tipoVinculo: TripStopBinding | ''
     janelaFecha: string
     compromissoAte: string
@@ -219,6 +222,8 @@ const savingEditTrip = ref(false)
 const showOdoPrompt = ref<'start' | 'finish' | null>(null)
 const lifecycleOdoStr = ref('')
 const changingStatus = ref(false)
+const lastStopFinishPrompt = ref<{ stopTitle: string; odoKm: number | null } | null>(null)
+const finishingFromLastStop = ref(false)
 const confirmDeleteTrip = ref(false)
 const deletingTrip = ref(false)
 const showShareModal = ref(false)
@@ -440,6 +445,7 @@ watch(
     editingStopId.value = null
     checkinModalStopId.value = null
     pendingFuelRoadbookPrompt.value = null
+    lastStopFinishPrompt.value = null
     showRidingModePreview.value = false
     clearCheckinPhoto()
     actionError.value = null
@@ -726,6 +732,38 @@ const shouldShowRidingMode = computed(() => {
   )
 })
 
+const activeCheckinStop = computed<TripStopRecord | null>(() => {
+  if (!checkinModalStopId.value) {
+    return null
+  }
+  return selectedTripStops.value.find((s) => s.id === checkinModalStopId.value) ?? null
+})
+
+const suggestedLatestTripOdoKm = computed<number | null>(() => {
+  const candidates: number[] = []
+  if (typeof summary.value.ultimoOdoKm === 'number' && Number.isFinite(summary.value.ultimoOdoKm)) {
+    candidates.push(summary.value.ultimoOdoKm)
+  }
+  if (
+    selectedTrip.value?.odo_inicio !== null &&
+    selectedTrip.value?.odo_inicio !== undefined &&
+    Number.isFinite(selectedTrip.value.odo_inicio)
+  ) {
+    candidates.push(Number(selectedTrip.value.odo_inicio))
+  }
+  for (const s of selectedTripStops.value) {
+    if (s.checkin_odo_km !== null && s.checkin_odo_km !== undefined && Number.isFinite(s.checkin_odo_km)) {
+      candidates.push(Number(s.checkin_odo_km))
+    }
+  }
+  for (const e of selectedTripEntries.value) {
+    if (e.odo_km !== null && e.odo_km !== undefined && Number.isFinite(e.odo_km)) {
+      candidates.push(Number(e.odo_km))
+    }
+  }
+  return candidates.length > 0 ? Math.max(...candidates) : null
+})
+
 async function handleCopyFamilyStatus(text: string) {
   const ok = await copyTextToClipboard(text)
   if (!ok) {
@@ -799,7 +837,9 @@ function pendingPhotosForStop(stopId: string) {
 function openNewTripForm() {
   newTitulo.value = ''
   newOrigem.value = ''
+  newOrigemEndereco.value = ''
   newDestino.value = ''
+  newDestinoEndereco.value = ''
   newDataPrevistaInicio.value = ''
   newDataPrevistaFim.value = ''
   newKmEstimadoStr.value = ''
@@ -923,6 +963,7 @@ function addIntermediateStopDraft() {
     titulo: '',
     tipo: 'parada',
     diaNumero: lastDay,
+    localBusca: '',
     tipoVinculo: '',
     janelaFecha: '',
     compromissoAte: '',
@@ -933,6 +974,71 @@ function removeIntermediateStopDraft(idx: number) {
   newIntermediateStops.value.splice(idx, 1)
 }
 
+function hasDetectedCoords(raw: string): boolean {
+  return Boolean(raw.trim() && parseGoogleMapsPointInput(raw))
+}
+
+async function resolveAddressOrPinForCreate(rawInput: string): Promise<{
+  localBusca: string | null
+  coords: { latitude: number; longitude: number } | null
+}> {
+  const raw = rawInput.trim()
+  if (!raw) {
+    return { localBusca: null, coords: null }
+  }
+
+  const parsed = parseGoogleMapsPointInput(raw)
+  if (parsed) {
+    return {
+      localBusca: /^https?:\/\//i.test(raw) ? null : raw,
+      coords: parsed,
+    }
+  }
+
+  if (isShortGoogleMapsUrl(raw) && isOnline.value) {
+    try {
+      const res = await $fetch<{ latitude: number; longitude: number }>('/api/resolve-maps-link', {
+        method: 'POST',
+        body: { url: raw },
+      })
+      if (
+        res &&
+        typeof res.latitude === 'number' &&
+        Number.isFinite(res.latitude) &&
+        typeof res.longitude === 'number' &&
+        Number.isFinite(res.longitude)
+      ) {
+        return {
+          localBusca: null,
+          coords: { latitude: res.latitude, longitude: res.longitude },
+        }
+      }
+    } catch {
+      // Se falhar ao resolver link curto, mantém o texto original em local_busca
+    }
+  }
+
+  return { localBusca: raw, coords: null }
+}
+
+async function pasteIntoNewTripField(setter: (val: string) => void) {
+  if (typeof navigator === 'undefined' || !navigator.clipboard?.readText) {
+    actionError.value = 'Cole o endereço ou link diretamente no campo (atalho indisponível neste navegador).'
+    return
+  }
+  try {
+    const text = (await navigator.clipboard.readText()).trim()
+    if (!text) {
+      actionError.value = 'A área de transferência está vazia.'
+      return
+    }
+    actionError.value = null
+    setter(text)
+  } catch {
+    actionError.value = 'Permissão de colar bloqueada. Toque e segure no campo para colar.'
+  }
+}
+
 async function handleCreateTrip() {
   if (!activeVehicle.value || !newTitulo.value.trim()) {
     return
@@ -941,23 +1047,39 @@ async function handleCreateTrip() {
   creatingTrip.value = true
   try {
     const kmParsed = parsePtBrNumber(newKmEstimadoStr.value)
-    const initialStops: InitialTripStopInput[] = newIntermediateStops.value
-      .filter((s) => s.titulo.trim().length > 0)
-      .map((s) => ({
+    const filteredStops = newIntermediateStops.value.filter((s) => s.titulo.trim().length > 0)
+
+    const [origemResolved, destinoResolved, ...stopsResolved] = await Promise.all([
+      resolveAddressOrPinForCreate(newOrigemEndereco.value),
+      resolveAddressOrPinForCreate(newDestinoEndereco.value),
+      ...filteredStops.map((s) => resolveAddressOrPinForCreate(s.localBusca)),
+    ])
+
+    const initialStops: InitialTripStopInput[] = filteredStops.map((s, idx) => {
+      const resolved = stopsResolved[idx] ?? { localBusca: null, coords: null }
+      return {
         titulo: s.titulo.trim(),
         tipo: s.tipo,
         diaNumero: s.diaNumero,
+        localBusca: resolved.localBusca,
+        latitude: resolved.coords?.latitude ?? null,
+        longitude: resolved.coords?.longitude ?? null,
         tipoVinculo: s.tipoVinculo || null,
         janelaFecha: s.janelaFecha.trim() || null,
         compromissoAte: s.compromissoAte.trim() || null,
-      }))
+      }
+    })
 
     const created = await createTrip({
       veiculoId: activeVehicle.value.id,
       vehicleType: activeVehicle.value.tipo,
       titulo: newTitulo.value,
       origem: newOrigem.value,
+      origemEndereco: origemResolved.localBusca,
+      origemCoords: origemResolved.coords,
       destino: newDestino.value,
+      destinoEndereco: destinoResolved.localBusca,
+      destinoCoords: destinoResolved.coords,
       dataPrevistaInicio: newDataPrevistaInicio.value.trim() || null,
       dataPrevistaFim: newDataPrevistaFim.value.trim() || null,
       kmEstimado: kmParsed !== null && kmParsed >= 0 ? Math.round(kmParsed) : null,
@@ -977,9 +1099,48 @@ async function handleCreateTrip() {
 
 function openLifecyclePrompt(mode: 'start' | 'finish') {
   showOdoPrompt.value = mode
-  const lastOdo = summary.value.ultimoOdoKm
-  lifecycleOdoStr.value = lastOdo !== null ? String(lastOdo) : ''
+  const suggested =
+    mode === 'finish'
+      ? (suggestedLatestTripOdoKm.value ?? summary.value.ultimoOdoKm)
+      : summary.value.ultimoOdoKm
+  lifecycleOdoStr.value = suggested !== null ? String(suggested) : ''
   actionError.value = null
+}
+
+async function handleFinishFromLastStopPrompt() {
+  if (!selectedTrip.value || !lastStopFinishPrompt.value || finishingFromLastStop.value) {
+    return
+  }
+  finishingFromLastStop.value = true
+  actionError.value = null
+  try {
+    const odoVal = lastStopFinishPrompt.value.odoKm ?? suggestedLatestTripOdoKm.value
+    await finishTrip(selectedTrip.value, odoVal)
+    lastStopFinishPrompt.value = null
+    feedbackMsg.value = isOnline.value
+      ? 'Viagem concluída e registrada no histórico!'
+      : 'Viagem concluída offline — será sincronizada ao reconectar.'
+    showShareModal.value = true
+  } catch (err) {
+    actionError.value = err instanceof Error ? err.message : 'Erro ao concluir viagem.'
+  } finally {
+    finishingFromLastStop.value = false
+  }
+}
+
+async function handleSkipMissedStops(stops: TripStopRecord[]) {
+  if (stops.length === 0) {
+    return
+  }
+  actionError.value = null
+  let queuedAny = false
+  for (const s of stops) {
+    const res = await setStopStatus(s, 'pulada')
+    if (res.queuedOffline) {
+      queuedAny = true
+    }
+  }
+  feedbackMsg.value = `${stops.length} parada(s) anterior(es) marcada(s) como pulada(s)${queuedAny ? ' (offline)' : ''}.`
 }
 
 async function handleConfirmLifecycle() {
@@ -1339,13 +1500,14 @@ async function handleToggleCheckin(stopId: string, confirmCheckin = false) {
     clearCheckinPhoto()
     checkinEditMode.value = 'checkin'
     checkinModalStopId.value = stop.id
-    const lastOdo = summary.value.ultimoOdoKm
-    checkinOdoStr.value = lastOdo !== null ? String(lastOdo) : ''
+    const suggestedOdo = suggestedLatestTripOdoKm.value ?? summary.value.ultimoOdoKm
+    checkinOdoStr.value = suggestedOdo !== null ? String(suggestedOdo) : ''
     checkinLegenda.value = ''
     checkinRelato.value = stop.relato ?? ''
     return
   }
 
+  const wasUnchecked = !stop.checkin_em
   checkingInId.value = stop.id
   actionError.value = null
   try {
@@ -1382,6 +1544,17 @@ async function handleToggleCheckin(stopId: string, confirmCheckin = false) {
     checkinLegenda.value = ''
     checkinRelato.value = ''
     clearCheckinPhoto()
+
+    if (
+      wasUnchecked &&
+      selectedTrip.value?.status === 'em_andamento' &&
+      !ridingModeSnapshot.value?.nextStop
+    ) {
+      lastStopFinishPrompt.value = {
+        stopTitle: stop.titulo,
+        odoKm: odoVal ?? suggestedLatestTripOdoKm.value,
+      }
+    }
   } catch (err) {
     actionError.value = err instanceof Error ? err.message : 'Erro ao registrar check-in.'
   } finally {
@@ -1842,12 +2015,17 @@ useHead({
           :is-planned-preview="selectedTrip.status === 'planejada' && showRidingModePreview"
           @checkin="handleToggleCheckin($event.id, false)"
           @refuel="openFuelForStop($event)"
+          @open-fuel-generic="openFuelForTrip"
           @open-contingency="showContingencyModal = true"
           @toggle-rain="handleToggleRainMode"
           @copy-gps="handleCopyStopAction($event, 'gps')"
           @copy-link="handleCopyStopAction($event, 'link')"
           @copy-family-status="handleCopyFamilyStatus"
           @skip-stop="handleSkipStop($event)"
+          @skip-missed-stops="handleSkipMissedStops"
+          @finish-trip="openLifecyclePrompt('finish')"
+          @add-stop="openAddStopForm"
+          @open-story="showStoryModal = true"
           @close-preview="showRidingModePreview = false"
         />
 
@@ -2064,42 +2242,7 @@ useHead({
           </div>
 
           <!-- Ações de ciclo de vida -->
-          <div
-            v-if="showOdoPrompt"
-            class="rounded-xl bg-slate-950 border border-cyan-500/40 p-3 space-y-2.5"
-          >
-            <label for="trip-lifecycle-odo" class="block text-xs font-bold text-cyan-300">
-              {{ showOdoPrompt === 'start' ? 'Odômetro inicial (km, opcional)' : 'Odômetro final (km, opcional)' }}
-            </label>
-            <input
-              id="trip-lifecycle-odo"
-              v-model="lifecycleOdoStr"
-              type="text"
-              inputmode="numeric"
-              placeholder="Ex.: 1901"
-              class="w-full min-h-11 px-3 rounded-xl bg-slate-900 border border-slate-700 text-sm text-slate-50 tabular-nums focus:outline-none focus:border-cyan-400"
-            />
-            <div class="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                class="min-h-11 rounded-xl bg-slate-900 border border-slate-700 text-xs font-bold text-slate-300"
-                @click="showOdoPrompt = null"
-              >
-                Cancelar
-              </button>
-              <button
-                type="button"
-                :disabled="changingStatus"
-                class="min-h-11 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 text-xs font-extrabold flex items-center justify-center gap-1.5"
-                @click="handleConfirmLifecycle"
-              >
-                <LoaderCircle v-if="changingStatus" class="w-4 h-4 animate-spin" />
-                {{ showOdoPrompt === 'start' ? 'Confirmar início' : 'Concluir viagem' }}
-              </button>
-            </div>
-          </div>
-
-          <div v-else class="flex flex-wrap gap-2">
+          <div class="flex flex-wrap gap-2">
             <button
               v-if="selectedTrip.status === 'planejada'"
               type="button"
@@ -2308,7 +2451,6 @@ useHead({
           </div>
 
           <button
-            v-if="!showStopForm"
             type="button"
             :disabled="!isOnline"
             class="w-full min-h-12 px-4 rounded-xl bg-slate-900 border border-dashed border-slate-700 hover:border-cyan-400 text-cyan-300 font-bold text-xs flex items-center justify-center gap-2 transition disabled:opacity-45"
@@ -2317,228 +2459,6 @@ useHead({
             <Plus class="w-4 h-4" />
             Adicionar parada ao roadbook
           </button>
-
-          <form
-            v-else
-            class="rounded-2xl bg-slate-900 border border-cyan-500/40 p-4 space-y-3"
-            @submit.prevent="handleSaveStop"
-          >
-            <div class="flex items-center justify-between">
-              <h3 class="text-xs font-extrabold uppercase tracking-wider text-cyan-300">
-                {{ editingStopId ? 'Editar Parada' : 'Nova Parada' }}
-              </h3>
-              <button type="button" class="text-slate-400 p-1" @click="showStopForm = false">
-                <X class="w-4 h-4" />
-              </button>
-            </div>
-
-            <input
-              v-model="stopTitulo"
-              type="text"
-              required
-              placeholder="Ex.: Maringá / Rota da Serpente / Rota Biker 1"
-              class="w-full min-h-11 px-3 rounded-xl bg-slate-950 border border-slate-700 text-sm text-slate-50 placeholder:text-slate-500 focus:outline-none focus:border-cyan-400"
-            />
-
-            <div class="grid grid-cols-3 gap-2">
-              <select
-                v-model="stopTipo"
-                class="col-span-2 min-h-11 px-3 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-50 focus:outline-none focus:border-cyan-400"
-              >
-                <option v-for="opt in TRIP_STOP_TYPE_OPTIONS" :key="opt.value" :value="opt.value">
-                  {{ opt.label }}
-                </option>
-              </select>
-
-              <select
-                v-model.number="stopDiaNumero"
-                class="min-h-11 px-2.5 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-50 focus:outline-none focus:border-cyan-400"
-              >
-                <option v-for="d in 15" :key="d" :value="d">Dia {{ d }}</option>
-              </select>
-            </div>
-
-            <div class="grid grid-cols-2 gap-2">
-              <input
-                v-model="stopHorarioPrevisto"
-                type="text"
-                maxlength="40"
-                placeholder="Horário prev. (ex.: 06:00)"
-                class="w-full min-h-11 px-3 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-50 placeholder:text-slate-500 focus:outline-none focus:border-cyan-400"
-              />
-              <input
-                v-model="stopDataPrevista"
-                type="date"
-                aria-label="Data específica da parada"
-                class="w-full min-h-11 px-3 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-50 focus:outline-none focus:border-cyan-400"
-              />
-            </div>
-
-            <div class="grid grid-cols-2 gap-2">
-              <input
-                v-model="stopKmStr"
-                type="text"
-                inputmode="numeric"
-                placeholder="Km acumulado (opc.)"
-                class="w-full min-h-11 px-3 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-50 placeholder:text-slate-500 focus:outline-none focus:border-cyan-400 tabular-nums"
-              />
-              <input
-                v-model="stopLocalBusca"
-                type="text"
-                placeholder="Cidade/local p/ GPS (opc.)"
-                class="w-full min-h-11 px-3 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-50 placeholder:text-slate-500 focus:outline-none focus:border-cyan-400"
-              />
-            </div>
-
-            <!-- Pino exato do Google Maps ou Coordenada GPS -->
-            <div class="rounded-xl bg-slate-950 border border-slate-800 p-3 space-y-2">
-              <div class="flex flex-wrap items-center justify-between gap-2">
-                <label for="stop-gps-input" class="text-[11px] font-bold text-slate-200 flex items-center gap-1.5">
-                  <MapPin class="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                  Link do Google Maps ou Coordenada GPS (opc.)
-                </label>
-                <div class="flex items-center gap-2">
-                  <a
-                    v-if="stopMapsSearchUrl"
-                    :href="stopMapsSearchUrl"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    class="inline-flex items-center gap-1 text-[11px] font-bold text-cyan-300 hover:text-cyan-200"
-                  >
-                    <Search class="w-3 h-3" />
-                    Buscar no Maps
-                    <ExternalLink class="w-3 h-3" />
-                  </a>
-                  <button
-                    v-if="stopGpsInput.trim() || stopResolvedCoords"
-                    type="button"
-                    class="text-[11px] font-bold text-slate-400 hover:text-red-300"
-                    @click="clearStopGps"
-                  >
-                    Limpar GPS
-                  </button>
-                </div>
-              </div>
-
-              <div class="flex gap-1.5">
-                <input
-                  id="stop-gps-input"
-                  v-model="stopGpsInput"
-                  type="text"
-                  placeholder="https://maps.app.goo.gl/... ou -21.7801, -52.1524"
-                  class="flex-1 min-w-0 min-h-10 px-3 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-50 placeholder:text-slate-500 focus:outline-none focus:border-cyan-400"
-                  @input="onStopGpsInputChange"
-                  @blur="isShortGoogleMapsUrl(stopGpsInput) && !stopResolvedCoords ? resolveStopGpsInput() : null"
-                />
-                <button
-                  type="button"
-                  class="min-h-10 px-2.5 rounded-lg bg-slate-900 border border-slate-700 hover:border-cyan-400/60 text-slate-200 text-[11px] font-bold inline-flex items-center gap-1 shrink-0"
-                  title="Colar link ou coordenada da área de transferência"
-                  @click="handlePasteStopGps"
-                >
-                  <ClipboardPaste class="w-3.5 h-3.5 text-cyan-400" />
-                  Colar
-                </button>
-                <button
-                  v-if="isShortGoogleMapsUrl(stopGpsInput) && !stopResolvedCoords"
-                  type="button"
-                  :disabled="resolvingStopGps || !isOnline"
-                  class="min-h-10 px-3 rounded-lg bg-cyan-500/20 border border-cyan-400/50 text-cyan-200 text-[11px] font-bold shrink-0 disabled:opacity-50"
-                  @click="resolveStopGpsInput"
-                >
-                  {{ resolvingStopGps ? 'Lendo...' : 'Extrair' }}
-                </button>
-              </div>
-
-              <div v-if="stopResolvedCoords" class="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/40 text-emerald-200 font-bold tabular-nums">
-                  <MapPin class="w-3 h-3" />
-                  GPS: {{ stopResolvedCoords.latitude }}, {{ stopResolvedCoords.longitude }}
-                </span>
-                <a
-                  :href="`https://www.google.com/maps/search/?api=1&query=${stopResolvedCoords.latitude},${stopResolvedCoords.longitude}`"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  class="inline-flex items-center gap-1 font-bold text-cyan-300 hover:text-cyan-200"
-                >
-                  Testar pino no Maps
-                  <ExternalLink class="w-3 h-3" />
-                </a>
-              </div>
-
-              <p v-if="stopGpsError" class="text-[11px] text-amber-300 leading-snug">
-                {{ stopGpsError }}
-              </p>
-              <p v-else-if="!stopResolvedCoords" class="text-[10px] text-slate-500 leading-snug">
-                No Google Maps, abra o posto exato → Compartilhar → Copiar link e cole aqui para cair na porta exata offline.
-              </p>
-            </div>
-
-            <input
-              v-model="stopObs"
-              type="text"
-              placeholder="Observação rápida (opcional)"
-              class="w-full min-h-11 px-3 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-50 placeholder:text-slate-500 focus:outline-none focus:border-cyan-400"
-            />
-
-            <!-- Dinâmica da parada (ETA, vínculo, duração, janela e terreno) -->
-            <div class="rounded-xl bg-slate-950 border border-slate-800 p-3 space-y-2">
-              <span class="block text-[11px] font-bold text-slate-300">
-                ETA & Vínculo no roteiro (opcional)
-              </span>
-              <div class="grid grid-cols-2 gap-2">
-                <select
-                  v-model="stopTipoVinculo"
-                  class="min-h-10 px-2.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100"
-                >
-                  <option value="">Vínculo automático</option>
-                  <option v-for="opt in TRIP_STOP_BINDING_OPTIONS" :key="opt.value" :value="opt.value">
-                    {{ opt.label }}
-                  </option>
-                </select>
-                <select
-                  v-model="stopPerfilTerreno"
-                  class="min-h-10 px-2.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100"
-                >
-                  <option value="">Terreno padrão</option>
-                  <option v-for="opt in TRIP_TERRAIN_PROFILE_OPTIONS" :key="opt.value" :value="opt.value">
-                    {{ opt.label }} ({{ opt.speedKmh }} km/h)
-                  </option>
-                </select>
-              </div>
-              <div class="grid grid-cols-3 gap-2">
-                <input
-                  v-model="stopTempoParadaStr"
-                  type="text"
-                  inputmode="numeric"
-                  placeholder="Parada (min)"
-                  class="min-h-10 px-2.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-50 tabular-nums"
-                />
-                <input
-                  v-model="stopJanelaFecha"
-                  type="text"
-                  maxlength="5"
-                  placeholder="Fecha (17:00)"
-                  class="min-h-10 px-2.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-50 tabular-nums"
-                />
-                <input
-                  v-model="stopCompromissoAte"
-                  type="text"
-                  maxlength="5"
-                  placeholder="Limite (12:30)"
-                  class="min-h-10 px-2.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-50 tabular-nums"
-                />
-              </div>
-            </div>
-
-            <button
-              type="submit"
-              :disabled="savingStop || !stopTitulo.trim()"
-              class="w-full min-h-11 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-extrabold text-xs uppercase tracking-wider"
-            >
-              {{ savingStop ? 'Salvando...' : editingStopId ? 'Salvar alterações' : 'Salvar parada' }}
-            </button>
-          </form>
 
           <div
             v-if="groupedStopsByDay.length === 0"
@@ -2852,113 +2772,8 @@ useHead({
                     </button>
                   </div>
 
-                  <!-- Formulário rápido de check-in ou complemento (+ Foto / Relato) -->
-                  <div
-                    v-if="checkinModalStopId === stop.id"
-                    class="rounded-xl bg-slate-950 border border-cyan-500/40 p-3 space-y-2.5"
-                  >
-                    <div class="flex items-center justify-between">
-                      <span class="text-[11px] font-extrabold uppercase tracking-wider text-cyan-300">
-                        {{ checkinEditMode === 'supplement' ? 'Fotos & Relato desta parada' : 'Check-in com Fotos & Relato' }}
-                      </span>
-                      <button
-                        type="button"
-                        class="text-slate-400 hover:text-slate-200 p-0.5"
-                        @click="checkinModalStopId = null; clearCheckinPhoto()"
-                      >
-                        <X class="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-
-                    <div class="grid grid-cols-2 gap-2">
-                      <input
-                        v-if="checkinEditMode === 'checkin'"
-                        v-model="checkinOdoStr"
-                        type="text"
-                        inputmode="numeric"
-                        placeholder="Odômetro (km, opc.)"
-                        class="w-full min-h-10 px-3 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-50 tabular-nums"
-                      />
-                      <input
-                        v-model="checkinLegenda"
-                        type="text"
-                        :class="checkinEditMode === 'supplement' ? 'col-span-2' : ''"
-                        placeholder="Legenda das fotos (opc.)"
-                        class="w-full min-h-10 px-3 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-50"
-                      />
-                    </div>
-
-                    <textarea
-                      v-model="checkinRelato"
-                      rows="3"
-                      placeholder="Relato / diário deste lugar (opc. — use o microfone do teclado para ditar rápido!)"
-                      class="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-50 placeholder:text-slate-500 leading-relaxed focus:outline-none focus:border-cyan-400"
-                    />
-
-                    <div v-if="checkinPhotos.length > 0" class="flex flex-wrap gap-2">
-                      <div
-                        v-for="(ph, pIdx) in checkinPhotos"
-                        :key="ph.previewUrl"
-                        class="relative w-16 h-16 rounded-lg overflow-hidden border border-emerald-400/50 bg-slate-900"
-                      >
-                        <img
-                          :src="ph.previewUrl"
-                          alt="Prévia da foto"
-                          class="w-full h-full object-cover"
-                        />
-                        <button
-                          type="button"
-                          class="absolute top-0.5 right-0.5 w-5 h-5 rounded-full bg-slate-950/85 text-red-300 flex items-center justify-center"
-                          aria-label="Remover foto"
-                          @click="removeCheckinPhotoAt(pIdx)"
-                        >
-                          <X class="w-3 h-3" />
-                        </button>
-                      </div>
-                    </div>
-
-                    <div class="grid grid-cols-2 gap-2">
-                      <button
-                        type="button"
-                        class="min-h-10 rounded-lg bg-slate-900 border border-dashed border-slate-700 text-xs font-semibold text-cyan-300 flex items-center justify-center gap-1.5"
-                        @click="checkinCameraInputRef?.click()"
-                      >
-                        <Camera class="w-3.5 h-3.5" />
-                        {{ checkinPhotos.length > 0 ? '+ Câmera' : 'Foto câmera' }}
-                      </button>
-                      <button
-                        type="button"
-                        class="min-h-10 rounded-lg bg-slate-900 border border-slate-700 text-xs font-semibold text-slate-200 flex items-center justify-center gap-1.5"
-                        @click="checkinGalleryInputRef?.click()"
-                      >
-                        <ImageIcon class="w-3.5 h-3.5 text-cyan-400" />
-                        {{ checkinPhotos.length > 0 ? '+ Galeria' : 'Fotos galeria' }}
-                      </button>
-                    </div>
-
-                    <div class="grid grid-cols-2 gap-2">
-                      <button
-                        type="button"
-                        class="min-h-10 rounded-lg bg-slate-900 border border-slate-700 text-xs font-bold text-slate-300"
-                        @click="checkinModalStopId = null; clearCheckinPhoto()"
-                      >
-                        Cancelar
-                      </button>
-                      <button
-                        type="button"
-                        :disabled="checkingInId === stop.id"
-                        class="min-h-10 rounded-lg bg-emerald-400 text-slate-950 text-xs font-extrabold flex items-center justify-center gap-1"
-                        @click="checkinEditMode === 'supplement' ? handleSaveStopSupplement(stop) : handleToggleCheckin(stop.id, true)"
-                      >
-                        <LoaderCircle v-if="checkingInId === stop.id" class="w-3.5 h-3.5 animate-spin" />
-                        <Navigation v-else class="w-3.5 h-3.5" />
-                        {{ checkinEditMode === 'supplement' ? 'Salvar relato/fotos' : 'Confirmar check-in' }}
-                      </button>
-                    </div>
-                  </div>
-
                   <!-- Rodapé da parada: links GPS + Check-in -->
-                  <div v-else class="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                  <div class="flex flex-wrap items-center justify-between gap-2 pt-0.5">
                     <div class="flex flex-wrap items-center gap-1.5">
                       <a
                         v-if="getStopGpsLinks(stop).hasCoordinates"
@@ -3614,7 +3429,7 @@ useHead({
         aria-label="Nova Viagem"
       >
         <form
-          class="w-full max-w-md rounded-3xl bg-slate-900 border border-slate-800 p-5 space-y-4 shadow-2xl my-auto"
+          class="w-full max-w-lg rounded-3xl bg-slate-900 border border-slate-800 p-5 space-y-4 shadow-2xl my-auto"
           @submit.prevent="handleCreateTrip"
         >
           <div class="flex items-center justify-between border-b border-slate-800 pb-3">
@@ -3637,7 +3452,7 @@ useHead({
             Prefere montar tudo automaticamente com IA?
           </button>
 
-          <div class="space-y-3">
+          <div class="space-y-3 max-h-[70vh] overflow-y-auto pr-1">
             <div class="space-y-1">
               <label for="trip-title" class="block text-xs font-semibold text-slate-300">
                 Título da viagem *
@@ -3652,8 +3467,8 @@ useHead({
               />
             </div>
 
-            <div class="grid grid-cols-2 gap-2.5">
-              <div class="space-y-1">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div class="space-y-1.5 rounded-xl bg-slate-950/60 border border-slate-800/80 p-2.5">
                 <label for="trip-origin" class="block text-xs font-semibold text-slate-300">
                   Origem
                 </label>
@@ -3662,11 +3477,41 @@ useHead({
                   v-model="newOrigem"
                   type="text"
                   placeholder="Ex.: Campo Grande"
-                  class="w-full min-h-11 px-3 rounded-xl bg-slate-950 border border-slate-700 text-sm text-slate-50 placeholder:text-slate-500 focus:outline-none focus:border-cyan-400"
+                  class="w-full min-h-10 px-3 rounded-lg bg-slate-950 border border-slate-700 text-sm text-slate-50 placeholder:text-slate-500 focus:outline-none focus:border-cyan-400"
                 />
+                <div class="flex items-center justify-between gap-1 pt-0.5">
+                  <label for="trip-origin-address" class="text-[10px] font-semibold text-slate-400 inline-flex items-center gap-1">
+                    <MapPin class="w-3 h-3 text-cyan-400 shrink-0" />
+                    Endereço / link GPS da saída (opc.)
+                  </label>
+                  <span
+                    v-if="hasDetectedCoords(newOrigemEndereco)"
+                    class="px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/40 text-[9px] font-extrabold text-emerald-200"
+                  >
+                    GPS ✓
+                  </span>
+                </div>
+                <div class="flex gap-1.5">
+                  <input
+                    id="trip-origin-address"
+                    v-model="newOrigemEndereco"
+                    type="text"
+                    placeholder="Ex.: R. Santa Gertrúdes, 60, Campo Grande, MS ou link Maps"
+                    class="flex-1 min-w-0 min-h-9 px-2.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-cyan-400"
+                  />
+                  <button
+                    type="button"
+                    class="min-h-9 px-2 rounded-lg bg-slate-900 border border-slate-700 hover:border-cyan-400/60 text-slate-200 text-[10px] font-bold inline-flex items-center gap-1 shrink-0"
+                    title="Colar endereço ou link do Google Maps"
+                    @click="pasteIntoNewTripField((v) => (newOrigemEndereco = v))"
+                  >
+                    <ClipboardPaste class="w-3 h-3 text-cyan-400" />
+                    Colar
+                  </button>
+                </div>
               </div>
 
-              <div class="space-y-1">
+              <div class="space-y-1.5 rounded-xl bg-slate-950/60 border border-slate-800/80 p-2.5">
                 <label for="trip-dest" class="block text-xs font-semibold text-slate-300">
                   Destino final
                 </label>
@@ -3675,8 +3520,38 @@ useHead({
                   v-model="newDestino"
                   type="text"
                   placeholder="Ex.: Curitiba"
-                  class="w-full min-h-11 px-3 rounded-xl bg-slate-950 border border-slate-700 text-sm text-slate-50 placeholder:text-slate-500 focus:outline-none focus:border-cyan-400"
+                  class="w-full min-h-10 px-3 rounded-lg bg-slate-950 border border-slate-700 text-sm text-slate-50 placeholder:text-slate-500 focus:outline-none focus:border-cyan-400"
                 />
+                <div class="flex items-center justify-between gap-1 pt-0.5">
+                  <label for="trip-dest-address" class="text-[10px] font-semibold text-slate-400 inline-flex items-center gap-1">
+                    <MapPin class="w-3 h-3 text-emerald-400 shrink-0" />
+                    Endereço / link GPS do destino (opc.)
+                  </label>
+                  <span
+                    v-if="hasDetectedCoords(newDestinoEndereco)"
+                    class="px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/40 text-[9px] font-extrabold text-emerald-200"
+                  >
+                    GPS ✓
+                  </span>
+                </div>
+                <div class="flex gap-1.5">
+                  <input
+                    id="trip-dest-address"
+                    v-model="newDestinoEndereco"
+                    type="text"
+                    placeholder="Ex.: Av. Cônsul Assaf Trad, 2613 ou link Maps"
+                    class="flex-1 min-w-0 min-h-9 px-2.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-cyan-400"
+                  />
+                  <button
+                    type="button"
+                    class="min-h-9 px-2 rounded-lg bg-slate-900 border border-slate-700 hover:border-cyan-400/60 text-slate-200 text-[10px] font-bold inline-flex items-center gap-1 shrink-0"
+                    title="Colar endereço ou link do Google Maps"
+                    @click="pasteIntoNewTripField((v) => (newDestinoEndereco = v))"
+                  >
+                    <ClipboardPaste class="w-3 h-3 text-cyan-400" />
+                    Colar
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -3769,6 +3644,31 @@ useHead({
                     @click="removeIntermediateStopDraft(idx)"
                   >
                     <Trash2 class="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                <div class="flex items-center gap-1.5">
+                  <MapPin class="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                  <input
+                    v-model="draft.localBusca"
+                    type="text"
+                    placeholder="Endereço da parada ou link do Google Maps (opc.)"
+                    class="flex-1 min-w-0 min-h-9 px-2.5 rounded-lg bg-slate-950 border border-slate-700 text-[11px] text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-cyan-400"
+                  />
+                  <span
+                    v-if="hasDetectedCoords(draft.localBusca)"
+                    class="px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/40 text-[9px] font-extrabold text-emerald-200 shrink-0"
+                  >
+                    GPS ✓
+                  </span>
+                  <button
+                    type="button"
+                    class="min-h-9 px-2 rounded-lg bg-slate-950 border border-slate-700 hover:border-cyan-400/60 text-slate-200 text-[10px] font-bold inline-flex items-center gap-1 shrink-0"
+                    title="Colar endereço ou link do Google Maps"
+                    @click="pasteIntoNewTripField((v) => (draft.localBusca = v))"
+                  >
+                    <ClipboardPaste class="w-3 h-3 text-cyan-400" />
+                    Colar
                   </button>
                 </div>
 
@@ -4041,6 +3941,528 @@ useHead({
             </button>
           </div>
         </form>
+      </div>
+    </Teleport>
+
+    <!-- Modal Nova Parada / Editar Parada -->
+    <Teleport to="body">
+      <div
+        v-if="showStopForm"
+        class="fixed inset-0 z-50 bg-slate-950/90 backdrop-blur-xs overflow-y-auto pt-safe pb-safe p-4 flex items-center justify-center"
+        role="dialog"
+        aria-modal="true"
+        :aria-label="editingStopId ? 'Editar Parada' : 'Nova Parada'"
+        @click.self="showStopForm = false"
+      >
+        <form
+          class="w-full max-w-lg rounded-3xl bg-slate-900 border border-cyan-500/40 p-5 space-y-4 shadow-2xl my-auto"
+          @submit.prevent="handleSaveStop"
+        >
+          <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+            <h2 class="text-lg font-extrabold text-cyan-300">
+              {{ editingStopId ? 'Editar Parada' : 'Nova Parada' }}
+            </h2>
+            <button
+              type="button"
+              class="min-h-10 min-w-10 rounded-xl bg-slate-800 text-slate-300 flex items-center justify-center"
+              aria-label="Fechar"
+              @click="showStopForm = false"
+            >
+              <X class="w-4 h-4" />
+            </button>
+          </div>
+
+          <div class="space-y-3 max-h-[70vh] overflow-y-auto pr-1">
+            <input
+              v-model="stopTitulo"
+              type="text"
+              required
+              placeholder="Ex.: Maringá / Rota da Serpente / Rota Biker 1"
+              class="w-full min-h-11 px-3 rounded-xl bg-slate-950 border border-slate-700 text-sm text-slate-50 placeholder:text-slate-500 focus:outline-none focus:border-cyan-400"
+            />
+
+            <div class="grid grid-cols-3 gap-2">
+              <select
+                v-model="stopTipo"
+                class="col-span-2 min-h-11 px-3 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-50 focus:outline-none focus:border-cyan-400"
+              >
+                <option v-for="opt in TRIP_STOP_TYPE_OPTIONS" :key="opt.value" :value="opt.value">
+                  {{ opt.label }}
+                </option>
+              </select>
+
+              <select
+                v-model.number="stopDiaNumero"
+                class="min-h-11 px-2.5 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-50 focus:outline-none focus:border-cyan-400"
+              >
+                <option v-for="d in 15" :key="d" :value="d">Dia {{ d }}</option>
+              </select>
+            </div>
+
+            <div class="grid grid-cols-2 gap-2">
+              <input
+                v-model="stopHorarioPrevisto"
+                type="text"
+                maxlength="40"
+                placeholder="Horário prev. (ex.: 06:00)"
+                class="w-full min-h-11 px-3 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-50 placeholder:text-slate-500 focus:outline-none focus:border-cyan-400"
+              />
+              <input
+                v-model="stopDataPrevista"
+                type="date"
+                aria-label="Data específica da parada"
+                class="w-full min-h-11 px-3 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-50 focus:outline-none focus:border-cyan-400"
+              />
+            </div>
+
+            <div class="grid grid-cols-2 gap-2">
+              <input
+                v-model="stopKmStr"
+                type="text"
+                inputmode="numeric"
+                placeholder="Km acumulado (opc.)"
+                class="w-full min-h-11 px-3 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-50 placeholder:text-slate-500 focus:outline-none focus:border-cyan-400 tabular-nums"
+              />
+              <input
+                v-model="stopLocalBusca"
+                type="text"
+                placeholder="Cidade/local p/ GPS (opc.)"
+                class="w-full min-h-11 px-3 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-50 placeholder:text-slate-500 focus:outline-none focus:border-cyan-400"
+              />
+            </div>
+
+            <!-- Pino exato do Google Maps ou Coordenada GPS -->
+            <div class="rounded-xl bg-slate-950 border border-slate-800 p-3 space-y-2">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <label for="stop-gps-input" class="text-[11px] font-bold text-slate-200 flex items-center gap-1.5">
+                  <MapPin class="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                  Link do Google Maps ou Coordenada GPS (opc.)
+                </label>
+                <div class="flex items-center gap-2">
+                  <a
+                    v-if="stopMapsSearchUrl"
+                    :href="stopMapsSearchUrl"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="inline-flex items-center gap-1 text-[11px] font-bold text-cyan-300 hover:text-cyan-200"
+                  >
+                    <Search class="w-3 h-3" />
+                    Buscar no Maps
+                    <ExternalLink class="w-3 h-3" />
+                  </a>
+                  <button
+                    v-if="stopGpsInput.trim() || stopResolvedCoords"
+                    type="button"
+                    class="text-[11px] font-bold text-slate-400 hover:text-red-300"
+                    @click="clearStopGps"
+                  >
+                    Limpar GPS
+                  </button>
+                </div>
+              </div>
+
+              <div class="flex gap-1.5">
+                <input
+                  id="stop-gps-input"
+                  v-model="stopGpsInput"
+                  type="text"
+                  placeholder="https://maps.app.goo.gl/... ou -21.7801, -52.1524"
+                  class="flex-1 min-w-0 min-h-10 px-3 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-50 placeholder:text-slate-500 focus:outline-none focus:border-cyan-400"
+                  @input="onStopGpsInputChange"
+                  @blur="isShortGoogleMapsUrl(stopGpsInput) && !stopResolvedCoords ? resolveStopGpsInput() : null"
+                />
+                <button
+                  type="button"
+                  class="min-h-10 px-2.5 rounded-lg bg-slate-900 border border-slate-700 hover:border-cyan-400/60 text-slate-200 text-[11px] font-bold inline-flex items-center gap-1 shrink-0"
+                  title="Colar link ou coordenada da área de transferência"
+                  @click="handlePasteStopGps"
+                >
+                  <ClipboardPaste class="w-3.5 h-3.5 text-cyan-400" />
+                  Colar
+                </button>
+                <button
+                  v-if="isShortGoogleMapsUrl(stopGpsInput) && !stopResolvedCoords"
+                  type="button"
+                  :disabled="resolvingStopGps || !isOnline"
+                  class="min-h-10 px-3 rounded-lg bg-cyan-500/20 border border-cyan-400/50 text-cyan-200 text-[11px] font-bold shrink-0 disabled:opacity-50"
+                  @click="resolveStopGpsInput"
+                >
+                  {{ resolvingStopGps ? 'Lendo...' : 'Extrair' }}
+                </button>
+              </div>
+
+              <div v-if="stopResolvedCoords" class="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/40 text-emerald-200 font-bold tabular-nums">
+                  <MapPin class="w-3 h-3" />
+                  GPS: {{ stopResolvedCoords.latitude }}, {{ stopResolvedCoords.longitude }}
+                </span>
+                <a
+                  :href="`https://www.google.com/maps/search/?api=1&query=${stopResolvedCoords.latitude},${stopResolvedCoords.longitude}`"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="inline-flex items-center gap-1 font-bold text-cyan-300 hover:text-cyan-200"
+                >
+                  Testar pino no Maps
+                  <ExternalLink class="w-3 h-3" />
+                </a>
+              </div>
+
+              <p v-if="stopGpsError" class="text-[11px] text-amber-300 leading-snug">
+                {{ stopGpsError }}
+              </p>
+              <p v-else-if="!stopResolvedCoords" class="text-[10px] text-slate-500 leading-snug">
+                No Google Maps, abra o posto exato → Compartilhar → Copiar link e cole aqui para cair na porta exata offline.
+              </p>
+            </div>
+
+            <input
+              v-model="stopObs"
+              type="text"
+              placeholder="Observação rápida (opcional)"
+              class="w-full min-h-11 px-3 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-50 placeholder:text-slate-500 focus:outline-none focus:border-cyan-400"
+            />
+
+            <!-- Dinâmica da parada (ETA, vínculo, duração, janela e terreno) -->
+            <div class="rounded-xl bg-slate-950 border border-slate-800 p-3 space-y-2">
+              <span class="block text-[11px] font-bold text-slate-300">
+                ETA & Vínculo no roteiro (opcional)
+              </span>
+              <div class="grid grid-cols-2 gap-2">
+                <select
+                  v-model="stopTipoVinculo"
+                  class="min-h-10 px-2.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100"
+                >
+                  <option value="">Vínculo automático</option>
+                  <option v-for="opt in TRIP_STOP_BINDING_OPTIONS" :key="opt.value" :value="opt.value">
+                    {{ opt.label }}
+                  </option>
+                </select>
+                <select
+                  v-model="stopPerfilTerreno"
+                  class="min-h-10 px-2.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100"
+                >
+                  <option value="">Terreno padrão</option>
+                  <option v-for="opt in TRIP_TERRAIN_PROFILE_OPTIONS" :key="opt.value" :value="opt.value">
+                    {{ opt.label }} ({{ opt.speedKmh }} km/h)
+                  </option>
+                </select>
+              </div>
+              <div class="grid grid-cols-3 gap-2">
+                <input
+                  v-model="stopTempoParadaStr"
+                  type="text"
+                  inputmode="numeric"
+                  placeholder="Parada (min)"
+                  class="min-h-10 px-2.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-50 tabular-nums"
+                />
+                <input
+                  v-model="stopJanelaFecha"
+                  type="text"
+                  maxlength="5"
+                  placeholder="Fecha (17:00)"
+                  class="min-h-10 px-2.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-50 tabular-nums"
+                />
+                <input
+                  v-model="stopCompromissoAte"
+                  type="text"
+                  maxlength="5"
+                  placeholder="Limite (12:30)"
+                  class="min-h-10 px-2.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-50 tabular-nums"
+                />
+              </div>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              class="min-h-12 rounded-2xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-xs"
+              @click="showStopForm = false"
+            >
+              Cancelar
+            </button>
+            <button
+              type="submit"
+              :disabled="savingStop || !stopTitulo.trim()"
+              class="min-h-12 rounded-2xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-extrabold text-xs uppercase tracking-wider flex items-center justify-center gap-2 disabled:opacity-45"
+            >
+              <LoaderCircle v-if="savingStop" class="w-4 h-4 animate-spin" />
+              {{ savingStop ? 'Salvando...' : editingStopId ? 'Salvar alterações' : 'Salvar parada' }}
+            </button>
+          </div>
+        </form>
+      </div>
+    </Teleport>
+
+    <!-- Modal Iniciar / Concluir Viagem -->
+    <Teleport to="body">
+      <div
+        v-if="showOdoPrompt && selectedTrip"
+        class="fixed inset-0 z-50 bg-slate-950/90 backdrop-blur-xs overflow-y-auto pt-safe pb-safe p-4 flex items-center justify-center"
+        role="dialog"
+        aria-modal="true"
+        :aria-label="showOdoPrompt === 'start' ? 'Iniciar viagem' : 'Concluir viagem'"
+        @click.self="showOdoPrompt = null"
+      >
+        <form
+          class="w-full max-w-md rounded-3xl bg-slate-900 border border-cyan-500/40 p-5 space-y-4 shadow-2xl my-auto"
+          @submit.prevent="handleConfirmLifecycle"
+        >
+          <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+            <div>
+              <h2 class="text-lg font-extrabold text-slate-50">
+                {{ showOdoPrompt === 'start' ? 'Iniciar Viagem' : 'Concluir Viagem' }}
+              </h2>
+              <p class="text-xs text-slate-400 truncate">
+                {{ selectedTrip.titulo }}
+              </p>
+            </div>
+            <button
+              type="button"
+              class="min-h-10 min-w-10 rounded-xl bg-slate-800 text-slate-300 flex items-center justify-center"
+              aria-label="Fechar"
+              @click="showOdoPrompt = null"
+            >
+              <X class="w-4 h-4" />
+            </button>
+          </div>
+
+          <div class="space-y-2">
+            <label for="trip-lifecycle-odo-modal" class="block text-xs font-bold text-cyan-300">
+              {{ showOdoPrompt === 'start' ? 'Odômetro inicial (km, opcional)' : 'Odômetro final (km, opcional)' }}
+            </label>
+            <input
+              id="trip-lifecycle-odo-modal"
+              v-model="lifecycleOdoStr"
+              type="text"
+              inputmode="numeric"
+              placeholder="Ex.: 2102"
+              class="w-full min-h-12 px-3.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-slate-50 tabular-nums focus:outline-none focus:border-cyan-400"
+            />
+            <p class="text-[11px] text-slate-400 leading-snug">
+              {{
+                showOdoPrompt === 'start'
+                  ? 'A parada de Saída (Dia 1) será marcada como concluída automaticamente com este horário e odômetro.'
+                  : 'Sugerimos o maior odômetro registrado durante a viagem para facilitar o fechamento.'
+              }}
+            </p>
+          </div>
+
+          <div class="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              class="min-h-12 rounded-2xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold"
+              @click="showOdoPrompt = null"
+            >
+              Cancelar
+            </button>
+            <button
+              type="submit"
+              :disabled="changingStatus"
+              class="min-h-12 rounded-2xl text-slate-950 text-xs font-extrabold flex items-center justify-center gap-1.5 disabled:opacity-45"
+              :class="showOdoPrompt === 'start' ? 'bg-cyan-400 hover:bg-cyan-300' : 'bg-emerald-400 hover:bg-emerald-300'"
+            >
+              <LoaderCircle v-if="changingStatus" class="w-4 h-4 animate-spin" />
+              <Flag v-else-if="showOdoPrompt === 'finish'" class="w-4 h-4" />
+              <Play v-else class="w-4 h-4" />
+              {{ showOdoPrompt === 'start' ? 'Confirmar início' : 'Concluir viagem' }}
+            </button>
+          </div>
+        </form>
+      </div>
+    </Teleport>
+
+    <!-- Modal Check-in com Fotos & Relato (em primeiro plano p/ Modo Pilotagem e Roadbook) -->
+    <Teleport to="body">
+      <div
+        v-if="activeCheckinStop"
+        class="fixed inset-0 z-50 bg-slate-950/90 backdrop-blur-xs overflow-y-auto pt-safe pb-safe p-4 flex items-center justify-center"
+        role="dialog"
+        aria-modal="true"
+        :aria-label="checkinEditMode === 'supplement' ? 'Fotos e relato da parada' : 'Check-in na parada'"
+        @click.self="checkinModalStopId = null; clearCheckinPhoto()"
+      >
+        <div class="w-full max-w-lg rounded-3xl bg-slate-900 border border-cyan-500/45 p-5 space-y-3.5 shadow-2xl my-auto">
+          <div class="flex items-start justify-between gap-2 border-b border-slate-800 pb-3">
+            <div class="min-w-0">
+              <span class="block text-[10px] font-extrabold uppercase tracking-wider text-cyan-300">
+                {{ checkinEditMode === 'supplement' ? 'Fotos & Relato desta parada' : 'Check-in na Parada' }}
+              </span>
+              <h2 class="text-base font-extrabold text-slate-50 leading-snug wrap-break-word">
+                {{ activeCheckinStop.titulo }}
+              </h2>
+            </div>
+            <button
+              type="button"
+              class="min-h-10 min-w-10 rounded-xl bg-slate-800 text-slate-300 flex items-center justify-center shrink-0"
+              aria-label="Fechar check-in"
+              @click="checkinModalStopId = null; clearCheckinPhoto()"
+            >
+              <X class="w-4 h-4" />
+            </button>
+          </div>
+
+          <button
+            v-if="checkinEditMode === 'checkin'"
+            type="button"
+            :disabled="checkingInId === activeCheckinStop.id"
+            class="w-full min-h-12 px-4 rounded-2xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-black text-xs sm:text-sm flex items-center justify-center gap-2 transition disabled:opacity-50"
+            @click="handleToggleCheckin(activeCheckinStop.id, true)"
+          >
+            <LoaderCircle v-if="checkingInId === activeCheckinStop.id" class="w-4 h-4 animate-spin" />
+            <CheckCircle2 v-else class="w-4 h-4" />
+            Check-in rápido (sem foto)
+          </button>
+
+          <div class="space-y-2.5 max-h-[60vh] overflow-y-auto pr-0.5">
+            <div class="grid grid-cols-2 gap-2">
+              <input
+                v-if="checkinEditMode === 'checkin'"
+                v-model="checkinOdoStr"
+                type="text"
+                inputmode="numeric"
+                placeholder="Odômetro (km, opc.)"
+                class="w-full min-h-11 px-3 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-50 tabular-nums"
+              />
+              <input
+                v-model="checkinLegenda"
+                type="text"
+                :class="checkinEditMode === 'supplement' ? 'col-span-2' : ''"
+                placeholder="Legenda das fotos (opc.)"
+                class="w-full min-h-11 px-3 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-50"
+              />
+            </div>
+
+            <textarea
+              v-model="checkinRelato"
+              rows="3"
+              placeholder="Relato / diário deste lugar (opc. — use o microfone do teclado para ditar rápido!)"
+              class="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-50 placeholder:text-slate-500 leading-relaxed focus:outline-none focus:border-cyan-400"
+            />
+
+            <div v-if="checkinPhotos.length > 0" class="flex flex-wrap gap-2">
+              <div
+                v-for="(ph, pIdx) in checkinPhotos"
+                :key="ph.previewUrl"
+                class="relative w-16 h-16 rounded-lg overflow-hidden border border-emerald-400/50 bg-slate-950"
+              >
+                <img
+                  :src="ph.previewUrl"
+                  alt="Prévia da foto"
+                  class="w-full h-full object-cover"
+                />
+                <button
+                  type="button"
+                  class="absolute top-0.5 right-0.5 w-5 h-5 rounded-full bg-slate-950/85 text-red-300 flex items-center justify-center"
+                  aria-label="Remover foto"
+                  @click="removeCheckinPhotoAt(pIdx)"
+                >
+                  <X class="w-3 h-3" />
+                </button>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                class="min-h-11 rounded-xl bg-slate-950 border border-dashed border-slate-700 text-xs font-semibold text-cyan-300 flex items-center justify-center gap-1.5"
+                @click="checkinCameraInputRef?.click()"
+              >
+                <Camera class="w-4 h-4" />
+                {{ checkinPhotos.length > 0 ? '+ Câmera' : 'Foto câmera' }}
+              </button>
+              <button
+                type="button"
+                class="min-h-11 rounded-xl bg-slate-950 border border-slate-700 text-xs font-semibold text-slate-200 flex items-center justify-center gap-1.5"
+                @click="checkinGalleryInputRef?.click()"
+              >
+                <ImageIcon class="w-4 h-4 text-cyan-400" />
+                {{ checkinPhotos.length > 0 ? '+ Galeria' : 'Fotos galeria' }}
+              </button>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              class="min-h-12 rounded-2xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold"
+              @click="checkinModalStopId = null; clearCheckinPhoto()"
+            >
+              Cancelar
+            </button>
+            <button
+              type="button"
+              :disabled="checkingInId === activeCheckinStop.id"
+              class="min-h-12 rounded-2xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 text-xs font-extrabold flex items-center justify-center gap-1.5 disabled:opacity-50"
+              @click="checkinEditMode === 'supplement' ? handleSaveStopSupplement(activeCheckinStop) : handleToggleCheckin(activeCheckinStop.id, true)"
+            >
+              <LoaderCircle v-if="checkingInId === activeCheckinStop.id" class="w-4 h-4 animate-spin" />
+              <Navigation v-else class="w-4 h-4" />
+              {{ checkinEditMode === 'supplement' ? 'Salvar relato/fotos' : 'Confirmar check-in' }}
+            </button>
+          </div>
+        </div>
+      </div>
+    </Teleport>
+
+    <!-- Modal inteligente ao concluir o último ponto do roadbook -->
+    <Teleport to="body">
+      <div
+        v-if="lastStopFinishPrompt && selectedTrip"
+        class="fixed inset-0 z-50 bg-slate-950/90 backdrop-blur-xs overflow-y-auto pt-safe pb-safe p-4 flex items-center justify-center"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Último ponto concluído"
+        @click.self="lastStopFinishPrompt = null"
+      >
+        <div class="w-full max-w-md rounded-3xl bg-slate-900 border-2 border-emerald-400/60 p-5 space-y-4 shadow-2xl my-auto">
+          <div class="flex items-start gap-3">
+            <div class="w-11 h-11 rounded-2xl bg-emerald-500/20 border border-emerald-400/50 flex items-center justify-center shrink-0">
+              <Flag class="w-6 h-6 text-emerald-300" />
+            </div>
+            <div class="space-y-1 min-w-0">
+              <h2 class="text-lg font-black text-slate-50">
+                Último ponto concluído!
+              </h2>
+              <p class="text-xs text-slate-300 leading-relaxed">
+                Você chegou em <strong>{{ lastStopFinishPrompt.stopTitle }}</strong> e não há mais paradas pendentes.
+                Deseja encerrar a viagem agora?
+              </p>
+            </div>
+          </div>
+
+          <div class="space-y-2">
+            <button
+              type="button"
+              :disabled="finishingFromLastStop"
+              class="w-full min-h-13 px-4 rounded-2xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-black text-sm flex items-center justify-center gap-2 disabled:opacity-50"
+              @click="handleFinishFromLastStopPrompt"
+            >
+              <LoaderCircle v-if="finishingFromLastStop" class="w-4 h-4 animate-spin" />
+              <Flag v-else class="w-4 h-4" />
+              <span>
+                Concluir viagem agora<template v-if="lastStopFinishPrompt.odoKm !== null"> ({{ lastStopFinishPrompt.odoKm.toLocaleString('pt-BR') }} km)</template>
+              </span>
+            </button>
+
+            <button
+              type="button"
+              class="w-full min-h-12 px-4 rounded-2xl bg-cyan-500/15 border border-cyan-400/50 hover:bg-cyan-500/25 text-cyan-200 font-bold text-xs flex items-center justify-center gap-2"
+              @click="lastStopFinishPrompt = null; openAddStopForm()"
+            >
+              <Plus class="w-4 h-4" />
+              Adicionar outra parada
+            </button>
+
+            <button
+              type="button"
+              class="w-full min-h-11 px-4 rounded-2xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-xs"
+              @click="lastStopFinishPrompt = null"
+            >
+              Manter em andamento
+            </button>
+          </div>
+        </div>
       </div>
     </Teleport>
 

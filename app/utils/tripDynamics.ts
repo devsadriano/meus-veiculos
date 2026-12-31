@@ -1362,6 +1362,14 @@ export interface RidingModeAlert {
   label: string
 }
 
+export interface RidingModeDayTransition {
+  completedDayNumber: number
+  completedStopTitle: string
+  nextDayNumber: number
+  nextDayDateIso: string | null
+  nextDayStartTime: string | null
+}
+
 export interface RidingModeSnapshot {
   activeDayNumber: number
   dayDateIso: string | null
@@ -1378,6 +1386,8 @@ export interface RidingModeSnapshot {
   pendingCountInDay: number
   completedCountInDay: number
   totalActiveCountInDay: number
+  missedEarlierStops: TripStopRecord[]
+  dayCompletedTransition: RidingModeDayTransition | null
 }
 
 export interface FamilyStatusUpdateParams {
@@ -1402,9 +1412,27 @@ export function computeRidingModeSnapshot(params: {
   const grouped = groupStopsByDay(stops)
   const ordered = grouped.flatMap((g) => g.stops)
 
+  let lastCompletedIdx = -1
+  for (let i = 0; i < ordered.length; i++) {
+    if (resolveStopStatus(ordered[i]!) === 'concluida') {
+      lastCompletedIdx = i
+    }
+  }
+  const lastCompletedStop = lastCompletedIdx >= 0 ? ordered[lastCompletedIdx]! : null
+
+  // Paradas anteriores que ficaram sem check-in (não fazem o GPS mandar voltar)
+  const missedEarlierStops =
+    lastCompletedIdx > 0
+      ? ordered
+          .slice(0, lastCompletedIdx)
+          .filter((s) => s.tipo !== 'saida' && resolveStopStatus(s) === 'pendente')
+      : []
+
+  // Olha apenas para frente da última parada concluída
+  const stopsAhead = lastCompletedIdx >= 0 ? ordered.slice(lastCompletedIdx + 1) : ordered
   const nextStop =
-    ordered.find((s) => resolveStopStatus(s) === 'pendente' && s.tipo !== 'saida') ??
-    ordered.find((s) => resolveStopStatus(s) === 'pendente') ??
+    stopsAhead.find((s) => resolveStopStatus(s) === 'pendente' && s.tipo !== 'saida') ??
+    stopsAhead.find((s) => resolveStopStatus(s) === 'pendente') ??
     null
 
   const activeDayNumber =
@@ -1415,10 +1443,22 @@ export function computeRidingModeSnapshot(params: {
     timeline.byDayNumber[activeDayNumber]?.dateIso ??
     resolveTripDayDateIso(trip, activeDayNumber, dayStops)
 
-  let lastCompletedStop: TripStopRecord | null = null
-  for (const s of ordered) {
-    if (resolveStopStatus(s) === 'concluida') {
-      lastCompletedStop = s
+  // Detecta virada de dia limpa (ex.: terminou o Pernoite no Dia 1 e próxima parada é no Dia 2)
+  let dayCompletedTransition: RidingModeDayTransition | null = null
+  if (lastCompletedStop && nextStop) {
+    const completedDay = lastCompletedStop.dia_numero || 1
+    const nextDay = nextStop.dia_numero || 1
+    const hasPendingAheadInCompletedDay = stopsAhead.some(
+      (s) => (s.dia_numero || 1) === completedDay && resolveStopStatus(s) === 'pendente',
+    )
+    if (nextDay > completedDay && !hasPendingAheadInCompletedDay) {
+      dayCompletedTransition = {
+        completedDayNumber: completedDay,
+        completedStopTitle: lastCompletedStop.titulo,
+        nextDayNumber: nextDay,
+        nextDayDateIso: dayDateIso,
+        nextDayStartTime: timeline.byDayNumber[nextDay]?.startLocalTime ?? null,
+      }
     }
   }
 
@@ -1524,6 +1564,8 @@ export function computeRidingModeSnapshot(params: {
     pendingCountInDay,
     completedCountInDay,
     totalActiveCountInDay: activeDayStops.length,
+    missedEarlierStops,
+    dayCompletedTransition,
   }
 }
 

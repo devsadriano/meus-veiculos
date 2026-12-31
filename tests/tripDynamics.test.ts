@@ -896,5 +896,47 @@ describe('simulação completa da expedição real e Modo Pilotagem', () => {
     expect(snapshot.activeAlerts.some((a) => a.tone === 'red' && a.label.includes('12:30'))).toBe(true)
     expect(snapshot.activeAlerts.some((a) => a.tone === 'amber' && a.label.includes('Modo Chuva'))).toBe(true)
   })
+
+  it('Cenário 5: parada anterior esquecida não faz GPS voltar e conclusão do último ponto retorna nextStop null', () => {
+    const stops = [
+      makeStop({ id: 's1', ordem: 1, tipo: 'saida', km_previsto: 0, checkin_em: '2027-01-15T10:00:00Z' }),
+      makeStop({ id: 's2', ordem: 2, titulo: 'Posto 1 Esquecido', tipo: 'abastecimento', km_previsto: 100 }),
+      makeStop({ id: 's3', ordem: 3, titulo: 'Posto 2', tipo: 'abastecimento', km_previsto: 200, checkin_em: '2027-01-15T12:00:00Z' }),
+      makeStop({ id: 's4', ordem: 4, titulo: 'Destino Final', tipo: 'chegada', km_previsto: 300 }),
+    ]
+
+    const tl1 = computeTripDynamicTimeline({ trip: baseTrip, stops })
+    const snap1 = computeRidingModeSnapshot({ trip: baseTrip, stops, timeline: tl1, autonomy: null })
+    expect(snap1.nextStop?.id).toBe('s4')
+    expect(snap1.missedEarlierStops.map((s) => s.id)).toEqual(['s2'])
+
+    const finishedStops = stops.map((s) =>
+      s.id === 's4' ? { ...s, checkin_em: '2027-01-15T13:30:00Z' } : s,
+    )
+    const tl2 = computeTripDynamicTimeline({ trip: baseTrip, stops: finishedStops })
+    const snap2 = computeRidingModeSnapshot({ trip: baseTrip, stops: finishedStops, timeline: tl2, autonomy: null })
+    expect(snap2.nextStop).toBeNull()
+    expect(snap2.missedEarlierStops.map((s) => s.id)).toEqual(['s2'])
+  })
+
+  it('Cenário 6: virada de dia após check-in no pernoite preenche dayCompletedTransition', () => {
+    const stops = [
+      makeStop({ id: 'd1-1', dia_numero: 1, ordem: 1, data_prevista: '2027-01-15', tipo: 'saida', horario_previsto: '06:00', km_previsto: 0, checkin_em: '2027-01-15T10:00:00Z' }),
+      makeStop({ id: 'd1-2', dia_numero: 1, ordem: 2, data_prevista: '2027-01-15', titulo: 'Maringá (Pernoite)', tipo: 'hospedagem', km_previsto: 601, checkin_em: '2027-01-15T20:00:00Z' }),
+      makeStop({ id: 'd2-1', dia_numero: 2, ordem: 1, data_prevista: '2027-01-16', titulo: 'Saída Maringá', tipo: 'saida', horario_previsto: '07:00', km_previsto: 601 }),
+      makeStop({ id: 'd2-2', dia_numero: 2, ordem: 2, data_prevista: '2027-01-16', titulo: 'Ponta Grossa', tipo: 'hospedagem', km_previsto: 920 }),
+    ]
+
+    const tl = computeTripDynamicTimeline({ trip: baseTrip, stops })
+    const snap = computeRidingModeSnapshot({ trip: baseTrip, stops, timeline: tl, autonomy: null })
+
+    expect(snap.dayCompletedTransition).toMatchObject({
+      completedDayNumber: 1,
+      completedStopTitle: 'Maringá (Pernoite)',
+      nextDayNumber: 2,
+      nextDayDateIso: '2027-01-16',
+      nextDayStartTime: '07:00',
+    })
+  })
 })
 
